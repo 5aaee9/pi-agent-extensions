@@ -57,6 +57,75 @@ scenario(
   },
 );
 
+scenario(
+  "startup tiers reach the first request and stay scoped to the initial model until reload",
+  PACKAGE,
+  async (context) => {
+    const { print, world } = context;
+    const modes = await modesWorld(context);
+    world.writeAgentFile(
+      "sub2api.json",
+      modes.entry({ modelRequestModes: { [MODEL_A]: { serviceTier: "default" } } }),
+    );
+    const before = readFileSync(modes.configPath, "utf8");
+    const options = { env: { E2E_COMPLETIONS_TOKEN: "completions-token" } };
+    const help = await print(["--help"], options);
+    assert.equal(help.code, 0, help.stderr);
+    assert.ok(/^\s+--fast\s/mu.test(help.stdout), "--help should list --fast");
+    assert.ok(/^\s+--ultrafast\s/mu.test(help.stdout), "--help should list --ultrafast");
+
+    const client = modes.open(["--fast"]);
+    await client.prompt("first RPC turn");
+    assert.equal(bodyOf(modes.relay.turns().at(-1) ?? assert.fail())["service_tier"], "priority");
+    assert.equal((await wireModes(client, modes.relay, MODEL_B)).tier, undefined);
+    assert.equal((await wireModes(client, modes.relay, MODEL_A)).tier, "priority");
+    await reload(client);
+    assert.equal((await wireModes(client, modes.relay, MODEL_A)).tier, "default");
+    assert.equal(await client.close(), 0, client.stderr());
+
+    const result = await print(
+      [...modelArgs(world, "relay", MODEL_A), "--print", "--ultrafast", "--", "first print turn"],
+      options,
+    );
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(bodyOf(modes.relay.turns().at(-1) ?? assert.fail())["service_tier"], "ultrafast");
+    assert.equal(readFileSync(modes.configPath, "utf8"), before);
+  },
+);
+
+scenario(
+  "conflicting and unsupported startup tiers warn without overriding modes",
+  PACKAGE,
+  async (context) => {
+    const { rpc, world } = context;
+    const modes = await modesWorld(context);
+    world.writeAgentFile("sub2api.json", modes.entry({ requestModes: { serviceTier: "default" } }));
+
+    const conflict = modes.open(["--fast", "--ultrafast"]);
+    await conflict.prompt("conflicting flags retain the saved tier");
+    assert.ok(
+      conflict.notifications().some(({ message }) => message.includes("mutually exclusive")),
+    );
+    assert.equal(bodyOf(modes.relay.turns().at(-1) ?? assert.fail())["service_tier"], "default");
+    assert.equal(await conflict.close(), 0, conflict.stderr());
+
+    const unsupported = rpc(
+      [...modelArgs(world, "completions", COMPLETIONS_MODEL), "--ultrafast"],
+      {
+        env: { E2E_COMPLETIONS_TOKEN: "completions-token" },
+      },
+    );
+    await unsupported.prompt("Ultrafast is only a Responses tier");
+    assert.ok(
+      unsupported
+        .notifications()
+        .some(({ message }) => message.includes("Ultrafast mode is not supported")),
+    );
+    const request = modes.completions.at("/v1/chat/completions").at(-1) ?? assert.fail();
+    assert.equal(bodyOf(request)["service_tier"], undefined);
+  },
+);
+
 scenario("unsupported toggles warn and change nothing", PACKAGE, async (context) => {
   const modes = await modesWorld(context);
   context.world.writeAgentFile("sub2api.json", modes.entry());

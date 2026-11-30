@@ -26,7 +26,7 @@ export interface ModesWorld {
   readonly configPath: string;
   readonly marker: string;
   readonly entry: (modes?: Readonly<Record<string, unknown>>) => unknown;
-  readonly open: () => RpcClient;
+  readonly open: (args?: readonly string[]) => RpcClient;
 }
 
 export async function modesWorld(context: Scenario): Promise<ModesWorld> {
@@ -56,8 +56,8 @@ export async function modesWorld(context: Scenario): Promise<ModesWorld> {
     configPath: join(world.agentDir, "sub2api.json"),
     marker,
     entry,
-    open: () =>
-      rpc(["--extension", fixture, ...modelArgs(world, "relay", MODEL_A)], {
+    open: (args = []) =>
+      rpc(["--extension", fixture, ...modelArgs(world, "relay", MODEL_A), ...args], {
         env: { E2E_COMPLETIONS_TOKEN: "completions-token" },
       }),
   };
