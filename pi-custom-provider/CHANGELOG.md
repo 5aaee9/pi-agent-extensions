@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+### Patch Changes
+
+- Report each Ollama HTTP response through Pi's `after_provider_response` hook. Extensions now receive the rate-limit status and `Retry-After` header before Ollama retries the request.
+
 ## 0.3.2
 
 ### Patch Changes
