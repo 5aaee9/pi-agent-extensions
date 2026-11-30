@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+### Patch Changes
+
+- Add `--fast` and `--ultrafast` startup flags for the initial Sub2API model.
+
 ## 0.8.0
 
 ### Minor Changes
