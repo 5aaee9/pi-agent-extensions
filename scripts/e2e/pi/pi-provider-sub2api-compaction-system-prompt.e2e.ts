@@ -15,7 +15,7 @@ import {
 } from "./pi-provider-sub2api-support.ts";
 import {
   COMPLETED,
-  MARKER_SUMMARY,
+  assertReplay,
   codexRelay,
   compact,
   openClient,
@@ -53,10 +53,6 @@ function noPrompt(items: readonly unknown[]): void {
     items.some((item) => isRecord(item) && ["developer", "system"].includes(String(item["role"]))),
     false,
   );
-}
-function assertReplay(request: RecordedRequest | undefined): void {
-  assert.ok(inputOf(request).some((item) => item["encrypted_content"] === "OPAQUE-1"));
-  assert.ok(!JSON.stringify(inputOf(request)).includes(MARKER_SUMMARY));
 }
 scenario(
   "a new checkpoint retains the conversation but not its system prompt",
@@ -165,27 +161,6 @@ scenario(
     }
   },
 );
-scenario(
-  "a mid-conversation effort override replays the checkpoint and keeps the current effort",
-  PACKAGE,
-  async (context) => {
-    const relay = await codexRelay(context);
-    overrideCompat(context, "supportsMidConvoEffort");
-    const client = openClient(context);
-    await client.send({ type: "set_thinking_level", level: "low" });
-    await client.prompt("first");
-    await compact(client);
-    await client.send({ type: "set_thinking_level", level: "high" });
-    await client.prompt("next");
-    const next = relay.turns().at(-1);
-    assertReplay(next);
-    assert.deepEqual(inputOf(next).at(-1), {
-      type: "configuration_update",
-      reasoning: { effort: "high" },
-    });
-  },
-);
-
 scenario(
   "mid-conversation system updates replay but do not enter the next window",
   PACKAGE,

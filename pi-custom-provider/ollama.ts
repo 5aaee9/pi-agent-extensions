@@ -297,6 +297,13 @@ function streamOllamaChat(
           }
           throw error;
         }
+        await options?.onResponse?.(
+          {
+            status: response.status,
+            headers: Object.fromEntries(response.headers.entries()),
+          },
+          model,
+        );
         const retriable = response.status === 429 || response.status >= 500;
         if (retriable && attempt < maxRetries && !options?.signal?.aborted) {
           const delay = ollamaRetryDelayMs(response, attempt, maxRetryDelayMs);
@@ -308,13 +315,6 @@ function streamOllamaChat(
       }
 
       if (!response) throw new Error("Ollama request produced no response");
-      await options?.onResponse?.(
-        {
-          status: response.status,
-          headers: Object.fromEntries(response.headers.entries()),
-        },
-        model,
-      );
       if (!response.ok) {
         const body = await readResponseText(response, OLLAMA_MAX_ERROR_BODY_CHARS).catch(() => "");
         let parsed: unknown;

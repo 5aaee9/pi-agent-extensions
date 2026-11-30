@@ -97,7 +97,8 @@ export default function (pi) {
     event.headers["x-second-extension"] = "yes";
   });
   pi.on("after_provider_response", (event, ctx) => {
-    ctx.ui.notify("provider answered " + event.status, "info");
+    const retryAfter = event.headers["retry-after"];
+    ctx.ui.notify("provider answered " + event.status + (retryAfter ? " retry-after=" + retryAfter : ""), "info");
   });
 }
 `;
@@ -208,7 +209,7 @@ scenario(
 );
 
 scenario(
-  "a 429 from Ollama is retried when provider retries are configured",
+  "a retried Ollama request reports the 429 and its Retry-After header before the 200",
   ONLINE,
   async ({ world, server, rpc }) => {
     world.mergeSettings({
@@ -219,13 +220,23 @@ scenario(
     const ollama = await server(
       ollamaHandler(["local"], () => {
         replies += 1;
-        return replies === 1 ? limited : ANSWERED;
+        return replies === 1
+          ? { ...limited, headers: { ...limited.headers, "retry-after": "2" } }
+          : ANSWERED;
       }),
     );
     configure(world, ollama);
-    const client = rpc(selecting("local"));
+    const hooks = world.writeAgentFile("fixtures/hooks.ts", HOOKS_EXTENSION);
+    const client = rpc([...selecting("local"), "--extension", hooks]);
     await client.prompt("hello");
     assert.equal(ollama.requests.filter(isOllamaChat).length, 2);
+    assert.deepEqual(
+      client
+        .notifications()
+        .map(({ message }) => message)
+        .filter((message) => message.startsWith("provider answered ")),
+      ["provider answered 429 retry-after=2", "provider answered 200"],
+    );
     const answer = await lastAssistant(client);
     assert.equal(answer["stopReason"], "stop", JSON.stringify(answer));
   },

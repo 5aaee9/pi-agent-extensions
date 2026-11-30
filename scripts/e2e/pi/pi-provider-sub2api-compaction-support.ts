@@ -63,3 +63,8 @@ export async function compact(client: RpcClient): Promise<void> {
 export function fail(): never {
   throw new Error("expected a compaction request");
 }
+
+export function assertReplay(request: RecordedRequest | undefined): void {
+  assert.ok(inputOf(request).some((item) => item["encrypted_content"] === "OPAQUE-1"));
+  assert.ok(!JSON.stringify(inputOf(request)).includes(MARKER_SUMMARY));
+}

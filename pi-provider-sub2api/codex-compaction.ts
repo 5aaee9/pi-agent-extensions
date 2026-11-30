@@ -27,6 +27,7 @@ type CodingAgentModule = typeof import("@earendil-works/pi-coding-agent");
 type PrivateRuntime = {
   createGrammarToolInputProperties: ConstrainedSamplingModule["createGrammarToolInputProperties"];
   convertResponsesMessages: ResponsesSharedModule["convertResponsesMessages"];
+  prepareResponsesPrompt: ResponsesSharedModule["prepareResponsesPrompt"];
   normalizeContext: TranscriptModule["normalizeContext"];
   buildContextEntries: CodingAgentModule["buildContextEntries"];
   convertToLlm: CodingAgentModule["convertToLlm"];
@@ -60,12 +61,13 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
       import("@earendil-works/pi-coding-agent") as Promise<CodingAgentModule>,
     ]);
     const { createGrammarToolInputProperties } = constrainedSampling;
-    const { convertResponsesMessages } = responsesShared;
+    const { convertResponsesMessages, prepareResponsesPrompt } = responsesShared;
     const { normalizeContext } = transcript;
     const { buildContextEntries, convertToLlm, sessionEntryToContextMessages } = codingAgent;
     if (
       typeof createGrammarToolInputProperties !== "function" ||
       typeof convertResponsesMessages !== "function" ||
+      typeof prepareResponsesPrompt !== "function" ||
       typeof normalizeContext !== "function" ||
       typeof buildContextEntries !== "function" ||
       typeof convertToLlm !== "function" ||
@@ -76,6 +78,7 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
     return {
       createGrammarToolInputProperties,
       convertResponsesMessages,
+      prepareResponsesPrompt,
       normalizeContext,
       buildContextEntries,
       convertToLlm,
@@ -358,7 +361,7 @@ function serializeMessages(
   pi: ExtensionAPI,
   model: Model<any>,
   entries: readonly SessionEntry[],
-  replay?: { currentEffort?: string },
+  replay?: { initialEffort?: string },
 ) {
   const allTools = toTools(pi);
   const activeNames = new Set(pi.getActiveTools());
@@ -368,6 +371,7 @@ function serializeMessages(
         supportsOpenAIGrammarTools?: boolean;
         supportsStrictMode?: boolean;
         supportsMidConvoSystemMessages?: boolean;
+        supportsMidConvoEffort?: boolean;
         supportsAdditionalTools?: boolean;
         supportsToolSearch?: boolean;
       }
@@ -384,27 +388,34 @@ function serializeMessages(
     midConvo && llmMessages[0]?.role === "system"
       ? rt.normalizeContext({ messages: llmMessages })
       : rt.normalizeContext({ systemPrompt: "", messages: llmMessages, tools: activeTools });
-  const items = structuredClone(
-    rt.convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, {
-      grammarToolInputProperties: rt.createGrammarToolInputProperties(
-        activeTools,
-        supportsGrammarTools,
-      ),
-      supportsMidConvoSystemMessages: midConvo,
-      configurationUpdateEffort: replay?.currentEffort,
-      supportsAdditionalTools: compat?.supportsAdditionalTools ?? false,
-      supportsToolSearch: compat?.supportsToolSearch ?? false,
-      toolOptions: {
-        strict: null,
-        supportsStrictMode: compat?.supportsStrictMode ?? true,
-        supportsOpenAIGrammarTools: supportsGrammarTools,
-      },
-    }),
-  ) as unknown as ResponseItem[];
-  // Enabling effort serialization also appends the live effort after the
-  // converted history. It belongs to the tail, not the checkpoint prefix.
-  if (replay?.currentEffort !== undefined) items.pop();
+  const options = {
+    grammarToolInputProperties: rt.createGrammarToolInputProperties(
+      activeTools,
+      supportsGrammarTools,
+    ),
+    supportsMidConvoSystemMessages: midConvo,
+    supportsAdditionalTools: compat?.supportsAdditionalTools ?? false,
+    supportsToolSearch: compat?.supportsToolSearch ?? false,
+    toolOptions: {
+      strict: null,
+      supportsStrictMode: compat?.supportsStrictMode ?? true,
+      supportsOpenAIGrammarTools: supportsGrammarTools,
+    },
+  };
+  const input = replay
+    ? rt.prepareResponsesPrompt(model, context, CODEX_TOOL_CALL_PROVIDERS, {
+        ...options,
+        configurationUpdateEffort: compat?.supportsMidConvoEffort
+          ? replay.initialEffort
+          : undefined,
+        effortBaseline: "initial",
+      }).input
+    : rt.convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, options);
+  const items = structuredClone(input) as unknown as ResponseItem[];
   if (replay) {
+    // Historical changes precede assistant output. Only the synthetic effort
+    // for a forthcoming turn can appear at the end, and Pi may coalesce it.
+    if (isEffortUpdate(items.at(-1))) items.pop();
     // The compaction entry emits its summary as the first user message. Keep
     // Pi's entire live prologue (prompt and any tool declarations) before it.
     const summaryIndex = items.findIndex((item) => item.role === "user");
@@ -707,6 +718,17 @@ function findUniqueSequence(items: unknown[], sequence: unknown[]) {
   return matchIndex;
 }
 
+function isEffortUpdate(
+  item: unknown,
+): item is { type: "configuration_update"; reasoning: { effort: string } } {
+  return (
+    isJsonObject(item) &&
+    item.type === "configuration_update" &&
+    isJsonObject(item.reasoning) &&
+    typeof item.reasoning.effort === "string"
+  );
+}
+
 function rewriteProviderPayload(
   rt: PrivateRuntime,
   pi: ExtensionAPI,
@@ -732,23 +754,28 @@ function rewriteProviderPayload(
   if (firstKeptIndex < 0) return undefined;
 
   const prefixEntries = rt.buildContextEntries(branch.slice(0, index + 1), entry.id);
-  const last = payload.input.at(-1);
-  const effort =
-    isJsonObject(last) && last.type === "configuration_update" && isJsonObject(last.reasoning)
-      ? last.reasoning.effort
+  const initialEffort =
+    isJsonObject(payload.reasoning) && typeof payload.reasoning.effort === "string"
+      ? payload.reasoning.effort
       : undefined;
-  const expectedPrefix = serializeMessages(rt, pi, model, prefixEntries, {
-    currentEffort: typeof effort === "string" ? effort : undefined,
-  });
+  const expectedPrefix = serializeMessages(rt, pi, model, prefixEntries, { initialEffort });
   const prefixIndex = findUniqueSequence(payload.input, expectedPrefix);
   if (prefixIndex === undefined) return undefined;
   const tailIndex = prefixIndex + expectedPrefix.length;
+  const prologue = payload.input.slice(0, prefixIndex);
+  const precedingEffort = prologue.findLast(isEffortUpdate)?.reasoning.effort ?? initialEffort;
+  // Pi omits repeated efforts. The tail can still depend on the last change
+  // in the history we replace with the opaque checkpoint.
+  const lastChange = expectedPrefix.findLast(isEffortUpdate);
+  const retainedChange =
+    lastChange && lastChange.reasoning.effort !== precedingEffort ? [lastChange] : [];
 
   const rewritten: JsonObject = {
     ...payload,
     input: [
-      ...structuredClone(payload.input.slice(0, prefixIndex)),
+      ...structuredClone(prologue),
       ...cloneItems(details.compactedWindow),
+      ...retainedChange,
       ...structuredClone(payload.input.slice(tailIndex)),
     ],
   };

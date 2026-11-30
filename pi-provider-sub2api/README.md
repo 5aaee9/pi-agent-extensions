@@ -4,7 +4,7 @@ A [pi](https://github.com/earendil-works/pi-mono) provider extension for Sub2API
 
 ## Requirements
 
-- Pi 1.6.0 or newer. Prompt replacements no longer apply on earlier versions.
+- Pi 1.6.1 or newer. Native Codex compaction uses Pi's reasoning-effort serializer to replay saved checkpoints.
 - Node.js 22.19 or newer
 - A Sub2API-compatible relay exposing `GET /backend-api/codex/models` for explicitly configured Codex providers, or `GET /v1/models` for other providers (including [xAI entries](#xai-grok-entries)), plus at least one supported generation endpoint
 
@@ -121,7 +121,7 @@ An xAI entry rejects settings that do not apply to it, naming the provider and f
 - `serverTools` may be omitted or contain only empty groups; hosted tools are outside this entry type.
 - `requestModes` and `modelRequestModes` are validated and kept in the file, but stay inactive for every model of the entry.
 
-xAI entries require Pi 1.6.0 or newer. On a host without Pi's public OpenAI Responses adapter, xAI entries are disabled with an error on stderr while other entries keep working.
+xAI entries use Pi's public OpenAI Responses adapter. On a host without that adapter, xAI entries are disabled with an error on stderr while other entries keep working.
 
 #### Models and metadata
 
@@ -239,13 +239,13 @@ A pattern matches the whole model ID. `*` matches any sequence of characters, in
 
 Rules run in the order they are written. Each rule sees the text produced by the rules before it. A rule whose pattern does not match this model is skipped. When `from` is not in the system prompt, that rule is skipped and the request continues; this is not an error. Every occurrence of `from` is replaced. The surrounding prompt text, every later input item, and other fields such as tools, stay as they were. The same model ID on another provider uses only that provider's rules.
 
-On Pi 1.6.0 or newer, rules edit only the string content of the leading `developer` or `system` message in `input` on `openai-codex-responses` models. Other APIs (`openai-responses`, `openai-completions`, and `anthropic-messages`) are unchanged. Native Codex compaction builds its own request and is separate from this hook. The Codex developer-role rename, below, runs after these rules.
+Rules edit only the string content of the leading `developer` or `system` message in `input` on `openai-codex-responses` models. Other APIs (`openai-responses`, `openai-completions`, and `anthropic-messages`) are unchanged. Native Codex compaction builds its own request and is separate from this hook. The Codex developer-role rename, below, runs after these rules.
 
 Other keys on a rule are ignored. A value that is not an array, a rule that is not an object, an empty `models` list, an invalid pattern, an empty or non-string `from`, or a non-string `to` fails configuration loading with an error that names the provider and the field. Reload after editing the file.
 
 ### Codex developer role
 
-Pi 1.6.0 does not send a top-level `instructions` field. The system prompt is the first `input` message. A reasoning model already uses `developer`. A model Pi does not mark as reasoning uses `system`.
+Pi's Codex adapter omits the top-level `instructions` field. The system prompt is the first `input` message. A reasoning model already uses `developer`. A model Pi does not mark as reasoning uses `system`.
 
 The current official Codex client does the same for every model: its Responses request has no `instructions` field, and the base prompt is a `developer` item in `input`. An unfixed Sub2API Codex OAuth gateway copies `system` messages into top-level `instructions` and drops them from `input`. On every `openai-codex-responses` model, including GPT-6.1, GPT-5, and `codex-*`, this extension renames each `system` item to `developer` before the request is sent. Native compaction uses the same rename. The text, the order, and every other field stay as they were. A request that already uses `developer` is unchanged. An `instructions` value that is already present is not added, removed, or rewritten. `openai-responses`, `openai-completions`, and `anthropic-messages` are unchanged.
 
@@ -468,7 +468,7 @@ Additional behavior:
 - For automatically routed and non-Codex providers, `GET /v1/models` remains the authoritative model inventory. When an OpenAI model is missing token limits or reasoning-effort capabilities, the extension best-effort merges metadata for the same model ID from Sub2API's `GET /backend-api/codex/models` manifest; manifest-only models are not registered in this mode. The `gpt-5.6` inventory alias uses `gpt-5.6-sol` metadata.
 - Remote model metadata accepts `context_window`, `contextWindow`, `context_length`, `max_context_tokens`, `max_input_tokens`, `limit.context`, and `limits.context` for context size. Output limits accept `max_tokens`, `maxTokens`, `max_output_tokens`, `max_completion_tokens`, `limit.output`, and `limits.output`; the first valid positive integer is used, so an invalid earlier alias does not hide a valid later one. Supported thinking efforts are read from `supported_reasoning_levels` or `supportedReasoningLevels`, accepting both Codex object entries such as `{ "effort": "ultra" }` and string values.
 - Missing context windows are filled from pi's catalog for the selected API (`anthropic`, `openai-codex`, or `openai`). For output limits, a valid relay value takes precedence over the catalog value for the same model ID. Both must fit the resolved context window. Catalog context windows describe model capacity, not a guarantee that every relay account supports it; Claude context windows are not inferred from Sub2API's generated Codex manifest. When the host SDK supports it, the extension restores Pi's locally cached runtime catalog offline to pick up newly added models and updated limits/prices, then falls back to the bundled static catalog. This does not refresh catalogs over the network or add models absent from the relay inventory. If runtime metadata is unavailable, the extension uses the bundled catalog. Only fields still unavailable after remote and catalog lookup fall back to a 200,000-token context window and a model-family-specific output limit.
-- By default, Pi 1.6.0 sends `max_output_tokens` on Codex turns. It starts with the registered output limit (relay, then catalog, then the model-specific default, capped to the context window), clamps it per turn to the remaining context room, and floors it at 16.
+- By default, Pi sends `max_output_tokens` on Codex turns. It starts with the registered output limit (relay, then catalog, then the model-specific default, capped to the context window), clamps it per turn to the remaining context room, and floors it at 16.
 - Each Codex remote compaction attempt has a five-minute timeout. Attempts reject redirects, cap the SSE response at 32 MiB, and retain at most 64,000 estimated message tokens or 16 MiB of replay messages so native checkpoints remain bounded.
 - Network interception is request-scoped; process-wide transports are never patched.
 
@@ -496,7 +496,7 @@ Use HTTPS for remote relays. Plain HTTP is accepted for trusted local developmen
 
 ## Development
 
-Verified against Pi 1.6.0.
+Verified against Pi 1.7.0.
 
 From the repository root:
 

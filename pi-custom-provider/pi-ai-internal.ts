@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Adapted internals from @earendil-works/pi-ai (`dist/api/simple-options.js`,
-// `dist/api/transform-messages.js`, and `dist/utils/estimate.js`), aligned with 1.6.0.
+// `dist/api/transform-messages.js`, and `dist/utils/estimate.js`), aligned with 1.7.0.
 //
 // Pi's extension module mapping exposes selected public entrypoints,
 // including transcript helpers, but the `api/*` submodules cannot be
