@@ -188,6 +188,16 @@ Each field resolves independently, first match wins: the current model's unsaved
 
 Model keys follow the `compress_model` rules (1–256 characters, no surrounding whitespace or control characters). A `null`, non-object, or unknown value fails configuration loading with an error naming the provider and field; other keys inside a modes object are ignored, so a misspelled field such as `service_tier` has no effect. These settings only choose what the extension sends; they do not establish that a model or account is eligible for a tier or program, and the upstream reports any rejection.
 
+To set the service tier before the first request, launch Pi with one of these flags:
+
+```sh
+pi --fast
+pi --ultrafast
+pi -p --fast -- "Summarize this project"
+```
+
+The flag temporarily overrides the saved tier for the model selected at startup. It applies only to that provider and model and resets on `/reload`. Use `--` before a positional prompt so Pi parses it as a prompt. `--ultrafast` requires Responses or Codex Responses. If both flags are supplied or the selected model does not support the requested tier, Pi continues with the existing preferences and shows a warning.
+
 Mode commands change only the selected provider/model, in memory:
 
 - `/toggle-fast` and `/toggle-ultrafast` select a tier. They are mutually exclusive; toggling the active tier off selects `default`.

@@ -99,6 +99,15 @@ function describeBillingFailure(provider: string, result: BillingRefreshResult) 
 }
 
 export default async function (pi: ExtensionAPI) {
+  pi.registerFlag?.("fast", {
+    type: "boolean",
+    description: "Use the Fast service tier for the initial Sub2API model",
+  });
+  pi.registerFlag?.("ultrafast", {
+    type: "boolean",
+    description: "Use the Ultrafast service tier for the initial Sub2API model",
+  });
+
   const configPath = getConfigPath();
   let relays: RelayConfig[];
   try {
@@ -703,8 +712,32 @@ export default async function (pi: ExtensionAPI) {
     return result;
   };
 
-  pi.on("session_start", (_event, ctx) => {
+  const applyStartupTier = (ctx: ExtensionContext) => {
+    const fast = pi.getFlag?.("fast") === true;
+    const ultrafast = pi.getFlag?.("ultrafast") === true;
+    if (!fast && !ultrafast) return;
+
+    const warn = (message: string) => {
+      if (ctx.hasUI) ctx.ui.notify(message, "warning");
+      else console.warn(`[sub2api] ${message}`);
+    };
+    if (fast && ultrafast) {
+      warn("--fast and --ultrafast are mutually exclusive.");
+      return;
+    }
+
+    const tier = fast ? "fast" : "ultrafast";
+    const model = ctx.model;
+    if (!supportsServiceTier(model, tier)) {
+      warn(`${fast ? "Fast" : "Ultrafast"} mode is not supported for the selected model.`);
+      return;
+    }
+    requestModes.set(model, { serviceTier: tier });
+  };
+
+  pi.on("session_start", (event, ctx) => {
     bindProviderClaim(providerClaim, modelRuntimeOf(ctx));
+    if (event.reason === "startup") applyStartupTier(ctx);
     installUsageFooter(ctx);
     if (ctx.model) {
       refreshActiveQuota(
