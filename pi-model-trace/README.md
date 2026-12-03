@@ -10,7 +10,7 @@ pi install npm:@indexyz/pi-model-trace
 
 Releases are published to npm as `@indexyz/pi-model-trace`; each release is tagged `@indexyz/pi-model-trace@<version>`.
 
-Requires Pi 1.5.0 or newer.
+Requires Pi 1.5.0 or newer. Probe usage accounting requires Pi 1.8.0 or newer.
 
 To try a repository checkout (after `npm install` at the repository root):
 
@@ -60,7 +60,10 @@ to the transcript as a `model-trace` message.
   whose prompts differ strongly from the bank's采集环境 can skew attribution.
 - Probe processes load persisted and project resources independently. Providers
   registered only in the parent session's memory are not available in probes.
-- Probes consume the target model's inference quota (three ~300-token answers).
+- Probes consume the target model's inference quota. On Pi 1.8.0 and newer,
+  the parent session's token and cost totals include usage reported by each
+  probe, including billed attempts that are retried. `/session` attributes it
+  to the responding model.
 - The fingerprint core and challenge generator are TypeScript ports of upstream
   `fingerprint-core.mjs` / `fingerprint.py` (MIT License, © 2026 xqy2006).
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -17,6 +18,9 @@ import {
   type FingerprintBank,
 } from "./fingerprint.ts";
 
+import { recordProbeUsage, USAGE_FLAG } from "./probe-usage.ts";
+
+const PROBE_USAGE_PATH = fileURLToPath(new URL("./probe-usage.ts", import.meta.url));
 const BANK_URL = new URL("./data/unified_bank.json", import.meta.url);
 const PROBE_COUNT = 3;
 const PROBE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -65,6 +69,9 @@ async function runProbe(
     "--model",
     `${model.provider}/${model.id}`,
   ];
+  const usageMarker =
+    typeof pi.appendUsage === "function" ? `[model-trace:${randomUUID()}]` : undefined;
+  if (usageMarker) args.push("-e", PROBE_USAGE_PATH, `--${USAGE_FLAG}`, usageMarker);
   if (thinkingLevel) args.push("--thinking", thinkingLevel);
   args.push(challenge.prompt);
 
@@ -75,12 +82,16 @@ async function runProbe(
     timeout: PROBE_TIMEOUT_MS,
     maxBuffer: PROBE_MAX_OUTPUT_BYTES,
   });
+  const stderr =
+    usageMarker && !signal.aborted
+      ? recordProbeUsage(pi, result.stderr, usageMarker)
+      : result.stderr;
   let error: string | undefined;
   if (signal.aborted) error = "probe cancelled";
   else if (result.truncated) error = "probe exceeded 1 MiB output limit";
   else if (result.killed) error = "probe timed out";
   else if (result.code !== 0)
-    error = `probe exited ${result.code}: ${result.stderr.trim().slice(-300) || "no stderr"}`;
+    error = `probe exited ${result.code}: ${stderr.trim().slice(-300) || "no stderr"}`;
   else if (!result.stdout.trim()) error = "empty response";
 
   // A failed or truncated sequence is not a completed model response.

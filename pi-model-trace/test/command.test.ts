@@ -22,7 +22,12 @@ interface RpcEvent {
   id?: string;
   success?: boolean;
   message?: unknown;
-  data?: { messages?: Array<{ customType?: string; content: string }> };
+  entry?: { type: string; provider: string; model: string; kind: string };
+  data?: {
+    messages?: Array<{ customType?: string; content: string }>;
+    tokens?: { total: number };
+    cost?: number;
+  };
 }
 
 interface TraceSession {
@@ -79,10 +84,15 @@ async function withTrace(
           id: "trace-probe",
           object: "chat.completion.chunk",
           created: 1,
-          model: "local",
+          model: "served-local",
+          ...(finishReason && {
+            usage: { prompt_tokens: 10, completion_tokens: 300, total_tokens: 310 },
+          }),
           choices: [{ index: 0, delta, finish_reason: finishReason }],
         })}\n\n`;
-      response.write(chunk({ role: "assistant", content: numbers }, null));
+      for (const number of numbers.split(", ")) {
+        response.write(chunk({ content: number + ", " }, null));
+      }
       response.write(chunk({}, "stop"));
       response.end("data: [DONE]\n\n");
     });
@@ -114,6 +124,7 @@ async function withTrace(
               {
                 id: "local",
                 reasoning: true,
+                cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
                 thinkingLevelMap: { off: "none", high: "high" },
                 compat: { supportsReasoningEffort: true, thinkingFormat: "openai" },
                 contextWindow: 128000,
@@ -254,6 +265,38 @@ describe("/model-trace through Pi RPC", () => {
       for (const count of counts) {
         expect(count).toBeGreaterThanOrEqual(292);
         expect(count).toBeLessThanOrEqual(332);
+      }
+    });
+  }, 30000);
+
+  it("accounts for a billed attempt and its retry under the responding model", async () => {
+    const childExtension = `
+      import { mkdirSync } from "node:fs";
+      import { join } from "node:path";
+      export default function (pi) {
+        pi.on("session_start", () => { console.error("[pi-model-trace:usage] diagnostic, not a usage record"); });
+        pi.on("turn_end", () => {
+          try { mkdirSync(join(process.env.PI_CODING_AGENT_DIR, "failed-once")); }
+          catch (error) { if (error.code === "EEXIST") return; throw error; }
+          process.exit(1);
+        });
+      }
+    `;
+    await withTrace({ childExtension }, async (session) => {
+      expect(await runCommand(session)).toContain("有效回答 3/3");
+      expect(session.requests).toHaveLength(4);
+      session.send({ id: "stats", type: "get_session_stats" });
+      const stats = await session.waitForEvent((event) => event.id === "stats");
+      expect(stats.data?.tokens?.total).toBe(4 * 310);
+      expect(stats.data?.cost).toBeCloseTo((4 * (10 + 300 * 2)) / 1_000_000, 10);
+      const usageEntries = session.events.filter((event) => event.entry?.type === "usage");
+      expect(usageEntries).toHaveLength(4);
+      for (const { entry } of usageEntries) {
+        expect(entry).toMatchObject({
+          kind: "model-trace",
+          provider: "audit",
+          model: "served-local",
+        });
       }
     });
   }, 30000);
