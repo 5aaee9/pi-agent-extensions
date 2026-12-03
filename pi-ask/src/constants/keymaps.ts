@@ -1,4 +1,4 @@
-import { matchesKey } from "@earendil-works/pi-tui";
+import { matchesKey, parseKey } from "@earendil-works/pi-tui";
 import type { AskConfig, AskConfigKeymaps } from "../config/schema.ts";
 
 const DIGIT_SHORTCUT_PATTERN = /^[1-9]$/;
@@ -187,16 +187,12 @@ export function formatBindingLabel(keys: readonly string[]): string {
 }
 
 export function matchesBinding(data: string, binding: AskKeyBinding): boolean {
-  return binding.keys.some((key) => {
-    if (key.length === 1) {
-      return data === key;
-    }
-    return matchesKey(data, key as KeyId);
-  });
+  return binding.keys.some((key) => matchesKey(data, key as KeyId));
 }
 
 export function matchesDigitShortcut(data: string): number | null {
-  return DIGIT_SHORTCUT_PATTERN.test(data) ? Number(data) : null;
+  const key = parseKey(data);
+  return key !== undefined && DIGIT_SHORTCUT_PATTERN.test(key) ? Number(key) : null;
 }
 
 export function getAskKeyBindings(config: AskConfig): Record<string, AskKeyBinding> {

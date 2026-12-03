@@ -9,8 +9,10 @@ import {
   ENTER,
   ESCAPE,
   FINISHED,
+  FORM,
   PACKAGES,
   QUESTION,
+  REVIEW,
   TAB,
   askCall,
   askResultDetails,
@@ -56,6 +58,23 @@ async function press(terminal: Terminal, keys: string, expected: string): Promis
   terminal.send(keys);
   await terminal.waitForText(expected, { mark });
 }
+
+scenario(
+  "encoded question-mark and digit shortcuts open settings and select an answer",
+  PACKAGES,
+  async ({ probeServer, terminal }) => {
+    const server = await probeServer(askingScript(FORM));
+    const form = terminal(["--no-session", ...PROBE_ARGS, PROMPT]);
+    await form.waitForText(QUESTION);
+    const xtermQuestionMark = "\u001B[27;2;63~";
+    const kittyDigitTwo = "\u001B[50u";
+    await press(form, xtermQuestionMark, "Edit this config file");
+    await press(form, xtermQuestionMark, QUESTION);
+    await press(form, kittyDigitTwo, REVIEW);
+    await press(form, ENTER, FINISHED);
+    assert.equal(sentText(server.requests.at(-1), "tool"), "Scope: Changed packages");
+  },
+);
 
 scenario(
   "the dismiss guard keeps a dirty form open until a second press, and a tab change re-arms it",
