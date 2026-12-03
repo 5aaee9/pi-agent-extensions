@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+### Patch Changes
+
+- Recognize question-mark, digit, and other single-key form shortcuts in terminals using Kitty CSI-u or xterm modifyOtherKeys.
+
 ## 0.2.2
 
 ### Patch Changes

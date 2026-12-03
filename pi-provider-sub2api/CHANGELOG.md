@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2
+
+### Patch Changes
+
+- Include separately recorded model usage, such as cache warming and subagent calls, in the session footer’s token and cost totals.
+
 ## 0.8.1
 
 ### Patch Changes
