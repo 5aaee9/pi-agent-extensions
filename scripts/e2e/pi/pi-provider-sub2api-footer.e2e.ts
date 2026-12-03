@@ -54,6 +54,29 @@ async function waitForRow(term: Terminal, provider: string, row: string): Promis
   );
 }
 
+function sessionWithUsage(cwd: string): string {
+  const timestamp = new Date().toISOString();
+  const header = { type: "session", version: 3, id: "footer-session", cwd, timestamp };
+  const entry = {
+    type: "usage",
+    id: "01962abc",
+    parentId: null,
+    timestamp,
+    kind: "subagent",
+    provider: "relay",
+    model: "gpt-5.5",
+    usage: {
+      input: 8,
+      output: 4,
+      cacheRead: 16,
+      cacheWrite: 2,
+      totalTokens: 30,
+      cost: { input: 1, output: 0.25, cacheRead: 0, cacheWrite: 0, total: 1.25 },
+    },
+  };
+  return `${JSON.stringify(header)}\n${JSON.stringify(entry)}\n`;
+}
+
 const terminalArgs = (sessionDir: string, provider: string, model: string): readonly string[] => [
   "--session-dir",
   sessionDir,
@@ -76,9 +99,12 @@ scenario(
       relay: { baseURL: relay.v1, token: "tok", api: "openai-codex-responses" },
     });
     const fixture = world.writeAgentFile("e2e-status.ts", STATUS_EXTENSION);
+    const session = world.writeAgentFile("fixtures/session.jsonl", sessionWithUsage(world.cwd));
     const term = terminal([
       "--extension",
       fixture,
+      "--session",
+      session,
       ...terminalArgs(world.sessionDir, "relay", "gpt-5.5"),
     ]);
     await term.waitForText(USAGE_ROW);
@@ -87,7 +113,7 @@ scenario(
     assert.ok(between.includes(`[${String(TERMINAL_ROWS)};1H`), JSON.stringify(between));
 
     term.send("hello\r");
-    await term.waitForText("↑80 ↓10 R20 CH20.0%");
+    await term.waitForText("↑88 ↓14 R36 W2 CH20.0% $1.25");
 
     await runSlash(term, "/toggle-fast", `${USAGE_ROW} [FAST]`);
     await runSlash(term, "/toggle-daybreak", `${USAGE_ROW} [FAST] [DAYBREAK]`);

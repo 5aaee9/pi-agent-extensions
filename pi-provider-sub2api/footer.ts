@@ -129,7 +129,11 @@ function collectFooterUsage(ctx: ExtensionContext) {
           latestCacheHitRate = promptTokens > 0 ? (cacheRead / promptTokens) * 100 : undefined;
         }
       }
-    } else if (record?.type === "branch_summary" || record?.type === "compaction") {
+    } else if (
+      record?.type === "usage" ||
+      record?.type === "branch_summary" ||
+      record?.type === "compaction"
+    ) {
       addFooterUsage(totals, record.usage);
     }
   }
