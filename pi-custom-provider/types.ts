@@ -53,6 +53,12 @@ export interface ModelsDevCache extends ModelsDevCatalog {
   trimmed?: true;
 }
 
+export interface PromptReplacement {
+  models: string[];
+  from: string;
+  to: string;
+}
+
 export interface ProviderDefinition {
   name: string;
   baseURL: string;
@@ -73,6 +79,7 @@ export interface ProviderDefinition {
   fallbackModels: DiscoveredModel[];
   reasoningPattern?: RegExp;
   sessionAffinityHeader?: string;
+  promptReplacements: PromptReplacement[];
   cache: CacheOptions;
 }
 

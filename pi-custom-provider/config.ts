@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { parseDiscoveredModel } from "./model-metadata.ts";
+import { parsePromptReplacements } from "./prompt-replacements.ts";
 import {
   CONFIG_FILENAME,
   DEFAULT_CACHE_TTL_SECONDS,
@@ -343,6 +344,12 @@ export function parseProvider(
     sessionAffinityHeader: parseSessionAffinityHeader(
       name,
       record.sessionAffinityHeader ?? record.session_affinity_header,
+    ),
+    promptReplacements: parsePromptReplacements(
+      name,
+      record.promptReplacements !== undefined
+        ? record.promptReplacements
+        : record.prompt_replacements,
     ),
     cache: parseCacheOptions(record.cache, {
       ...defaults,

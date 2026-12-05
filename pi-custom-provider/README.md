@@ -10,6 +10,7 @@
 - 从 [models.dev](https://models.dev/) 补全价格、上下文窗口、输出上限、模态和 reasoning/thinking 元数据
 - 缓存上游模型列表和 models.dev 元数据到 `~/.pi/agent/custom-provider-models.json`
 - 根据上游或 models.dev 返回的 reasoning/thinking 能力映射 pi 的思考等级
+- 可选按模型生效的系统提示词字面量替换（`promptReplacements`，覆盖上述全部 4 种 API）
 
 ## 安装
 
@@ -181,6 +182,48 @@ Ollama 本身不要求鉴权，但 pi 会过滤没有 credential 的 provider，
 - `sessionAffinityHeader`：在每个 LLM 请求（含重试）上注入值为当前 pi 会话 UUID 的请求头。`true` 等价于 `"x-session-id"`；上游需要别的 header 名时直接写名字。
 
 模型列表还会注册到 pi 原生的模型刷新流程：刷新时使用 `auth.json` 中已存储的 credential（如果有），否则回退到 `apiKey` 配置值。
+
+### 系统提示词替换（`promptReplacements`）
+
+可在任意 provider 下配置可选的 `promptReplacements`（也兼容 `prompt_replacements`），在发送请求前按模型替换首个系统提示词中的字面量文本。省略该字段或设为 `[]` 时请求保持原样，且不会注册请求拦截钩子：
+
+```json
+{
+  "providers": {
+    "gateway": {
+      "baseURL": "https://gateway.example.com/v1",
+      "apiKey": "$GATEWAY_API_KEY",
+      "api": "anthropic-messages",
+      "promptReplacements": [
+        {
+          "models": ["claude-*", "gemini-*"],
+          "from": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+          "to": "You are a helpful, knowledgeable, and direct AI assistant."
+        }
+      ]
+    }
+  }
+}
+```
+
+每条规则包含三个字段（额外字段会被忽略）：
+
+| 字段     | 说明                                                     |
+| -------- | -------------------------------------------------------- |
+| `models` | 一个或多个精确模型 ID 或通配符模式，命中任意一项即生效。 |
+| `from`   | 要查找的非空字面量文本（区分大小写、不做正则解析）。     |
+| `to`     | 替换后的文本；设为 `""` 会删除所有匹配到的 `from`。      |
+
+匹配与替换规则：
+
+- **通配符**：模式匹配整个模型 ID 且区分大小写。`*` 匹配任意字符序列（含空串），其它字符（包括 `.`、`+` 等正则元字符）按字面量匹配；例如 `gemini-*` 匹配 `gemini-2.5-pro`，不匹配 `gemini` 或 `my-gemini-2.5-pro`，`*` 匹配该 provider 下的所有模型。每个模式需为 1–256 字符、无首尾空白且不含控制字符。
+- **执行顺序与作用域**：仅在当前请求归属声明规则的 provider、模型 ID 命中且请求体的 `model` 与当前模型一致时生效。规则按声明顺序依次执行，后续规则看到前序规则替换后的结果；每条规则替换全部出现位置。`from` 不存在时静默跳过，不会报错。
+- **覆盖的 4 种 API**：
+  - `openai-completions`：替换 `messages[0]`（`system` 或 `developer` 角色）的字符串 `content`，或文本块数组中的 `{ type: "text", text }`（保留 `cache_control` 等字段）。
+  - `openai-responses`：替换 `input[0]`（`developer` 或 `system` 消息）的字符串 `content`。
+  - `anthropic-messages`：替换顶层 `system`（文本块数组中的 `{ type: "text", text }` 或纯字符串，保留 `cache_control` 等字段）。
+  - `ollama-chat`：替换 `messages[0]`（`system` 角色）的字符串 `content`。
+- **其余内容保持不变**：只改首个系统提示词，后续 `system`/`developer` 消息、用户消息、`tools` 及其他请求字段均不变；修改 `promptReplacements` 后 `/reload` 即生效，不会触发模型发现缓存失效。配置非法（非数组、空 `models`、非法模式、空 `from`、非字符串 `to`）会在加载配置时报错，指明 provider 与字段名，不会输出 `apiKey`/`token`。
 
 ### models.dev 补全
 

@@ -30,6 +30,7 @@
     "models-dev.ts",
     "ollama.ts",
     "pi-ai-internal.ts",
+    "prompt-replacements.ts",
     "thinking.ts",
     "types.ts",
     "util.ts",

@@ -16,6 +16,7 @@ import {
   enrichWithModelsDev,
   loadModelsDevCatalog,
 } from "./models-dev.ts";
+import { applyPromptReplacements } from "./prompt-replacements.ts";
 import type { DiscoveredModel, ModelsDevCatalog, ProviderDefinition } from "./types.ts";
 
 export { mapThinkingLevels, thinkingFromSuffix, variantKey } from "./thinking.ts";
@@ -201,6 +202,19 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
       const sessionId = ctx.sessionManager?.getSessionId?.();
       if (sessionId) event.headers[headerName] = sessionId;
     });
+  }
+
+  const promptReplacements = new Map(
+    providers.flatMap((provider) =>
+      provider.promptReplacements.length > 0
+        ? [[provider.name, provider.promptReplacements] as const]
+        : [],
+    ),
+  );
+  if (promptReplacements.size > 0) {
+    pi.on("before_provider_request", (event, ctx) =>
+      applyPromptReplacements(event.payload, ctx.model, promptReplacements),
+    );
   }
 
   pi.registerCommand("refresh-custom-provider-models", {
