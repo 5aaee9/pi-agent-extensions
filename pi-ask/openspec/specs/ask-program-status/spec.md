@@ -54,6 +54,16 @@ On a Pi host without the `blocked` option, the extension SHALL write an OSC 7501
 - **WHEN** the form closes while the agent is idle and the most recent status change was a successful compaction outside a run
 - **THEN** stdout receives a root `state=done:app=pi` record
 
+#### Scenario: Form closed after a failed manual compaction
+
+- **WHEN** the form closes while the agent is idle and the most recent status change was a failed manual compaction outside a run
+- **THEN** stdout receives a root `state=error:app=pi` record whose `msg` is the first line of the compaction error message
+
+#### Scenario: Form closed after an aborted manual compaction
+
+- **WHEN** the form closes while the agent is idle and the most recent status change was an aborted manual compaction outside a run
+- **THEN** stdout receives a root `state=idle:app=pi` record
+
 #### Scenario: Reporting disabled or unavailable
 
 - **WHEN** stdout is not a TTY or `PI_PROGRAM_STATUS` is `0`

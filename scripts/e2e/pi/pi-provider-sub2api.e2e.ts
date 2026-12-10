@@ -173,8 +173,14 @@ scenario(
     const models = modelsOf(await client.send({ type: "get_available_models" }));
     const find = (provider: string, id: string): JsonRecord | undefined =>
       models.find((model) => model["provider"] === provider && model["id"] === id);
-    assert.deepEqual(find("auto", "claude-opus-4-6")?.["compat"], { forceAdaptiveThinking: true });
-    assert.deepEqual(find("auto", "claude-opus-4-6")?.["thinkingLevelMap"], { xhigh: "max" });
+    assert.deepEqual(find("auto", "claude-opus-4-6")?.["compat"], {
+      forceAdaptiveThinking: true,
+      supportsStrictTools: true,
+    });
+    assert.deepEqual(find("auto", "claude-opus-4-6")?.["thinkingLevelMap"], {
+      xhigh: "max",
+      max: "max",
+    });
     assert.equal(find("auto", "grok-e2e")?.["reasoning"], false);
     assert.deepEqual(find("auto", "gpt-5.5")?.["thinkingLevelMap"], {
       off: "none",

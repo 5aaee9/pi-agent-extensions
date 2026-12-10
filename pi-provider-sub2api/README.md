@@ -506,7 +506,7 @@ Use HTTPS for remote relays. Plain HTTP is accepted for trusted local developmen
 
 ## Development
 
-Verified against Pi 1.7.0.
+Verified against Pi 1.9.0.
 
 From the repository root:
 

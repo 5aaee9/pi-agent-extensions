@@ -5,6 +5,8 @@ import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { parseProvider } from "../config.ts";
+import { applyProviderHeuristics, modelConfigForProvider } from "../discovery.ts";
 import { parseDiscoveredModel } from "../index.ts";
 import {
   jsonResponse,
@@ -115,6 +117,84 @@ describe("upstream model metadata", () => {
       reasoning: false,
       thinkingLevelMap: undefined,
     });
+  });
+
+  it("passes rank and label from modelDefaults and modelOverrides while ignoring invalid values", () => {
+    const provider = parseProvider(
+      "gateway",
+      {
+        baseURL: "https://gateway.example.com/v1",
+        api: "openai-completions",
+        modelDefaults: {
+          rank: 50,
+          label: "  default-tag  ",
+        },
+        modelOverrides: {
+          overridden: {
+            rank: 10,
+            label: "  fast  ",
+          },
+          "invalid-override": {
+            rank: Number.NaN,
+            label: "   ",
+          },
+        },
+      },
+      {},
+    );
+
+    const fromDefault = applyProviderHeuristics(
+      provider,
+      parseDiscoveredModel({ id: "plain" }, "openai-completions")!,
+    );
+    expect(modelConfigForProvider(provider, fromDefault)).toMatchObject({
+      rank: 50,
+      label: "default-tag",
+    });
+
+    const overridden = applyProviderHeuristics(
+      provider,
+      parseDiscoveredModel({ id: "overridden" }, "openai-completions")!,
+    );
+    expect(modelConfigForProvider(provider, overridden)).toMatchObject({
+      rank: 10,
+      label: "fast",
+    });
+
+    const invalidOverride = applyProviderHeuristics(
+      provider,
+      parseDiscoveredModel({ id: "invalid-override" }, "openai-completions")!,
+    );
+    expect(modelConfigForProvider(provider, invalidOverride)).toMatchObject({
+      rank: 50,
+      label: "default-tag",
+    });
+
+    const invalidDefaultsProvider = parseProvider(
+      "invalid-defaults",
+      {
+        baseURL: "https://gateway.example.com/v1",
+        api: "openai-completions",
+        modelDefaults: {
+          rank: Number.POSITIVE_INFINITY,
+          label: "   ",
+        },
+        modelOverrides: {
+          "nan-override": {
+            rank: Number.NaN,
+            label: "",
+          },
+        },
+      },
+      {},
+    );
+    const noDefaults = applyProviderHeuristics(
+      invalidDefaultsProvider,
+      parseDiscoveredModel({ id: "nan-override" }, "openai-completions")!,
+    );
+    const config = modelConfigForProvider(invalidDefaultsProvider, noDefaults);
+    expect(config).not.toHaveProperty("rank");
+    expect(config).not.toHaveProperty("label");
   });
 });
 

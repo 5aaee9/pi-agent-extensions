@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Adapted internals from @earendil-works/pi-ai (`dist/api/simple-options.js`,
-// `dist/api/transform-messages.js`, and `dist/utils/estimate.js`), aligned with 1.7.0.
+// `dist/api/transform-messages.js`, and `dist/utils/estimate.js`), aligned with 1.9.0.
 //
 // Pi's extension module mapping exposes selected public entrypoints,
 // including transcript helpers, but the `api/*` submodules cannot be
@@ -193,6 +193,7 @@ export function buildBaseOptions(
   model: Model<Api>,
   context: TranscriptContext,
   options?: SimpleStreamOptions,
+  apiKey?: string,
 ): StreamOptions {
   return {
     temperature: options?.temperature,
@@ -204,7 +205,7 @@ export function buildBaseOptions(
     maxTokens: clampMaxTokensToContext(model, context, options?.maxTokens ?? model.maxTokens),
     signal: options?.signal,
     telemetry: options?.telemetry,
-    apiKey: options?.apiKey,
+    apiKey: apiKey || options?.apiKey,
     fetch: options?.fetch,
     transport: options?.transport,
     cacheRetention: options?.cacheRetention,

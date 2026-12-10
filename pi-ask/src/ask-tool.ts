@@ -22,6 +22,7 @@ export function registerAskTool(pi: ExtensionAPI, remoteAsk?: RemoteAskRuntime) 
     name: "ask_user_question",
     label: "Ask User",
     description: ASK_TOOL_DESCRIPTION,
+    exposure: "model-only",
     promptSnippet:
       "Clarify ambiguous or preference-sensitive decisions with a short interactive interview before proceeding",
     promptGuidelines: [...ASK_TOOL_PROMPT_GUIDELINES],

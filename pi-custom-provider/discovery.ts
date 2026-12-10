@@ -172,6 +172,16 @@ export function applyProviderHeuristics(
       next.thinkingLevelMapProvided = true;
     }
   }
+  if (
+    next.rank === undefined &&
+    typeof defaults.rank === "number" &&
+    Number.isFinite(defaults.rank)
+  ) {
+    next.rank = defaults.rank;
+  }
+  if (next.label === undefined && typeof defaults.label === "string" && defaults.label.trim()) {
+    next.label = defaults.label.trim();
+  }
   next.compat = mergeCompat(asRecord(defaults.compat), next.compat);
   return next;
 }
@@ -188,6 +198,8 @@ function applyModelOverride(model: DiscoveredModel, override: JsonRecord | undef
     "cost",
     "thinkingLevelMap",
     "compat",
+    "rank",
+    "label",
   ]) {
     if (override[key] !== undefined) (result as JsonRecord)[key] = structuredClone(override[key]);
   }
@@ -212,6 +224,11 @@ function applyModelOverride(model: DiscoveredModel, override: JsonRecord | undef
   if (typeof result.reasoning !== "boolean") result.reasoning = model.reasoning;
   if (!Array.isArray(result.input)) result.input = model.input;
   if (!asRecord(result.cost)) result.cost = model.cost;
+  if (typeof result.rank !== "number" || !Number.isFinite(result.rank)) {
+    result.rank = model.rank;
+  }
+  result.label =
+    typeof result.label === "string" && result.label.trim() ? result.label.trim() : model.label;
   return result;
 }
 
@@ -240,6 +257,8 @@ export function modelConfigForProvider(
     contextWindow,
     maxTokens,
     compat: mergeCompat(provider.compat, model.compat),
+    ...(model.rank !== undefined ? { rank: model.rank } : {}),
+    ...(model.label !== undefined ? { label: model.label } : {}),
   };
 }
 

@@ -164,6 +164,7 @@ function renderFooterStats(
   ctx: ExtensionContext,
   footerData: ReadonlyFooterDataProvider,
   width: number,
+  theme: FooterTheme,
 ) {
   const totals = collectFooterUsage(ctx);
   const parts: string[] = [];
@@ -174,29 +175,39 @@ function renderFooterStats(
   if ((totals.cacheRead > 0 || totals.cacheWrite > 0) && totals.latestCacheHitRate !== undefined) {
     parts.push(`CH${totals.latestCacheHitRate.toFixed(1)}%`);
   }
-  if (totals.cost || ctx.model?.provider === "kimi-coding") {
-    parts.push(
-      `$${totals.cost.toFixed(3)}${ctx.model?.provider === "kimi-coding" ? " (sub)" : ""}`,
-    );
+  const usingSubscription = ctx.model
+    ? ctx.model.provider === "kimi-coding" || Boolean(ctx.modelRegistry?.isUsingOAuth?.(ctx.model))
+    : false;
+  if (totals.cost || usingSubscription) {
+    parts.push(`$${totals.cost.toFixed(3)}${usingSubscription ? " (sub)" : ""}`);
   }
 
   const contextUsage = ctx.getContextUsage();
   const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
   const contextPercent = contextUsage?.percent;
-  parts.push(
+  const contextDisplay =
     contextPercent === null || contextPercent === undefined
       ? `?/${formatFooterTokens(contextWindow)}`
-      : `${contextPercent.toFixed(1)}%/${formatFooterTokens(contextWindow)}`,
-  );
+      : `${contextPercent.toFixed(1)}%/${formatFooterTokens(contextWindow)}`;
+  const contextStr =
+    contextPercent !== null && contextPercent !== undefined && contextPercent > 90
+      ? theme.fg("error", contextDisplay)
+      : contextPercent !== null && contextPercent !== undefined && contextPercent > 70
+        ? theme.fg("warning", contextDisplay)
+        : theme.fg("dim", contextDisplay);
 
-  const left = parts.join(" ");
+  const leftParts: string[] = [];
+  if (parts.length > 0) leftParts.push(theme.fg("dim", parts.join(" ")));
+  leftParts.push(contextStr);
+  const left = leftParts.join(" ");
+
   const modelName = ctx.model?.id ?? "no-model";
   const modelWithThinking = ctx.model?.reasoning
     ? `${modelName} • ${ctx.thinkingLevel === "off" ? "thinking off" : ctx.thinkingLevel}`
     : modelName;
-  let right = modelWithThinking;
+  let right = theme.fg("dim", modelWithThinking);
   if (footerData.getAvailableProviderCount() > 1 && ctx.model) {
-    const withProvider = `(${ctx.model.provider}) ${modelWithThinking}`;
+    const withProvider = theme.fg("dim", `(${ctx.model.provider}) ${modelWithThinking}`);
     if (visibleWidth(left) + 2 + visibleWidth(withProvider) <= width) right = withProvider;
   }
 
@@ -206,7 +217,7 @@ function renderFooterStats(
     return `${left}${" ".repeat(width - leftWidth - rightWidth)}${right}`;
   }
   const availableForRight = width - leftWidth - 2;
-  if (availableForRight <= 0) return truncateToWidth(left, width, "...");
+  if (availableForRight <= 0) return truncateToWidth(left, width, theme.fg("dim", "..."));
   const truncatedRight = truncateToWidth(right, availableForRight, "");
   return `${left}${" ".repeat(Math.max(1, width - leftWidth - visibleWidth(truncatedRight)))}${truncatedRight}`;
 }
@@ -230,7 +241,7 @@ export function renderUsageFooter(
 
   const lines = [
     theme.fg("dim", truncateToWidth(cwd, width, "...")),
-    theme.fg("dim", renderFooterStats(ctx, footerData, width)),
+    renderFooterStats(ctx, footerData, width, theme),
   ];
   const otherStatuses = [...footerData.getExtensionStatuses().entries()]
     .filter(([key]) => key !== USAGE_FOOTER_KEY)

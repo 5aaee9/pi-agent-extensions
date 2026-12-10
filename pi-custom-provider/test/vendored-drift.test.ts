@@ -218,6 +218,7 @@ const optionFixtures: ReadonlyArray<{
   readonly name: string;
   readonly target?: Model<Api>;
   readonly options?: SimpleStreamOptions;
+  readonly apiKey?: string;
 }> = [
   { name: "no options" },
   {
@@ -256,6 +257,16 @@ const optionFixtures: ReadonlyArray<{
   },
   { name: "a token cap above the context room", options: { maxTokens: 1_000_000 } },
   { name: "an unknown context window", target: { ...model, contextWindow: 0 } },
+  {
+    name: "explicit apiKey overrides options.apiKey",
+    options: { apiKey: "options-key" },
+    apiKey: "explicit-key",
+  },
+  {
+    name: "explicit apiKey when options.apiKey is absent",
+    options: { temperature: 0.2 },
+    apiKey: "explicit-key",
+  },
 ];
 
 const named = <T extends { readonly name: string }>(fixtures: readonly T[]) =>
@@ -296,10 +307,10 @@ describe("vendored pi-ai internals match the pinned host", () => {
     expect(estimateContextTokens(value)).toStrictEqual(hostEstimateContextTokens(value));
   });
 
-  it.each(named(optionFixtures))("buildBaseOptions: %s", (_name, { target, options }) => {
+  it.each(named(optionFixtures))("buildBaseOptions: %s", (_name, { target, options, apiKey }) => {
     const copy = target ?? model;
-    expect(buildBaseOptions(copy, longHistory, options)).toStrictEqual(
-      hostBuildBaseOptions(copy, longHistory, options),
+    expect(buildBaseOptions(copy, longHistory, options, apiKey)).toStrictEqual(
+      hostBuildBaseOptions(copy, longHistory, options, apiKey),
     );
   });
 
