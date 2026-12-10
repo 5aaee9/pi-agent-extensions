@@ -353,6 +353,7 @@ export default async function (pi: ExtensionAPI) {
             api,
             model.supportedThinkingLevels,
             ultraEnabled,
+            builtinMetadata?.thinkingLevelMap,
           ),
           input: model.input ?? ["text", "image"],
           cost: scaleModelCost(builtinMetadata?.cost, priceMultiplier),
@@ -362,7 +363,7 @@ export default async function (pi: ExtensionAPI) {
             api === "openai-codex-responses"
               ? { Authorization: escapeConfigLiteral(`Bearer ${relay.apiKey}`) }
               : undefined,
-          compat: getModelCompat(model.id, api),
+          compat: getModelCompat(model.id, api, builtinMetadata?.compat),
         };
       });
     const usesCodex = registeredModels.some((model) => model.api === "openai-codex-responses");

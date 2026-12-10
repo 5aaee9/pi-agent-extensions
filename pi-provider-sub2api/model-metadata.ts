@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import type { ModelCost } from "@earendil-works/pi-ai";
+import type { AnthropicMessagesCompat, Api, Model, ModelCost } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 
 import { getAgentDir } from "./config.ts";
@@ -49,9 +49,10 @@ export function getThinkingLevelMap(
   api: SupportedApi,
   supportedThinkingLevels?: string[],
   ultraEnabled = false,
+  builtinThinkingLevelMap?: Model<Api>["thinkingLevelMap"],
 ) {
   if (!reasoning) return undefined;
-  if (api === "anthropic-messages") return { xhigh: "max" };
+  if (api === "anthropic-messages") return { xhigh: "max", ...builtinThinkingLevelMap };
   // Relayed Codex backends reject the "none" and "minimal" efforts with
   // upstream 5xx errors, so clamp minimal to low. The Codex adapter omits the
   // reasoning field entirely when thinking is off, while the plain Responses
@@ -81,10 +82,18 @@ export function getThinkingLevelMap(
   };
 }
 
-export function getModelCompat(modelId: string, api: SupportedApi) {
-  return api === "anthropic-messages" && ADAPTIVE_CLAUDE.test(modelId)
-    ? { forceAdaptiveThinking: true }
-    : undefined;
+export function getModelCompat(
+  modelId: string,
+  api: SupportedApi,
+  builtinCompat?: Model<Api>["compat"],
+): Model<Api>["compat"] | undefined {
+  if (api !== "anthropic-messages") return undefined;
+  const compat: AnthropicMessagesCompat = {
+    ...(builtinCompat as AnthropicMessagesCompat | undefined),
+  };
+  delete compat.allowedFallbackModels;
+  if (ADAPTIVE_CLAUDE.test(modelId)) compat.forceAdaptiveThinking = true;
+  return Object.keys(compat).length > 0 ? compat : undefined;
 }
 
 export function getDefaultMaxTokens(modelId: string) {
@@ -131,6 +140,7 @@ export async function loadCachedModelMetadata(): Promise<ModelMetadataCatalogs |
               input: model.input,
               reasoning: model.reasoning,
               thinkingLevelMap: model.thinkingLevelMap,
+              compat: model.compat,
             },
           ]),
         ),

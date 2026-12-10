@@ -104,6 +104,8 @@ export interface DiscoveredModel {
   inputProvided: boolean;
   thinkingLevelMapProvided: boolean;
   compat?: JsonRecord;
+  rank?: number;
+  label?: string;
 }
 
 export interface CachedProviderModels {

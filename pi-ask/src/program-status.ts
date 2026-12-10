@@ -73,6 +73,22 @@ export class RestingStatusTracker {
       this.resting = { state: "done" };
     }
   }
+
+  compactionFailed(reason: string, aborted: boolean, errorMessage: string | undefined): void {
+    if (this.runActive) {
+      if (aborted) {
+        this.runResult = { state: "idle" };
+      } else if (errorMessage) {
+        this.runResult = { state: "error", message: firstLine(errorMessage) };
+      }
+      return;
+    }
+    if (aborted) {
+      this.resting = { state: "idle" };
+    } else if (reason === "manual" && errorMessage) {
+      this.resting = { state: "error", message: firstLine(errorMessage) };
+    }
+  }
 }
 
 export function subscribeRestingStatus(
@@ -96,6 +112,9 @@ export function subscribeRestingStatus(
   });
   pi.on("session_compact", (event) => {
     tracker.compacted(event.reason);
+  });
+  pi.on("session_compact_failed", (event) => {
+    tracker.compactionFailed(event.reason, event.aborted, event.errorMessage);
   });
 }
 

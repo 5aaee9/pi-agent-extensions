@@ -142,7 +142,7 @@ Ollama 本身不要求鉴权，但 pi 会过滤没有 credential 的 provider，
 }
 ```
 
-`modelOverrides` 的 key 是上游模型 ID，可覆盖 `name`、`reasoning`、`thinkingLevelMap`、`input`、`contextWindow`、`maxTokens`、`cost` 和 `compat`。
+`modelOverrides` 的 key 是上游模型 ID，可覆盖 `name`、`reasoning`、`thinkingLevelMap`、`input`、`contextWindow`、`maxTokens`、`cost`、`compat`，以及 `rank` 和 `label`（模型列表排序权重与短标签，在 Pi 1.9.0+ 生效）。
 
 ### 上游不提供能力信息时
 
@@ -177,7 +177,7 @@ Ollama 本身不要求鉴权，但 pi 会过滤没有 credential 的 provider，
 ```
 
 - `reasoningPattern`：正则（不区分大小写），对上游未声明 reasoning 能力的模型按 ID 匹配补齐；上游明确返回 `reasoning`/`capabilities` 时不受影响。
-- `modelDefaults`：填充仍未提供的字段，支持 `reasoning`、`input`、`contextWindow`、`maxTokens`、`cost`、`thinkingLevelMap`（仅对 reasoning 模型生效）和 `compat`。优先级低于上游返回值和 `modelOverrides`。
+- `modelDefaults`：填充仍未提供的字段，支持 `reasoning`、`input`、`contextWindow`、`maxTokens`、`cost`、`thinkingLevelMap`（仅对 reasoning 模型生效）、`compat`，以及 `rank` 和 `label`（Pi 1.9.0+ 生效）。优先级低于上游返回值和 `modelOverrides`。
 - `fallbackModels`：模型发现失败（网络错误、无缓存、上游返回空列表）时使用的静态目录，字段格式与上游 `/models` 条目相同，也接受 pi 风格的 `input`/`contextWindow`/`thinkingLevelMap`。
 - `sessionAffinityHeader`：在每个 LLM 请求（含重试）上注入值为当前 pi 会话 UUID 的请求头。`true` 等价于 `"x-session-id"`；上游需要别的 header 名时直接写名字。
 

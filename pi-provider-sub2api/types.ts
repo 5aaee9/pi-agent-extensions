@@ -132,6 +132,7 @@ export interface BuiltinModelMetadata extends ModelTokenLimits {
   input?: ("text" | "image")[];
   reasoning?: boolean;
   thinkingLevelMap?: Model<Api>["thinkingLevelMap"];
+  compat?: Model<Api>["compat"];
 }
 
 export type ModelMetadataCatalogs = Map<string, Map<string, BuiltinModelMetadata>>;

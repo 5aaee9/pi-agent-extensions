@@ -130,6 +130,53 @@ test("only a manual compaction outside a run marks the session done", () => {
   assert.deepEqual(tracker.status, { state: "done" });
 });
 
+test("failed or aborted compaction updates resting status according to run state", () => {
+  const { emit, tracker } = subscribeTracker();
+
+  emit("session_compact", { reason: "manual" });
+  assert.deepEqual(tracker.status, { state: "done" });
+
+  emit("session_compact_failed", {
+    reason: "threshold",
+    aborted: false,
+    errorMessage: "Ignored outside a run",
+  });
+  assert.deepEqual(tracker.status, { state: "done" });
+
+  emit("session_compact_failed", {
+    reason: "manual",
+    aborted: false,
+    errorMessage: "Compaction failed\nSee details",
+  });
+  assert.deepEqual(tracker.status, { state: "error", message: "Compaction failed" });
+
+  emit("session_compact_failed", {
+    reason: "manual",
+    aborted: true,
+    errorMessage: undefined,
+  });
+  assert.deepEqual(tracker.status, { state: "idle" });
+
+  emit("agent_start");
+  emit("session_compact_failed", {
+    reason: "overflow",
+    aborted: false,
+    errorMessage: "Overflow compaction failed\nretry",
+  });
+  assert.deepEqual(tracker.status, { state: "idle" });
+  emit("agent_settled", { aborted: false });
+  assert.deepEqual(tracker.status, { state: "error", message: "Overflow compaction failed" });
+
+  emit("agent_start");
+  emit("session_compact_failed", {
+    reason: "threshold",
+    aborted: true,
+    errorMessage: undefined,
+  });
+  emit("agent_settled", { aborted: false });
+  assert.deepEqual(tracker.status, { state: "idle" });
+});
+
 test("fallback restores working with the session name during a run, once", () => {
   const { host, writes } = makeHost({ env: { PI_PROGRAM_STATUS: "1" } });
   const restore = reportBlockedQuestion(

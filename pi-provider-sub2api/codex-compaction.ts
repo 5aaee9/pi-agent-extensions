@@ -17,7 +17,7 @@ import { isSafeModelId } from "./util.ts";
 // URL so Jiti cannot rewrite subpaths as `compat.js/api/*`.
 //
 // OMP (oh-my-pi) aliases the same specifiers to a compat shim that neither exports
-// `buildContextEntries` nor carries pi-ai's private module files, and Bun fails static
+// `buildSessionProjection` nor carries pi-ai's private module files, and Bun fails static
 // named-import validation at module link time. Load everything optionally instead and
 // skip native compaction when the host runtime cannot provide the serializers.
 type ConstrainedSamplingModule = typeof import("@earendil-works/pi-ai/api/constrained-sampling");
@@ -29,9 +29,8 @@ type PrivateRuntime = {
   convertResponsesMessages: ResponsesSharedModule["convertResponsesMessages"];
   prepareResponsesPrompt: ResponsesSharedModule["prepareResponsesPrompt"];
   normalizeContext: TranscriptModule["normalizeContext"];
-  buildContextEntries: CodingAgentModule["buildContextEntries"];
+  buildSessionProjection: CodingAgentModule["buildSessionProjection"];
   convertToLlm: CodingAgentModule["convertToLlm"];
-  sessionEntryToContextMessages: CodingAgentModule["sessionEntryToContextMessages"];
 };
 
 async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
@@ -63,15 +62,14 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
     const { createGrammarToolInputProperties } = constrainedSampling;
     const { convertResponsesMessages, prepareResponsesPrompt } = responsesShared;
     const { normalizeContext } = transcript;
-    const { buildContextEntries, convertToLlm, sessionEntryToContextMessages } = codingAgent;
+    const { buildSessionProjection, convertToLlm } = codingAgent;
     if (
       typeof createGrammarToolInputProperties !== "function" ||
       typeof convertResponsesMessages !== "function" ||
       typeof prepareResponsesPrompt !== "function" ||
       typeof normalizeContext !== "function" ||
-      typeof buildContextEntries !== "function" ||
-      typeof convertToLlm !== "function" ||
-      typeof sessionEntryToContextMessages !== "function"
+      typeof buildSessionProjection !== "function" ||
+      typeof convertToLlm !== "function"
     ) {
       return undefined;
     }
@@ -80,9 +78,8 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
       convertResponsesMessages,
       prepareResponsesPrompt,
       normalizeContext,
-      buildContextEntries,
+      buildSessionProjection,
       convertToLlm,
-      sessionEntryToContextMessages,
     };
   } catch {
     return undefined;
@@ -360,7 +357,7 @@ function serializeMessages(
   rt: PrivateRuntime,
   pi: ExtensionAPI,
   model: Model<any>,
-  entries: readonly SessionEntry[],
+  messages: ReturnType<CodingAgentModule["buildSessionProjection"]>["messages"],
   replay?: { initialEffort?: string },
 ) {
   const allTools = toTools(pi);
@@ -377,7 +374,6 @@ function serializeMessages(
       }
     | undefined;
   const supportsGrammarTools = compat?.supportsOpenAIGrammarTools ?? false;
-  const messages = entries.flatMap((entry) => rt.sessionEntryToContextMessages(entry));
   // Mirror the host Codex adapter's serializer options so the replay prefix matches
   // the input items it sends.
   const llmMessages = rt.convertToLlm(messages);
@@ -441,18 +437,26 @@ function buildCompactionInput(
 ) {
   const checkpoint = resolveNativeCheckpoint(branch, relay, model);
   if (checkpoint.status === "invalid") throw new NativeCheckpointError(checkpoint.reason);
+  const projection = rt.buildSessionProjection(branch, branch.at(-1)?.id ?? null);
   if (checkpoint.status === "valid") {
+    const postIds = new Set(branch.slice(checkpoint.checkpoint.index + 1).map((entry) => entry.id));
     return {
       input: [
         ...cloneItems(checkpoint.checkpoint.details.compactedWindow),
-        ...serializeMessages(rt, pi, model, branch.slice(checkpoint.checkpoint.index + 1)),
+        ...serializeMessages(
+          rt,
+          pi,
+          model,
+          projection.entries
+            .filter((entry) => postIds.has(entry.sourceEntry.id))
+            .flatMap((entry) => entry.messages),
+        ),
       ],
     };
   }
 
-  const leafId = branch.at(-1)?.id ?? null;
   return {
-    input: serializeMessages(rt, pi, model, rt.buildContextEntries(branch, leafId)),
+    input: serializeMessages(rt, pi, model, projection.messages),
   };
 }
 
@@ -753,12 +757,12 @@ function rewriteProviderPayload(
   );
   if (firstKeptIndex < 0) return undefined;
 
-  const prefixEntries = rt.buildContextEntries(branch.slice(0, index + 1), entry.id);
+  const prefixMessages = rt.buildSessionProjection(branch.slice(0, index + 1), entry.id).messages;
   const initialEffort =
     isJsonObject(payload.reasoning) && typeof payload.reasoning.effort === "string"
       ? payload.reasoning.effort
       : undefined;
-  const expectedPrefix = serializeMessages(rt, pi, model, prefixEntries, { initialEffort });
+  const expectedPrefix = serializeMessages(rt, pi, model, prefixMessages, { initialEffort });
   const prefixIndex = findUniqueSequence(payload.input, expectedPrefix);
   if (prefixIndex === undefined) return undefined;
   const tailIndex = prefixIndex + expectedPrefix.length;

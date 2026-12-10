@@ -163,7 +163,7 @@ export function createSkillAutocompleteProvider(
 }
 
 export default function piSkill(pi: ExtensionAPI) {
-  pi.registerMessageRenderer(SKILL_MESSAGE_TYPE, (message, { expanded }) => {
+  pi.registerMessageRenderer(SKILL_MESSAGE_TYPE, (message, { expanded, outputPad }) => {
     const text =
       typeof message.content === "string"
         ? message.content
@@ -174,7 +174,7 @@ export default function piSkill(pi: ExtensionAPI) {
     const skillBlock = parseSkillBlock(text);
     if (!skillBlock) return undefined;
 
-    const component = new SkillInvocationMessageComponent(skillBlock);
+    const component = new SkillInvocationMessageComponent(skillBlock, undefined, outputPad);
     component.setExpanded(expanded);
     return component;
   });

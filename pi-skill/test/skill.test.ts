@@ -2,15 +2,20 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import type {
   AgentSession,
   ExtensionUIContext,
   InlineExtension,
   SlashCommandInfo,
+  Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
   createAgentSession,
   DefaultResourceLoader,
+  initTheme,
+  keyHint,
+  keyText,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -19,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSkillAutocompleteProvider,
   expandSkillTokens,
+  SKILL_MESSAGE_TYPE,
   skillsFromCommands,
   type SkillRef,
 } from "../index.ts";
@@ -350,5 +356,45 @@ describe("input handler", () => {
     ).toEqual({ action: "continue" });
     expect(session.messages).toEqual([]);
     expect(notifications).toEqual([]);
+  });
+});
+
+describe("message renderer", () => {
+  it("forwards outputPad to SkillInvocationMessageComponent", async () => {
+    initTheme();
+    await writeSkill("a-skill", "a-skill", "Body A.");
+    const { session } = await startSession();
+    await session.extensionRunner.emitInput("用 $a-skill", undefined, "interactive");
+
+    const [message] = customMessages(session);
+    expect(message).toBeDefined();
+    const renderer = session.extensionRunner.getMessageRenderer(SKILL_MESSAGE_TYPE);
+    expect(renderer).toBeDefined();
+
+    const dummyTheme = {} as Theme;
+    const noPad = renderer!(
+      message!,
+      { expanded: false, outputPad: 0, keyText, keyHint },
+      dummyTheme,
+    );
+    const padded = renderer!(
+      message!,
+      { expanded: false, outputPad: 2, keyText, keyHint },
+      dummyTheme,
+    );
+    expect(noPad).toBeDefined();
+    expect(padded).toBeDefined();
+
+    const noPadLine = noPad!
+      .render(60)
+      .map((line) => stripVTControlCharacters(line))
+      .find((line) => line.includes("[skill]"));
+    const paddedLine = padded!
+      .render(60)
+      .map((line) => stripVTControlCharacters(line))
+      .find((line) => line.includes("[skill]"));
+
+    expect(noPadLine?.startsWith("[skill] a-skill")).toBe(true);
+    expect(paddedLine?.startsWith("  [skill] a-skill")).toBe(true);
   });
 });

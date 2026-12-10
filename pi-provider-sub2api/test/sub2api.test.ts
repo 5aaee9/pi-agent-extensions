@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadRelayConfigs } from "../config.ts";
 import { renderUsageFooter } from "../footer.ts";
+import { BUILTIN_MODEL_METADATA, getModelCompat, getThinkingLevelMap } from "../model-metadata.ts";
 
 let stateDir: string;
 let configPath: string;
@@ -100,6 +101,148 @@ describe("usage footer", () => {
       200,
     );
     expect(footer[1]!.match(/CH[\d.]+%/)?.[0]).toBe(expected);
+  });
+
+  it("renders (sub) when modelRegistry.isUsingOAuth returns true", () => {
+    const context = {
+      cwd: join(homedir(), "Projects", "demo"),
+      model: { provider: "relay", id: "gpt-test", contextWindow: 100_000 },
+      modelRegistry: { isUsingOAuth: () => true },
+      thinkingLevel: "off",
+      getContextUsage: () => ({ tokens: 10_000, contextWindow: 100_000, percent: 10 }),
+      sessionManager: { getEntries: () => [], getSessionName: () => undefined },
+    } as unknown as ExtensionContext;
+    const footer = renderUsageFooter(
+      context,
+      {
+        getGitBranch: () => null,
+        getAvailableProviderCount: () => 1,
+        getExtensionStatuses: () => new Map(),
+        onBranchChange: () => () => {},
+      },
+      { fg: (_color: string, text: string) => text } as ExtensionContext["ui"]["theme"],
+      undefined,
+      false,
+      false,
+      200,
+    );
+    expect(footer[1]).toContain("$0.000 (sub)");
+  });
+
+  it.each([
+    { percent: 70, expected: "[dim:70.0%/100k]" },
+    { percent: 70.1, expected: "[warning:70.1%/100k]" },
+    { percent: 90, expected: "[warning:90.0%/100k]" },
+    { percent: 90.1, expected: "[error:90.1%/100k]" },
+  ])("colors context usage at $percent% without an outer dim wrapper", ({ percent, expected }) => {
+    const context = {
+      cwd: join(homedir(), "Projects", "demo"),
+      model: { provider: "relay", id: "gpt-test", contextWindow: 100_000 },
+      thinkingLevel: "off",
+      getContextUsage: () => ({ tokens: percent * 1_000, contextWindow: 100_000, percent }),
+      sessionManager: { getEntries: () => [], getSessionName: () => undefined },
+    } as unknown as ExtensionContext;
+    const footer = renderUsageFooter(
+      context,
+      {
+        getGitBranch: () => null,
+        getAvailableProviderCount: () => 1,
+        getExtensionStatuses: () => new Map(),
+        onBranchChange: () => () => {},
+      },
+      {
+        fg: (color: string, text: string) => `[${color}:${text}]`,
+      } as ExtensionContext["ui"]["theme"],
+      undefined,
+      false,
+      false,
+      200,
+    );
+    expect(footer[1]).toContain(expected);
+    expect(footer[1]).not.toContain(`[dim:${expected}`);
+    expect(footer[1]).toContain("[dim:gpt-test]");
+  });
+});
+
+describe("Anthropic builtin thinkingLevelMap and compat", () => {
+  it("preserves Claude 4.6 builtin thinkingLevelMap and compat", () => {
+    const meta = BUILTIN_MODEL_METADATA.get("anthropic")?.get("claude-opus-4-6");
+    expect(
+      getThinkingLevelMap(true, "anthropic-messages", undefined, false, meta?.thinkingLevelMap),
+    ).toEqual({ xhigh: "max", max: "max" });
+    expect(getModelCompat("claude-opus-4-6", "anthropic-messages", meta?.compat)).toEqual({
+      forceAdaptiveThinking: true,
+      supportsStrictTools: true,
+    });
+  });
+
+  it("preserves Claude 5.5 off/xhigh mapping and supportsTemperature: false", () => {
+    const meta = BUILTIN_MODEL_METADATA.get("anthropic")?.get("claude-opus-5-5");
+    expect(
+      getThinkingLevelMap(true, "anthropic-messages", undefined, false, meta?.thinkingLevelMap),
+    ).toEqual({
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    });
+    expect(getModelCompat("claude-opus-5-5", "anthropic-messages", meta?.compat)).toEqual({
+      supportsMidConvoEffort: true,
+      supportsMidConvoSystemMessages: true,
+      supportsMidConvoToolChanges: true,
+      forceAdaptiveThinking: true,
+      supportsTemperature: false,
+      supportsStrictTools: true,
+    });
+  });
+
+  it("strips allowedFallbackModels from Claude Fable 5 compat", () => {
+    const meta = BUILTIN_MODEL_METADATA.get("anthropic")?.get("claude-fable-5");
+    expect(meta?.compat).toBeDefined();
+    expect("allowedFallbackModels" in (meta?.compat ?? {})).toBe(true);
+    const compat = getModelCompat("claude-fable-5", "anthropic-messages", meta?.compat);
+    expect(compat).toEqual({
+      supportsMidConvoSystemMessages: true,
+      supportsMidConvoToolChanges: true,
+      forceAdaptiveThinking: true,
+      supportsStrictTools: true,
+    });
+    expect("allowedFallbackModels" in (compat ?? {})).toBe(false);
+    expect(
+      getThinkingLevelMap(true, "anthropic-messages", undefined, false, meta?.thinkingLevelMap),
+    ).toEqual({ off: null, xhigh: "xhigh", max: "max" });
+  });
+
+  it("falls back for unknown future Claude 4.6+ models", () => {
+    expect(getThinkingLevelMap(true, "anthropic-messages")).toEqual({ xhigh: "max" });
+    expect(getModelCompat("claude-opus-6", "anthropic-messages")).toEqual({
+      forceAdaptiveThinking: true,
+    });
+    expect(getModelCompat("claude-haiku-4-5", "anthropic-messages")).toBeUndefined();
+  });
+
+  it("leaves non-Anthropic thinkingLevelMap and compat unchanged", () => {
+    expect(
+      getThinkingLevelMap(true, "openai-codex-responses", ["low", "high", "ultra"], true, {
+        max: "max",
+      }),
+    ).toEqual({
+      off: "none",
+      minimal: "low",
+      low: "low",
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: "ultra",
+    });
+    expect(
+      getModelCompat("gpt-5.5", "openai-codex-responses", {
+        supportsStrictMode: true,
+      } as never),
+    ).toBeUndefined();
   });
 });
 
