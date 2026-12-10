@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+### Minor Changes
+
+- Add `rank` and `label` support in `modelOverrides` and `modelDefaults` (effective on Pi 1.9.0+), and align vendored `buildBaseOptions` with Pi 1.9.0.
+- Add optional model-scoped promptReplacements to replace literal text in the leading system prompt across openai-completions, openai-responses, anthropic-messages, and ollama-chat.
+
 ## 0.3.3
 
 ### Patch Changes

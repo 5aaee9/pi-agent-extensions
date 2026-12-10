@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.45
+
+### Patch Changes
+
+- Forward `outputPad` from `MessageRenderOptions` to `SkillInvocationMessageComponent` in the skill message renderer for Pi 1.9.0.
+
 ## 0.1.44
 
 ### Patch Changes
