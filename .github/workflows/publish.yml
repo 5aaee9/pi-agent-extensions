@@ -1,9 +1,9 @@
 name: Publish Packages
 
 # Publishes every package version that is absent from npm, built from the
-# commit that introduced it, then records each published version with a tag
-# and GitHub Release. The procedure is in docs/releases.md. The npm trusted
-# publishers are bound to this file name; do not rename it.
+# commit that introduced it, then records each published version with a tag.
+# The procedure is in docs/releases.md. The npm trusted publishers are bound to
+# this file name; do not rename it.
 
 on:
   push:
@@ -23,8 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
     steps:
@@ -79,8 +77,6 @@ jobs:
     permissions:
       contents: write
       id-token: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6

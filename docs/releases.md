@@ -2,12 +2,12 @@
 
 How packages are versioned and published. Agents decide what ships by writing release intents and preparing versions locally; CI only publishes and records what a commit on `main` already contains.
 
-| Who                                     | Does                                                                                                                                     |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent, in feature work                  | Records a release decision for every package whose published content changed                                                             |
-| Agent, at release time (on request)     | Prepares versions and changelogs locally, reviews them, verifies them with a dry-run plan, commits the preparation                       |
-| Owner (or an agent explicitly asked to) | Pushes the preparation to `main`, directly or by merging its pull request; that push is the publication boundary                         |
-| CI (`publish.yml`)                      | Publishes every package version absent from npm, built from the commit that introduced it, then creates missing tags and GitHub Releases |
+| Who                                     | Does                                                                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Agent, in feature work                  | Records a release decision for every package whose published content changed                                         |
+| Agent, at release time (on request)     | Prepares versions and changelogs locally, reviews them, verifies them with a dry-run plan, commits the preparation   |
+| Owner (or an agent explicitly asked to) | Pushes the preparation to `main`, directly or by merging its pull request; that push is the publication boundary     |
+| CI (`publish.yml`)                      | Publishes every package version absent from npm, built from the commit that introduced it, then creates missing tags |
 
 Read this document for the routine. For a failed gate, a failed publication, or a retry, read `docs/releases/ci.md`. For a package that has never been on npm, read `docs/releases/first-release.md`.
 
@@ -24,7 +24,7 @@ Every package publishes as `@indexyz/<name>` from the root-level directory `<nam
 | Directory, package OpenSpec root                                    | `pi-skill/`                        | `dsh-autocompact/`                                      |
 | `package.json` `name`, release intents, registry, `npm --workspace` | `@indexyz/pi-skill`                | `@indexyz/dsh-autocompact`                              |
 | Install from npm                                                    | `pi install npm:@indexyz/pi-skill` | `dsh plugin --profile web add @indexyz/dsh-autocompact` |
-| Tags and GitHub Releases                                            | `@indexyz/pi-skill@0.1.44`         | `@indexyz/dsh-autocompact@0.1.0`                        |
+| Tags                                                                | `@indexyz/pi-skill@0.1.44`         | `@indexyz/dsh-autocompact@0.1.0`                        |
 
 Commit scopes are in `docs/conventions.md`, "Commits", and carry no versioning role. Runtime identifiers (commands, settings files, session entry types) never change with any of these. The private workspace root is never versioned or published.
 
@@ -107,7 +107,7 @@ Do this only on an explicit release request. Source changes and their intents mu
    node scripts/release/plan.ts --dry-run
    ```
 
-   It plans from `HEAD`: for every version absent from npm it builds the tarball at that version's commit, inspects it, installs it in isolation, and verifies it through its host. It needs network access (npm registry, `git fetch` from `origin`, and `gh` when available) and writes nothing to the registry or GitHub; without GitHub access it reports Release state as unknown. Fix any failure in your own packages by revising the preparation on the branch (below) before handing it over.
+   It plans from `HEAD`: for every version absent from npm it builds the tarball at that version's commit, inspects it, installs it in isolation, and verifies it through its host. It needs network access (npm registry and `git fetch` from `origin`) and writes nothing to the registry or GitHub. Fix any failure in your own packages by revising the preparation on the branch (below) before handing it over.
 
 10. Hand over: report the planned versions and the dry-run result, and stop. Push the branch, open a pull request, push to `main`, or merge only when the request explicitly asks for that action. A request to prepare a release is not permission to publish.
 
@@ -123,4 +123,4 @@ The one exception is an **abandoned** version. A version on `main` may be abando
 
 ## 3. Report
 
-After a release push, report from the workflow run, not from local checks: the release commit, each package's version and outcome (published, already published, failed, not attempted), and whether its tag and GitHub Release exist. Local checks, dry runs, and plans are never reported as publications.
+After a release push, report from the workflow run, not from local checks: the release commit, each package's version and outcome (published, already published, failed, not attempted), and whether its tag exists. Local checks, dry runs, and plans are never reported as publications.

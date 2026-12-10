@@ -14,12 +14,8 @@ export const V0 = "0000000000000000000000000000000000000000";
 export const V1 = "1111111111111111111111111111111111111111";
 export const V2 = "2222222222222222222222222222222222222222";
 
-export const section = (version: string, line: string): string =>
-  `# Changelog\n\n## ${version}\n\n### Patch Changes\n\n${line}\n\n## 0.1.43 - 2026-10-11\n\n- Old.\n`;
-
 interface CommitFacts {
   readonly version: string;
-  readonly changelog?: string;
 }
 
 interface UploadBehaviour {
@@ -40,7 +36,6 @@ export interface World {
   readonly tags?: Readonly<Record<string, string>>;
   /** Published versions, or "error" when every lookup fails. */
   readonly registry?: readonly string[] | "error";
-  readonly releases?: readonly string[];
   readonly publish?: Readonly<Record<string, UploadBehaviour>>;
   readonly hashes?: Readonly<Record<string, string>>;
   readonly failingViews?: readonly string[];
@@ -131,7 +126,7 @@ function registryOps(
   };
 }
 
-/** Git and GitHub doubles. */
+/** Git doubles. */
 function recordOps(
   facts: World,
   recorder: Recorder,
@@ -149,12 +144,6 @@ function recordOps(
         throw new Error("git push failed (exit 128)");
       }
       recorder.action(`git push ${tag}`);
-    },
-    changelogAt: (commit) => facts.commits?.[commit]?.changelog ?? null,
-    releaseExists: (tag) => (facts.releases ?? []).includes(tag),
-    createRelease: ({ tag, target, notes }) => {
-      const commitish = target === null ? "tag" : `target=${target.slice(0, 1)}`;
-      recorder.action(`gh release create ${tag} ${commitish} notes=${JSON.stringify(notes)}`);
     },
     log: () => {
       // The report is asserted through the returned outcomes.

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { runPublish } from "../publish-core.ts";
-import { V1, outcomeOf, record, section, summary, upload, world } from "./publish-world.ts";
+import { V1, outcomeOf, record, summary, upload, world } from "./publish-world.ts";
 
 const ALREADY = "npm error 403 You cannot publish over the previously published versions: 0.1.44.";
 
 void test("already published during upload: counted as published and recorded", () => {
   const registry = ["@indexyz/pi-skill@0.1.44"];
   const { ops, actions, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry,
     publish: { "pi-skill.tgz": { ok: false, output: ALREADY } },
   });
@@ -21,7 +21,7 @@ void test("already published during upload: counted as published and recorded", 
   assert.equal(result.ok, true);
   assert.equal(outcomeOf(result, "@indexyz/pi-skill").upload, "already published");
   assert.deepEqual(waits, []);
-  assert.deepEqual(actions.slice(0, 3), [
+  assert.deepEqual(actions, [
     "npm publish pi-skill.tgz",
     "git tag @indexyz/pi-skill@0.1.44 1",
     "git push @indexyz/pi-skill@0.1.44",
@@ -30,7 +30,7 @@ void test("already published during upload: counted as published and recorded", 
 
 void test("second upload fails after the first succeeded: the first is recorded, later uploads are not attempted", () => {
   const { ops, actions, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: {
       "pi-skill.tgz": { ok: true, adds: "@indexyz/pi-skill@0.1.44" },
@@ -77,7 +77,7 @@ void test("a tarball whose hash differs from the plan stops everything before up
 
 void test("a failed registry re-check after an already-published error fails that upload but still records earlier uploads", () => {
   const { ops, actions, views, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     failingViews: ["@indexyz/pi-continue@0.1.44"],
     publish: {

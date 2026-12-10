@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { runPublish } from "../publish-core.ts";
-import { V1, outcomeOf, record, section, summary, upload, world } from "./publish-world.ts";
+import { V1, outcomeOf, record, summary, upload, world } from "./publish-world.ts";
 
 const total = (values: readonly number[]): number => values.reduce((sum, value) => sum + value, 0);
 const ALREADY = "npm error 403 You cannot publish over the previously published versions: 0.1.44.";
 
 void test("an upload that succeeded but is not visible yet is waited for and then recorded", () => {
   const { ops, actions, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: {
       "pi-skill.tgz": {
@@ -31,13 +31,12 @@ void test("an upload that succeeded but is not visible yet is waited for and the
     "npm publish pi-skill.tgz",
     "git tag @indexyz/pi-skill@0.1.44 1",
     "git push @indexyz/pi-skill@0.1.44",
-    'gh release create @indexyz/pi-skill@0.1.44 target=1 notes="### Patch Changes\\n\\n- Fix.\\n"',
   ]);
 });
 
 void test("the wait doubles its interval and caps it at two minutes", () => {
   const { ops, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: {
       "pi-skill.tgz": {
@@ -61,7 +60,7 @@ void test("the wait doubles its interval and caps it at two minutes", () => {
 
 void test("a version that never appears fails after the 30-minute budget without being recorded", () => {
   const { ops, actions, views, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: { "pi-skill.tgz": { ok: true } },
   });
@@ -91,7 +90,7 @@ void test("a version that never appears fails after the 30-minute budget without
 
 void test("the budget is shared by the run: a later version gets only what is left", () => {
   const { ops, views, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: { "pi-skill.tgz": { ok: true }, "pi-continue.tgz": { ok: true } },
   });
@@ -115,7 +114,7 @@ void test("the budget is shared by the run: a later version gets only what is le
 
 void test("npm reports the version already published but invisible: waited for, recorded, and later uploads continue", () => {
   const { ops, actions, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: {
       "pi-skill.tgz": {
@@ -147,7 +146,7 @@ void test("npm reports the version already published but invisible: waited for, 
 
 void test("an already-published version still invisible after the budget fails its upload", () => {
   const { ops, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: {
       "pi-skill.tgz": { ok: false, output: ALREADY },
@@ -173,7 +172,7 @@ void test("an already-published version still invisible after the budget fails i
 
 void test("a version that appears during the last wait of the budget is still recorded", () => {
   const { ops, actions, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: [],
     publish: {
       "pi-skill.tgz": {
@@ -193,5 +192,5 @@ void test("a version that appears during the last wait of the budget is still re
   assert.equal(result.ok, true, "the last lookup at the deadline still counts");
   assert.equal(total(waits), 1_800_000);
   assert.ok(actions.includes("git tag @indexyz/pi-skill@0.1.44 1"));
-  assert.ok(actions.some((action) => action.startsWith("gh release create")));
+  assert.ok(actions.includes("git push @indexyz/pi-skill@0.1.44"));
 });

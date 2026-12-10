@@ -79,7 +79,7 @@ Publication SHALL happen only because a release commit reaches `main`; no tag, a
 
 ### Requirement: Reports distinguish evidence from intent
 
-After a release, the agent SHALL report the release commit, each package's version and outcome (published, already published, failed, not attempted), and whether its tag and GitHub Release exist, taken from the workflow run. Local checks, dry runs, and plans MUST NOT be reported as publications. For an incomplete batch the agent SHALL rerun the same workflow run or dispatch the workflow on `main`, never bump versions to retry.
+After a release, the agent SHALL report the release commit, each package's version and outcome (published, already published, failed, not attempted), and whether its tag exists, taken from the workflow run. Local checks, dry runs, and plans MUST NOT be reported as publications. For an incomplete batch the agent SHALL rerun the same workflow run or dispatch the workflow on `main`, never bump versions to retry.
 
 #### Scenario: One of two packages failed
 
@@ -108,7 +108,7 @@ The release documents SHALL stay the single release procedure for both classes a
 #### Scenario: The first release needs the owner
 
 - **WHEN** a package has never been published
-- **THEN** `docs/releases/first-release.md` is the procedure: the owner publishes the empty bootstrap package and adds the trusted publisher, after which CI publishes the formal version and records its tag and Release
+- **THEN** `docs/releases/first-release.md` is the procedure: the owner publishes the empty bootstrap package and adds the trusted publisher, after which CI publishes the formal version and records its tag
 
 #### Scenario: The Pi packages' procedure is unchanged
 

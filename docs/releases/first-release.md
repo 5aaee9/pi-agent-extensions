@@ -66,6 +66,6 @@ The publish job already declares `id-token: write` and has no GitHub environment
 
 After that confirmation, finish the normal local checks and the plan steps in `docs/releases.md`, "Prepare a release locally", including its check for the other system, against the formal version's commit. Carry out an already-authorized push or merge to GitHub `main`; if publication has not been authorized, hand over the verified preparation instead. Do not request the same authorization again when it was already given conditional on the owner's setup.
 
-CI publishes the functional version through Trusted Publisher, then creates its `@indexyz/<name>@<version>` tag and GitHub Release. Follow the workflow to completion and verify all three results. Report the bootstrap upload and formal release separately. If the workflow fails, use the normal retry procedure without changing the formal version merely to retry.
+CI publishes the functional version through Trusted Publisher, then creates its `@indexyz/<name>@<version>` tag. Follow the workflow to completion and verify both results. Report the bootstrap upload and formal release separately. If the workflow fails, use the normal retry procedure without changing the formal version merely to retry.
 
 Agents prepare and verify the empty workspace and the formal release. The owner performs the bootstrap `npm publish` and configures npm Trusted Publisher.

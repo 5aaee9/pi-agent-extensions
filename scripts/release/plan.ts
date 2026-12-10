@@ -2,7 +2,7 @@
 //   node scripts/release/plan.ts --out <dir>      (CI)
 //   node scripts/release/plan.ts --dry-run        (local preview)
 // Finds package versions absent from the registry, builds and verifies each
-// one at its version commit, and lists missing tags and GitHub Releases.
+// one at its version commit, and lists missing tags.
 // Writes <dir>/release-plan.json and, in CI, `publish=true|false` to
 // GITHUB_OUTPUT. Nothing is published and nothing is written to GitHub.
 import { parseArgs } from "node:util";
@@ -53,10 +53,7 @@ if (intentProblems.length > 0) {
 
 runChecked("git", ["fetch", "--quiet", "--tags", "origin"], { cwd });
 
-const plan = planPackages(packages, createPlanOps(cwd, head, dryRun));
-for (const notice of plan.notices) {
-  console.log(`notice: ${notice}`);
-}
+const plan = planPackages(packages, createPlanOps(cwd, head));
 if (plan.errors.length > 0) {
   fail(plan.errors);
 }
@@ -75,11 +72,8 @@ for (const upload of uploads) {
   console.log(`upload: ${upload.name}@${upload.version} from ${upload.versionCommit.slice(0, 7)}`);
 }
 for (const record of plan.records) {
-  const work = [record.needsTag ? "tag" : "", record.needsRelease ? "release" : ""]
-    .filter((item) => item !== "")
-    .join(" + ");
   console.log(
-    `record: ${record.name}@${record.version} ${work} at ${record.recordCommit.slice(0, 7)}`,
+    `record: ${record.name}@${record.version} tag at ${record.versionCommit.slice(0, 7)}`,
   );
 }
 console.log(publish ? `plan written to ${planPath}` : "nothing to publish or record");

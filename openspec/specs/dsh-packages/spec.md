@@ -91,13 +91,13 @@ The root `check` SHALL build every workspace package that declares a `build` scr
 
 ### Requirement: A dsh package is release-eligible like every other workspace package
 
-Every non-private workspace package SHALL remain a release candidate regardless of class, so a dsh package carries its own version in its `package.json`, records one release intent per published-content change, is prepared by the same runbook, is built and verified from its version commit, and is published, tagged `@indexyz/<name>@<version>`, and announced with a GitHub Release carrying that version's changelog section. Its verification SHALL be the check it declares with `release.smoke`, and a source change under a published path, or a change to a build input, SHALL require a release decision ("Dsh build inputs require release decisions" in `package-releases`). A package that has never been published SHALL start with an empty `0.0.0` bootstrap package that the owner publishes, because npm binds a trusted publisher in an existing package's settings; CI then publishes its formal version (`docs/releases/first-release.md`).
+Every non-private workspace package SHALL remain a release candidate regardless of class, so a dsh package carries its own version in its `package.json`, records one release intent per published-content change, is prepared by the same runbook, is built and verified from its version commit, and is published and tagged `@indexyz/<name>@<version>`. Its verification SHALL be the check it declares with `release.smoke`, and a source change under a published path, or a change to a build input, SHALL require a release decision ("Dsh build inputs require release decisions" in `package-releases`). A package that has never been published SHALL start with an empty `0.0.0` bootstrap package that the owner publishes, because npm binds a trusted publisher in an existing package's settings; CI then publishes its formal version (`docs/releases/first-release.md`).
 
 #### Scenario: The first version of a new dsh package
 
 - **WHEN** a dsh package is pushed at `0.1.0` with a `## 0.1.0` changelog section, after the owner published its `0.0.0` bootstrap package and configured its trusted publisher
 - **THEN** the plan lists `@indexyz/dsh-<topic>@0.1.0` as an upload, verified by its declared smoke check
-- **AND** CI publishes it and creates its tag and GitHub Release
+- **AND** CI publishes it and creates its tag
 
 #### Scenario: A later version publishes like any other
 

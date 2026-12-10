@@ -47,7 +47,7 @@ dsh plugin --profile web add @indexyz/dsh-prompt-suggestions
 
 ## Releases
 
-Each package is versioned and released independently. A release of one package publishes only that package, and each published version is tagged `@indexyz/<name>@<version>` (for example `@indexyz/pi-skill@0.1.43`) with a GitHub Release carrying that version's changelog section. Every package's history is in its own `CHANGELOG.md`. The release procedure is [`docs/releases.md`](./docs/releases.md).
+Each package is versioned and released independently. A release of one package publishes only that package, and each published version is tagged `@indexyz/<name>@<version>` (for example `@indexyz/pi-skill@0.1.43`). Every package's history is in its own `CHANGELOG.md`. The release procedure is [`docs/releases.md`](./docs/releases.md).
 
 Every new npm package starts with an independent empty `0.0.0` workspace: the owner publishes it with the `bootstrap` tag and configures npm Trusted Publisher before the formal version is pushed to GitHub for CI publication. Follow [First release of a new package](./docs/releases/first-release.md) for the workspace template, commands and publisher settings.
 

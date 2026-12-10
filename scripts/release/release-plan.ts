@@ -27,18 +27,6 @@ function stringField(value: Readonly<Record<string, unknown>>, key: string, wher
   return field;
 }
 
-function booleanField(
-  value: Readonly<Record<string, unknown>>,
-  key: string,
-  where: string,
-): boolean {
-  const field = value[key];
-  if (typeof field !== "boolean") {
-    throw new TypeError(`release-plan.json: ${where}.${key} must be a boolean`);
-  }
-  return field;
-}
-
 function list(value: unknown, where: string): readonly Readonly<Record<string, unknown>>[] {
   if (!Array.isArray(value) || !value.every((item) => isRecord(item))) {
     throw new TypeError(`release-plan.json: ${where} must be an array of objects`);
@@ -70,9 +58,6 @@ export function parseReleasePlan(text: string): ReleasePlan {
       dir: stringField(item, "dir", where),
       version: stringField(item, "version", where),
       versionCommit: stringField(item, "versionCommit", where),
-      recordCommit: stringField(item, "recordCommit", where),
-      needsTag: booleanField(item, "needsTag", where),
-      needsRelease: booleanField(item, "needsRelease", where),
     };
   });
   return { commit: stringField(value, "commit", "plan"), uploads, records };

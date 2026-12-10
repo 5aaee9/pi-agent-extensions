@@ -2,27 +2,27 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { runPublish } from "../publish-core.ts";
-import { V0, V1, V2, outcomeOf, record, section, world } from "./publish-world.ts";
+import { V0, V1, V2, outcomeOf, record, world } from "./publish-world.ts";
 
-void test("missing tag: tags the version commit, pushes exactly that ref, and creates the Release", () => {
+void test("missing tag: tags the version commit and pushes exactly that ref", () => {
   const { ops, actions } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: ["@indexyz/pi-skill@0.1.44"],
   });
   const result = runPublish({ uploads: [], records: [record("@indexyz/pi-skill", "0.1.44")] }, ops);
   assert.equal(result.ok, true);
+  assert.equal(outcomeOf(result, "@indexyz/pi-skill").tag, "created");
   assert.deepEqual(actions, [
     "git tag @indexyz/pi-skill@0.1.44 1",
     "git push @indexyz/pi-skill@0.1.44",
-    'gh release create @indexyz/pi-skill@0.1.44 target=1 notes="### Patch Changes\\n\\n- Fix.\\n"',
   ]);
 });
 
-void test("tag at an older commit carrying the version: the Release comes from the tag's commit", () => {
+void test("tag at an older commit carrying the version: accepted and nothing pushed", () => {
   const { ops, actions } = world({
     commits: {
-      [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Notes at the tag.") },
-      [V2]: { version: "0.1.44", changelog: section("0.1.44", "- Different bytes later.") },
+      [V1]: { version: "0.1.44" },
+      [V2]: { version: "0.1.44" },
     },
     tags: { "@indexyz/pi-skill@0.1.44": V1 },
     registry: ["@indexyz/pi-skill@0.1.44"],
@@ -32,16 +32,15 @@ void test("tag at an older commit carrying the version: the Release comes from t
     ops,
   );
   assert.equal(result.ok, true);
-  assert.deepEqual(actions, [
-    'gh release create @indexyz/pi-skill@0.1.44 tag notes="### Patch Changes\\n\\n- Notes at the tag.\\n"',
-  ]);
+  assert.equal(outcomeOf(result, "@indexyz/pi-skill").tag, "existing");
+  assert.deepEqual(actions, []);
 });
 
 void test("tag at a commit without the version fails and is never moved", () => {
   const { ops, actions } = world({
     commits: {
       [V0]: { version: "0.1.40" },
-      [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") },
+      [V1]: { version: "0.1.44" },
     },
     tags: { "@indexyz/pi-skill@0.1.44": V0 },
     registry: ["@indexyz/pi-skill@0.1.44"],
@@ -52,61 +51,15 @@ void test("tag at a commit without the version fails and is never moved", () => 
   assert.deepEqual(actions, []);
 });
 
-void test("Release missing: creates only the Release, naming no target commitish", () => {
-  const { ops, actions } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
-    tags: { "@indexyz/pi-skill@0.1.44": V1 },
-    registry: ["@indexyz/pi-skill@0.1.44"],
-  });
-  runPublish({ uploads: [], records: [record("@indexyz/pi-skill", "0.1.44")] }, ops);
-  assert.equal(actions.length, 1);
-  assert.match(actions[0] ?? "", /^gh release create @indexyz\/pi-skill@0\.1\.44 tag /u);
-});
-
-void test("an existing tag fixes the Release commit, so no target SHA is named", () => {
-  // GitHub requires the `workflows` permission for a Release that targets a SHA
-  // whose diff to the default branch touches `.github/workflows/**`, which the
-  // Actions token cannot have. A version whose tag predates such a change must
-  // still be recorded, and the tag already decides the Release's commit.
-  const { ops, actions } = world({
-    commits: { [V1]: { version: "0.1.42", changelog: section("0.1.42", "- Old.") } },
-    tags: { "@indexyz/pi-skill@0.1.42": V1 },
-    registry: ["@indexyz/pi-skill@0.1.42"],
-  });
-  const result = runPublish({ uploads: [], records: [record("@indexyz/pi-skill", "0.1.42")] }, ops);
-  assert.equal(result.ok, true);
-  assert.equal(outcomeOf(result, "@indexyz/pi-skill").release, "created");
-  assert.deepEqual(actions, [
-    'gh release create @indexyz/pi-skill@0.1.42 tag notes="### Patch Changes\\n\\n- Old.\\n"',
-  ]);
-});
-
-void test("legacy dated heading: a tag and a Release from that section", () => {
-  const { ops, actions } = world({
-    commits: {
-      [V1]: { version: "0.1.43", changelog: "# Changelog\n\n## 0.1.43 - 2026-10-11\n\n- Old.\n" },
-    },
-    registry: ["@indexyz/pi-skill@0.1.43"],
-  });
-  const result = runPublish({ uploads: [], records: [record("@indexyz/pi-skill", "0.1.43")] }, ops);
-  assert.equal(result.ok, true);
-  assert.deepEqual(actions, [
-    "git tag @indexyz/pi-skill@0.1.43 1",
-    "git push @indexyz/pi-skill@0.1.43",
-    'gh release create @indexyz/pi-skill@0.1.43 target=1 notes="- Old.\\n"',
-  ]);
-  assert.equal(outcomeOf(result, "@indexyz/pi-skill").release, "created");
-});
-
 void test("already complete: nothing to do", () => {
   const { ops, actions, waits } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     tags: { "@indexyz/pi-skill@0.1.44": V1 },
     registry: ["@indexyz/pi-skill@0.1.44"],
-    releases: ["@indexyz/pi-skill@0.1.44"],
   });
   const result = runPublish({ uploads: [], records: [record("@indexyz/pi-skill", "0.1.44")] }, ops);
   assert.equal(result.ok, true);
+  assert.equal(outcomeOf(result, "@indexyz/pi-skill").tag, "existing");
   assert.deepEqual(actions, []);
   assert.deepEqual(waits, []);
 });
@@ -136,15 +89,15 @@ void test("a version the plan confirmed but the registry no longer shows is wait
   assert.deepEqual(actions, []);
 });
 
-void test("a failed tag push is reported as a tag failure, not a Release failure", () => {
+void test("a failed tag push is reported as a tag failure", () => {
   const { ops } = world({
-    commits: { [V1]: { version: "0.1.44", changelog: section("0.1.44", "- Fix.") } },
+    commits: { [V1]: { version: "0.1.44" } },
     registry: ["@indexyz/pi-skill@0.1.44"],
     failingPush: true,
   });
   const result = runPublish({ uploads: [], records: [record("@indexyz/pi-skill", "0.1.44")] }, ops);
   assert.equal(result.ok, false);
   const outcome = outcomeOf(result, "@indexyz/pi-skill");
-  assert.deepEqual([outcome.tag, outcome.release], ["failed", "unchanged"]);
+  assert.equal(outcome.tag, "failed");
   assert.match(result.errors[0] ?? "", /git push failed/u);
 });

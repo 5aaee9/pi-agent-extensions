@@ -50,4 +50,4 @@ Everything else belongs to one package: its `package.json`, `tsconfig.json`, `vi
 
 ## Release records
 
-Release state lives in committed files and in the registry, never in CI configuration: release intents in `.changeset/<id>.md`, each package's version in its `package.json`, and its `CHANGELOG.md`. A push to `main` publishes every package version that npm does not have yet, built from the commit that introduced that version, and records each published version with a `@indexyz/<name>@<version>` tag and a GitHub Release. `docs/releases.md` has the procedure.
+Release state lives in committed files and in the registry, never in CI configuration: release intents in `.changeset/<id>.md`, each package's version in its `package.json`, and its `CHANGELOG.md`. A push to `main` publishes every package version that npm does not have yet, built from the commit that introduced that version, and records each published version with a `@indexyz/<name>@<version>` tag. `docs/releases.md` has the procedure.

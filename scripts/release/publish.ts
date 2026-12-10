@@ -1,8 +1,7 @@
 // Publish step (CI only; needs npm trusted publishing and contents: write):
 //   node scripts/release/publish.ts --dir <dir>
 // Uploads the tarballs verified by plan.ts, waits out registry propagation,
-// then creates missing tags and GitHub Releases for every published version in
-// the plan.
+// then creates missing tags for every published version in the plan.
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -30,14 +29,14 @@ const result = runPublish(
 
 const rows: string[] = [];
 for (const outcome of result.outcomes) {
-  const { name, version, upload, tag, release } = outcome;
-  rows.push(`| ${name}@${version} | ${upload} | ${tag} | ${release} |`);
+  const { name, version, upload, tag } = outcome;
+  rows.push(`| ${name}@${version} | ${upload} | ${tag} |`);
 }
 const report = [
   `Release run for ${plan.commit}`,
   "",
-  "| Package | Upload | Tag | GitHub Release |",
-  "|---|---|---|---|",
+  "| Package | Upload | Tag |",
+  "|---|---|---|",
   ...rows,
   "",
 ].join("\n");

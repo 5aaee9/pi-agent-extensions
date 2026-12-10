@@ -1,6 +1,5 @@
 // Pure decisions of the publication plan.
 import { findChangelogSection } from "./changelog.ts";
-import type { ReleaseState } from "./github.ts";
 import { isRecord, type Manifest } from "./json.ts";
 
 const short = (sha: string): string => sha.slice(0, 7);
@@ -41,17 +40,13 @@ export function smokeCheck(manifest: Manifest): SmokeCheck {
   );
 }
 
-/** "unknown" means GitHub could not be asked (dry-run without access). */
-export type PlanReleaseState = ReleaseState | "unknown";
-
-/** The facts the plan reads from Git, npm, and GitHub. */
+/** The facts the plan reads from Git and npm. */
 export interface PlanOps {
   readonly versionCommit: (pkg: PlannedPackage) => string | null;
   readonly registryHas: (name: string, version: string) => boolean;
   readonly tagCommit: (tag: string) => string | null;
   readonly manifestVersionAt: (commit: string, dir: string) => string | null;
   readonly changelogAt: (commit: string, dir: string) => string | null;
-  readonly releaseState: (tag: string) => PlanReleaseState;
 }
 
 export interface Upload extends PlannedPackage {
@@ -60,21 +55,16 @@ export interface Upload extends PlannedPackage {
 
 export interface RecordItem extends PlannedPackage {
   readonly versionCommit: string;
-  readonly recordCommit: string;
-  readonly needsTag: boolean;
-  readonly needsRelease: boolean;
 }
 
 export interface PackagePlan {
   readonly errors: readonly string[];
-  readonly notices: readonly string[];
   readonly upload: Upload | null;
   readonly record: RecordItem | null;
 }
 
 const failed = (error: string): PackagePlan => ({
   errors: [error],
-  notices: [],
   upload: null,
   record: null,
 });
@@ -98,27 +88,6 @@ function existingTag(
   return { commit };
 }
 
-/** The record work for a published (or uploading) version. */
-function recordWork(
-  base: RecordItem,
-  hasSection: boolean,
-  ops: PlanOps,
-): { readonly record: RecordItem | null; readonly notices: readonly string[] } {
-  const tag = `${base.name}@${base.version}`;
-  const release = hasSection ? ops.releaseState(tag) : undefined;
-  const notices: string[] = [];
-  if (release === "unknown") {
-    notices.push(`${tag}: GitHub Release state unknown (no GitHub access in dry-run)`);
-  }
-  if (base.needsTag && !hasSection) {
-    notices.push(`${tag}: no "## ${base.version}" section; it gets a tag and no Release`);
-  }
-  // An unknown state (dry-run without GitHub access) is reported as work.
-  const needsRelease = release !== undefined && release !== "present";
-  const record = base.needsTag || needsRelease ? { ...base, needsRelease } : null;
-  return { record, notices };
-}
-
 /** Plans one package. */
 export function planPackage(pkg: PlannedPackage, ops: PlanOps): PackagePlan {
   const tag = `${pkg.name}@${pkg.version}`;
@@ -131,9 +100,6 @@ export function planPackage(pkg: PlannedPackage, ops: PlanOps): PackagePlan {
   if ("error" in tagged) {
     return failed(tagged.error);
   }
-  const recordCommit = tagged.commit ?? versionCommit;
-  const sectionAt = (commit: string): boolean =>
-    findChangelogSection(ops.changelogAt(commit, pkg.dir) ?? "", pkg.version).ok;
 
   let upload: Upload | null = null;
   if (!published) {
@@ -147,21 +113,12 @@ export function planPackage(pkg: PlannedPackage, ops: PlanOps): PackagePlan {
     upload = { ...pkg, versionCommit };
   }
 
-  const hasSection = (upload !== null && recordCommit === versionCommit) || sectionAt(recordCommit);
-  const base: RecordItem = {
-    ...pkg,
-    versionCommit,
-    recordCommit,
-    needsTag: tagged.commit === null,
-    needsRelease: false,
-  };
-  const { record, notices } = recordWork(base, hasSection, ops);
-  return { errors: [], notices, upload, record };
+  const record: RecordItem | null = tagged.commit === null ? { ...pkg, versionCommit } : null;
+  return { errors: [], upload, record };
 }
 
 export interface Plan {
   readonly errors: readonly string[];
-  readonly notices: readonly string[];
   readonly uploads: readonly Upload[];
   readonly records: readonly RecordItem[];
 }
@@ -171,7 +128,6 @@ export function planPackages(packages: readonly PlannedPackage[], ops: PlanOps):
   const results = packages.map((pkg) => planPackage(pkg, ops));
   return {
     errors: results.flatMap((result) => result.errors),
-    notices: results.flatMap((result) => result.notices),
     uploads: results.flatMap((result) => (result.upload === null ? [] : [result.upload])),
     records: results.flatMap((result) => (result.record === null ? [] : [result.record])),
   };

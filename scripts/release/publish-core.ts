@@ -1,9 +1,6 @@
 // Decisions of the publish step: upload verified tarballs, wait out registry
-// propagation, then record every published version with its tag and GitHub
-// Release.
-import { findChangelogSection } from "./changelog.ts";
+// propagation, then record every published version with its tag.
 import { errorMessage } from "./exec.ts";
-import type { NewRelease } from "./github.ts";
 import type { PublishResult } from "./npm.ts";
 import type { PlannedPackage } from "./plan-core.ts";
 import {
@@ -42,9 +39,6 @@ export interface PublishOps extends WaitOps {
   readonly manifestVersionAt: (commit: string, dir: string) => string | null;
   readonly createTag: (tag: string, commit: string) => void;
   readonly pushTag: (tag: string) => void;
-  readonly changelogAt: (commit: string, dir: string) => string | null;
-  readonly releaseExists: (tag: string) => boolean;
-  readonly createRelease: (release: NewRelease) => void;
 }
 
 export type UploadOutcome =
@@ -54,14 +48,12 @@ export type UploadOutcome =
   | "failed"
   | "not attempted";
 export type TagOutcome = "unchanged" | "created" | "existing" | "failed";
-export type ReleaseOutcome = "unchanged" | "created" | "existing" | "none (no section)" | "failed";
 
 export interface Outcome {
   readonly name: string;
   readonly version: string;
   readonly upload: UploadOutcome;
   readonly tag: TagOutcome;
-  readonly release: ReleaseOutcome;
 }
 
 export interface PublishReport {
@@ -148,18 +140,17 @@ function uploadAll(
 
 interface RecordResult {
   readonly tag: TagOutcome;
-  readonly release: ReleaseOutcome;
   readonly error?: string;
 }
 
-/** Creates the tag when missing; returns the record commit (the tag's commit). */
-function ensureTag(item: PublishRecord, tag: string, ops: PublishOps): [string, TagOutcome] {
+/** Creates the tag when missing. */
+function ensureTag(item: PublishRecord, tag: string, ops: PublishOps): TagOutcome {
   const existing = ops.tagCommit(tag);
   if (existing === null) {
     ops.createTag(tag, item.versionCommit);
     ops.pushTag(tag);
     ops.log(`tagged ${tag} at ${short(item.versionCommit)}`);
-    return [item.versionCommit, "created"];
+    return "created";
   }
   const tagged = ops.manifestVersionAt(existing, item.dir);
   if (tagged !== item.version) {
@@ -167,34 +158,7 @@ function ensureTag(item: PublishRecord, tag: string, ops: PublishOps): [string, 
       `tag points at ${short(existing)}, whose ${item.dir}/package.json carries ${tagged ?? "no version"}; the tag is never moved`,
     );
   }
-  return [existing, "existing"];
-}
-
-/** Creates the GitHub Release when missing and the record commit has a section for that version. */
-function ensureRelease(
-  item: PublishRecord,
-  tag: string,
-  recordCommit: string,
-  tagOutcome: TagOutcome,
-  ops: PublishOps,
-): ReleaseOutcome {
-  const section = findChangelogSection(ops.changelogAt(recordCommit, item.dir) ?? "", item.version);
-  if (!section.ok) {
-    ops.log(`notice: ${tag}: ${section.reason}; no GitHub Release`);
-    return "none (no section)";
-  }
-  if (ops.releaseExists(tag)) {
-    return "existing";
-  }
-  // GitHub demands the `workflows` permission for a Release whose target SHA
-  // differs from the default branch in `.github/workflows/**`, and the Actions
-  // token can never hold it. A tag this run pushed still names its commit, in
-  // case the API has not seen the new ref yet; a tag that already existed fixes
-  // the commit by itself, so that Release is created without a target.
-  const target = tagOutcome === "created" ? recordCommit : null;
-  ops.createRelease({ tag, target, notes: section.body });
-  ops.log(`released ${tag}`);
-  return "created";
+  return "existing";
 }
 
 /** Records one version; `upload` is its outcome in this run. */
@@ -215,35 +179,24 @@ function recordVersion(
       ? waitUntilVisible(item.name, item.version, ops, budget)
       : ops.registryHas(item.name, item.version);
   } catch (error) {
-    return { tag: "unchanged", release: "unchanged", error: `${tag}: ${errorMessage(error)}` };
+    return { tag: "unchanged", error: `${tag}: ${errorMessage(error)}` };
   }
   if (!visible) {
     if (!expected) {
       ops.log(`${tag} is not on the registry; not recorded`);
-      return { tag: "unchanged", release: "unchanged" };
+      return { tag: "unchanged" };
     }
     // The version was uploaded (or confirmed by the plan) but never appeared:
-    // fail so a rerun finds it and creates the missing records.
+    // fail so a rerun finds it and creates the missing tag.
     return {
       tag: "unchanged",
-      release: "unchanged",
       error: `${tag}: not visible on the registry after ${WAIT_BUDGET_MINUTES} minutes of waiting; rerun the workflow to record it`,
     };
   }
-  let recordCommit: string;
-  let tagOutcome: TagOutcome;
   try {
-    [recordCommit, tagOutcome] = ensureTag(item, tag, ops);
+    return { tag: ensureTag(item, tag, ops) };
   } catch (error) {
-    return { tag: "failed", release: "unchanged", error: `${tag}: ${errorMessage(error)}` };
-  }
-  try {
-    return {
-      tag: tagOutcome,
-      release: ensureRelease(item, tag, recordCommit, tagOutcome, ops),
-    };
-  } catch (error) {
-    return { tag: tagOutcome, release: "failed", error: `${tag}: ${errorMessage(error)}` };
+    return { tag: "failed", error: `${tag}: ${errorMessage(error)}` };
   }
 }
 
@@ -275,7 +228,6 @@ export function runPublish(plan: PublishPlan, ops: PublishOps): PublishReport {
       version: upload.version,
       upload: outcome,
       tag: "unchanged",
-      release: "unchanged",
     });
   }
   const errors = [...uploads.errors];
@@ -287,7 +239,6 @@ export function runPublish(plan: PublishPlan, ops: PublishOps): PublishReport {
       version: item.version,
       upload,
       tag: result.tag,
-      release: result.release,
     });
     if (result.error !== undefined) {
       errors.push(result.error);

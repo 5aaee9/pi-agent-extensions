@@ -8,26 +8,26 @@ Make the publish step wait out npm registry propagation instead of failing a ver
 
 ### Requirement: A version the registry does not serve yet is waited for, not failed
 
-When the publish step uploads a version and the registry does not confirm it on the first lookup, the step SHALL re-check that version on an exponential backoff instead of failing, until the registry confirms it or the run's wait budget is exhausted. The same wait SHALL apply when `npm publish` answers that the version is already published while the registry re-check does not confirm it, because that is the same race seen on the upload path. Once the wait sees the version, the step SHALL record it — creating its tag and its GitHub Release exactly as for a confirmed upload.
+When the publish step uploads a version and the registry does not confirm it on the first lookup, the step SHALL re-check that version on an exponential backoff instead of failing, until the registry confirms it or the run's wait budget is exhausted. The same wait SHALL apply when `npm publish` answers that the version is already published while the registry re-check does not confirm it, because that is the same race seen on the upload path. Once the wait sees the version, the step SHALL record it — creating its tag exactly as for a confirmed upload.
 
 #### Scenario: A version becomes visible after a short delay
 
 - **WHEN** `npm publish` succeeds for `@indexyz/pi-skill@0.1.44` and `npm view` does not confirm the version on the first lookup
-- **THEN** the step waits out the backoff without failing, confirms the version as soon as the registry serves it, and creates its tag and GitHub Release as an ordinary published version
+- **THEN** the step waits out the backoff without failing, confirms the version as soon as the registry serves it, and creates its tag as an ordinary published version
 
 #### Scenario: npm reports the version already published but the registry does not show it
 
 - **WHEN** `npm publish` answers "cannot publish over the previously published versions" and the immediate `npm view` re-check does not confirm the version
-- **THEN** the upload counts as already published once the wait confirms it, later uploads continue, and its tag and GitHub Release are created
+- **THEN** the upload counts as already published once the wait confirms it, later uploads continue, and its tag is created
 
 ### Requirement: The wait has one 30-minute budget shared by the publish run
 
-The wait SHALL have a single deadline shared by the whole publish run, established when the run first needs to wait and never extended, so the total time the run spends waiting SHALL NOT exceed 30 minutes however many versions it waits for. Each wait SHALL be clamped to the remaining budget, so no wait extends past the deadline, and a version confirmed during the last wait SHALL still be recorded. A version the registry still does not confirm when the budget is exhausted SHALL fail the run with an error naming that version and the exhausted wait, and SHALL get no tag and no GitHub Release, leaving a rerun as the backstop.
+The wait SHALL have a single deadline shared by the whole publish run, established when the run first needs to wait and never extended, so the total time the run spends waiting SHALL NOT exceed 30 minutes however many versions it waits for. Each wait SHALL be clamped to the remaining budget, so no wait extends past the deadline, and a version confirmed during the last wait SHALL still be recorded. A version the registry still does not confirm when the budget is exhausted SHALL fail the run with an error naming that version and the exhausted wait, and SHALL get no tag, leaving a rerun as the backstop.
 
 #### Scenario: A version never becomes visible
 
 - **WHEN** an uploaded version is still unconfirmed when the run's 30 minutes of waiting are exhausted
-- **THEN** the run fails with an error naming the version and the exhausted wait, and creates no tag and no GitHub Release for it
+- **THEN** the run fails with an error naming the version and the exhausted wait, and creates no tag for it
 
 #### Scenario: The budget is shared by the run
 
@@ -189,15 +189,14 @@ Before publishing, the workflow SHALL verify that every package version it is ab
 - **WHEN** a package's `CHANGELOG.md` has two `## 0.1.44` sections and `0.1.44` is unpublished
 - **THEN** the run fails before publishing
 
-### Requirement: Tags and GitHub Releases record each published version
+### Requirement: Tags record each published version
 
-For every publishable package whose current version is confirmed on the registry, the workflow SHALL ensure a Git tag `@indexyz/<name>@<version>` exists on `origin` pointing at that version's commit (the newest commit on `main`'s first-parent history that introduced that version into the package's `package.json`) and a GitHub Release for that tag whose body is that version's changelog section. Missing tags and Releases SHALL be created; existing ones SHALL be left as they are; an existing tag whose commit's `package.json` carries that version SHALL be accepted as the record even if it is not the version commit (a revert to a published version), and that tag's commit SHALL then be the source of the Release's notes; a tag pointing at a commit that does not carry the version SHALL be reported as an error and never moved. A version whose changelog has no section for it SHALL get its tag and a notice, and no Release. A tag GitHub refuses to an Actions token, because its commit predates a workflow change on `main`, SHALL be pushed once by the owner. Two packages released from one commit SHALL get two tags on that commit. Creating these records MUST NOT depend on which run uploaded the version.
+For every publishable package whose current version is confirmed on the registry, the workflow SHALL ensure a Git tag `@indexyz/<name>@<version>` exists on `origin` pointing at that version's commit (the newest commit on `main`'s first-parent history that introduced that version into the package's `package.json`). Missing tags SHALL be created; existing ones SHALL be left as they are; an existing tag whose commit's `package.json` carries that version SHALL be accepted as the record even if it is not the version commit (a revert to a published version); a tag pointing at a commit that does not carry the version SHALL be reported as an error and never moved. A tag GitHub refuses to an Actions token, because its commit predates a workflow change on `main`, SHALL be pushed once by the owner. Two packages released from one commit SHALL get two tags on that commit. Creating these records MUST NOT depend on which run uploaded the version, and the workflow SHALL NOT create GitHub Releases.
 
 #### Scenario: Two packages, one commit
 
 - **WHEN** `@indexyz/pi-skill@0.2.0` and `@indexyz/pi-continue@0.1.44` are published from one release commit
 - **THEN** tags `@indexyz/pi-skill@0.2.0` and `@indexyz/pi-continue@0.1.44` both point at that commit
-- **AND** each GitHub Release body is that package's own changelog section
 
 #### Scenario: Tag points at a commit without that version
 
@@ -208,26 +207,20 @@ For every publishable package whose current version is confirmed on the registry
 
 - **WHEN** `main` reverts `pi-skill` from an unpublished `0.2.0` back to the published `0.1.43`, whose tag points at an older commit carrying `0.1.43`
 - **THEN** the existing tag is accepted and the run does not fail
-- **AND** a Release still missing for a reverted-to version whose tag commit has a section for that version is created from the tag's commit, not from the revert commit
 
 ### Requirement: Retries republish only what is missing
 
-Rerunning the original workflow run, or dispatching the workflow on `main`, SHALL recompute the uploads and the records from the committed state: versions already on the registry are skipped, missing versions are published from their own commits, and missing tags or GitHub Releases are created at each version's commit from that commit's changelog, even when there is nothing left to upload. After every published version has its tag, and its Release where a section exists, further runs SHALL find no record work. Retries MUST NOT change versions, tag a different commit than the version's own, or edit existing release notes.
+Rerunning the original workflow run, or dispatching the workflow on `main`, SHALL recompute the uploads and the records from the committed state: versions already on the registry are skipped, missing versions are published from their own commits, and missing tags are created at each version's commit, even when there is nothing left to upload. After every published version has its tag, further runs SHALL find no record work. Retries MUST NOT change versions or tag a different commit than the version's own.
 
 #### Scenario: Upload succeeded, tag failed
 
 - **WHEN** a rerun or a dispatch finds `@indexyz/pi-skill@0.2.0` on the registry but no matching tag
-- **THEN** it skips the upload and creates the tag and GitHub Release at the commit that set `pi-skill` to `0.2.0`
+- **THEN** it skips the upload and creates the tag at the commit that set `pi-skill` to `0.2.0`
 
 #### Scenario: Partial batch
 
 - **WHEN** two packages were prepared, the first published and the second failed
 - **THEN** a rerun publishes only the second and completes both packages' records
-
-#### Scenario: Release creation failed after upload and tag
-
-- **WHEN** every prepared version is on the registry and tagged but a GitHub Release is missing
-- **THEN** a rerun or a dispatch creates the missing Release without uploading anything
 
 #### Scenario: Main advanced before the retry
 
@@ -329,7 +322,7 @@ For an upload whose package declares `release.smoke`, the plan SHALL install the
 
 ### Requirement: The Pi load and every other publication step stay as they are
 
-When a package declares no `release.smoke`, the plan SHALL load its installed tarball: `<pi> -ne -e <installed-package-dir> --mode rpc`, answering `get_commands` with `PI_OFFLINE=1` and an empty `PI_CODING_AGENT_DIR`, using the package's own pinned `pi` when present and the worktree's root one otherwise. Whichever check a package uses, version selection, the requirement of exactly one non-empty `## <version>` changelog section at the version commit, tarball inspection against `files` and any `pi` resources, SHA-256 recording, sequential upload with `npm publish <tgz> --access public`, tag and GitHub Release creation, the pull-request release-impact gate, and the workflows SHALL behave exactly as `docs/releases.md` and `docs/releases/ci.md` document them.
+When a package declares no `release.smoke`, the plan SHALL load its installed tarball: `<pi> -ne -e <installed-package-dir> --mode rpc`, answering `get_commands` with `PI_OFFLINE=1` and an empty `PI_CODING_AGENT_DIR`, using the package's own pinned `pi` when present and the worktree's root one otherwise. Whichever check a package uses, version selection, the requirement of exactly one non-empty `## <version>` changelog section at the version commit, tarball inspection against `files` and any `pi` resources, SHA-256 recording, sequential upload with `npm publish <tgz> --access public`, tag creation, the pull-request release-impact gate, and the workflows SHALL behave exactly as `docs/releases.md` and `docs/releases/ci.md` document them.
 
 #### Scenario: The Pi packages keep the Pi load
 
@@ -344,16 +337,16 @@ When a package declares no `release.smoke`, the plan SHALL load its installed ta
 #### Scenario: Records are created for a declared-check package
 
 - **WHEN** a dsh package's upload passes its declared check and reaches the registry
-- **THEN** its tag `@indexyz/<name>@<version>` and its GitHub Release are created from its version commit exactly as for a Pi package
+- **THEN** its tag `@indexyz/<name>@<version>` is created from its version commit exactly as for a Pi package
 
 ### Requirement: A dated section heading names its version
 
-A version's changelog section SHALL be headed `## <version>` or `## <version> - <YYYY-MM-DD>`, the date the section was cut. Both forms SHALL select exactly that version's section, so a version whose section carries a date is verified for upload and recorded with a tag and a Release like any other, and its section body SHALL be that Release's notes. A heading that carries anything else after the version SHALL NOT match, and one version named once bare and once dated SHALL remain the duplicate-section error. The dated history the Pi packages already carry SHALL be read this way, so a run records their missing Releases from those sections.
+A version's changelog section SHALL be headed `## <version>` or `## <version> - <YYYY-MM-DD>`, the date the section was cut. Both forms SHALL select exactly that version's section, so an absent version whose section carries a date passes the upload check like any other. A heading that carries anything else after the version SHALL NOT match, and one version named once bare and once dated SHALL remain the duplicate-section error.
 
 #### Scenario: a version whose section carries a date
 
-- **WHEN** a package's changelog holds `## 0.1.43 - 2026-10-11` with a body, and the version is absent from npm or its Release is missing
-- **THEN** the plan reads that body as the `0.1.43` section: the upload check passes for it, and the missing Release is created from it
+- **WHEN** a package's changelog holds `## 0.1.43 - 2026-10-11` with a body, and the version is absent from npm
+- **THEN** the plan reads that body as the `0.1.43` section and the upload check passes for it
 
 #### Scenario: trailing text that is not a date
 
@@ -364,22 +357,3 @@ A version's changelog section SHALL be headed `## <version>` or `## <version> - 
 
 - **WHEN** a changelog holds both `## 0.2.0` and `## 0.2.0 - 2026-10-16` with bodies
 - **THEN** the version fails as a duplicate section, naming the count
-
-### Requirement: A Release for an existing tag names no target commitish
-
-When recording a version whose tag already existed, the publish step SHALL create the GitHub Release without a target commitish, because GitHub requires the `workflows` permission — which a GitHub Actions token can never hold — for a Release that names a target SHA whose comparison with the default branch touches `.github/workflows/**`, and the tag the version already carries determines the commit the Release is attached to. Only a tag the same run created SHALL be named as the target, so that a ref the API has not yet observed cannot resolve to the default branch instead. The Release's title, tag, target commit, and body SHALL otherwise be unchanged: the tag `@indexyz/<name>@<version>` and the exact changelog section at the record commit.
-
-#### Scenario: A version whose commit predates a workflow change
-
-- **WHEN** `@indexyz/pi-skill@0.1.43` is on the registry, its tag exists at `b997bd2`, and `main` has changed `.github/workflows/**` since
-- **THEN** the Release for that tag is created with no target commitish, from the section at the tag's commit, instead of failing with `HTTP 403: Resource not accessible by integration`
-
-#### Scenario: A tag this run created
-
-- **WHEN** the run has just pushed the tag at the version commit and then creates the Release
-- **THEN** the Release names that version commit as its target
-
-#### Scenario: The Release already exists
-
-- **WHEN** the Release for the tag is present
-- **THEN** neither a tag nor a Release is created, and no target commitish is sent

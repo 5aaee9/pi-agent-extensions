@@ -28,32 +28,19 @@ interface World {
   readonly commits: Readonly<Record<string, CommitFacts>>;
   readonly tags?: Readonly<Record<string, string>>;
   readonly registry?: readonly string[];
-  readonly releases?: readonly string[];
 }
 
-/** Command doubles that also record the registry and GitHub lookups made. */
-function recordingOps(world: World): { readonly ops: PlanOps; readonly calls: readonly string[] } {
-  const calls: string[] = [];
-  const { versionCommit = V1, commits, tags = {}, registry = [], releases = [] } = world;
-  const ops: PlanOps = {
+/** Command doubles describing Git history and the registry. */
+function ops(world: World): PlanOps {
+  const { versionCommit = V1, commits, tags = {}, registry = [] } = world;
+  return {
     versionCommit: () => versionCommit,
-    registryHas: (name, version) => {
-      calls.push(`npm view ${name}@${version}`);
-      return registry.includes(`${name}@${version}`);
-    },
+    registryHas: (name, version) => registry.includes(`${name}@${version}`),
     tagCommit: (tag) => tags[tag] ?? null,
     manifestVersionAt: (commit) => commits[commit]?.version ?? null,
     changelogAt: (commit) => commits[commit]?.changelog ?? null,
-    releaseState: (tag) => {
-      calls.push(`gh release view ${tag}`);
-      return releases.includes(tag) ? "present" : "missing";
-    },
   };
-  return { ops, calls };
 }
-
-/** Command doubles describing Git history, the registry, and GitHub Releases. */
-const ops = (world: World): PlanOps => recordingOps(world).ops;
 
 const pkg = (version: string): PlannedPackage => ({
   name: "@indexyz/pi-skill",
@@ -66,7 +53,7 @@ function recordOf(record: RecordItem | null): RecordItem {
   return record;
 }
 
-void test("an absent version with an exact section is an upload and needs its tag and Release", () => {
+void test("an absent version with an exact section is an upload and needs its tag", () => {
   const result = planPackage(
     pkg("0.1.44"),
     ops({ commits: { [V1]: { version: "0.1.44", changelog: exact("0.1.44") } } }),
@@ -83,9 +70,26 @@ void test("an absent version with an exact section is an upload and needs its ta
     dir: "pi-skill",
     version: "0.1.44",
     versionCommit: V1,
-    recordCommit: V1,
-    needsTag: true,
-    needsRelease: true,
+  });
+});
+
+void test("an absent version with a dated heading is an upload and needs its tag", () => {
+  const result = planPackage(
+    pkg("0.1.43"),
+    ops({ commits: { [V1]: { version: "0.1.43", changelog: dated } } }),
+  );
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.upload, {
+    name: "@indexyz/pi-skill",
+    dir: "pi-skill",
+    version: "0.1.43",
+    versionCommit: V1,
+  });
+  assert.deepEqual(result.record, {
+    name: "@indexyz/pi-skill",
+    dir: "pi-skill",
+    version: "0.1.43",
+    versionCommit: V1,
   });
 });
 
@@ -107,36 +111,25 @@ void test("an absent version with a duplicate section fails", () => {
   assert.match(result.errors[0] ?? "", /2 "## 0.1.44" sections/u);
 });
 
-void test("0.1.43 untagged with a dated heading is tag and Release work", () => {
-  const { ops: doubles, calls } = recordingOps({
-    commits: { [V1]: { version: "0.1.43", changelog: dated } },
-    registry: ["@indexyz/pi-skill@0.1.43"],
-  });
-  const result = planPackage(pkg("0.1.43"), doubles);
-  assert.equal(result.upload, null);
-  assert.equal(recordOf(result.record).needsTag, true);
-  assert.equal(recordOf(result.record).needsRelease, true);
-  assert.deepEqual(result.notices, []);
-  assert.ok(
-    calls.some((call) => call.startsWith("gh")),
-    "the dated section is read",
-  );
-});
-
-void test("0.1.43 tagged with a dated heading and no Release is Release work", () => {
+void test("a published, untagged version needs its tag even without a changelog section", () => {
   const result = planPackage(
     pkg("0.1.43"),
     ops({
-      commits: { [V1]: { version: "0.1.43", changelog: dated } },
+      commits: { [V1]: { version: "0.1.43" } },
       registry: ["@indexyz/pi-skill@0.1.43"],
-      tags: { "@indexyz/pi-skill@0.1.43": V1 },
     }),
   );
-  const record = recordOf(result.record);
-  assert.deepEqual([record.needsTag, record.needsRelease, record.recordCommit], [false, true, V1]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.upload, null);
+  assert.deepEqual(recordOf(result.record), {
+    name: "@indexyz/pi-skill",
+    dir: "pi-skill",
+    version: "0.1.43",
+    versionCommit: V1,
+  });
 });
 
-void test("a second plan after the tags exist is Release work for the dated sections", () => {
+void test("a published, tagged version is no work across packages", () => {
   const names = ["pi-skill", "pi-continue"];
   const packages: readonly PlannedPackage[] = names.map((dir) => ({
     name: `@indexyz/${dir}`,
@@ -151,30 +144,7 @@ void test("a second plan after the tags exist is Release work for the dated sect
       tags: Object.fromEntries(packages.map((p) => [`${p.name}@0.1.43`, V1])),
     }),
   );
-  assert.deepEqual(
-    plan.records.map((record) => record.needsRelease),
-    [true, true],
-  );
-  assert.deepEqual([plan.errors, plan.notices, plan.uploads], [[], [], []]);
-});
-
-void test("a published, tagged version with a section and no Release is Release work", () => {
-  const result = planPackage(
-    pkg("0.1.44"),
-    ops({
-      commits: { [V1]: { version: "0.1.44", changelog: exact("0.1.44") } },
-      registry: ["@indexyz/pi-skill@0.1.44"],
-      tags: { "@indexyz/pi-skill@0.1.44": V1 },
-    }),
-  );
-  assert.deepEqual(
-    {
-      needsTag: recordOf(result.record).needsTag,
-      needsRelease: recordOf(result.record).needsRelease,
-      recordCommit: recordOf(result.record).recordCommit,
-    },
-    { needsTag: false, needsRelease: true, recordCommit: V1 },
-  );
+  assert.deepEqual([plan.errors, plan.uploads, plan.records], [[], [], []]);
 });
 
 void test("a complete version is no work", () => {
@@ -184,13 +154,12 @@ void test("a complete version is no work", () => {
       commits: { [V1]: { version: "0.1.44", changelog: exact("0.1.44") } },
       registry: ["@indexyz/pi-skill@0.1.44"],
       tags: { "@indexyz/pi-skill@0.1.44": V1 },
-      releases: ["@indexyz/pi-skill@0.1.44"],
     }),
   );
   assert.equal(result.record, null);
 });
 
-void test("a tag at another commit carrying the version is accepted and is the record commit", () => {
+void test("a tag at an older commit carrying the version is accepted and needs no record work", () => {
   // V2 is the newer version commit (a revert); the tag points at the older V1.
   const result = planPackage(
     pkg("0.1.44"),
@@ -205,9 +174,7 @@ void test("a tag at another commit carrying the version is accepted and is the r
     }),
   );
   assert.deepEqual(result.errors, []);
-  assert.equal(recordOf(result.record).recordCommit, V1);
-  assert.equal(recordOf(result.record).versionCommit, V2);
-  assert.equal(recordOf(result.record).needsTag, false);
+  assert.equal(result.record, null);
 });
 
 void test("a tag at a commit not carrying the version fails", () => {
