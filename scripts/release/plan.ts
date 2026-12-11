@@ -8,7 +8,7 @@
 import { parseArgs } from "node:util";
 
 import { createPlanOps } from "./adapters.ts";
-import { buildUpload } from "./build.ts";
+import { buildUploads } from "./build.ts";
 import { errorMessage, runChecked } from "./exec.ts";
 import { git, showFile } from "./git.ts";
 import { validateIntentFiles } from "./intents.ts";
@@ -60,7 +60,7 @@ if (plan.errors.length > 0) {
 
 let uploads: BuiltUpload[] = [];
 try {
-  uploads = plan.uploads.map((upload) => buildUpload(upload, cwd, out));
+  uploads = buildUploads(plan.uploads, cwd, out);
 } catch (error) {
   fail([errorMessage(error)]);
 }

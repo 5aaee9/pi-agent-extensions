@@ -14,7 +14,7 @@ import { CODEX, MANUAL_COMPACTION, inputOf, modelArgs } from "./pi-provider-sub2
 export const MARKER_SUMMARY = "[OpenAI native compaction checkpoint]";
 export const COMMAND_MARKER = "sub2api-openai-compress";
 export const COMPLETED = "OpenAI compaction completed";
-export const LEVELS = ["low", "high"];
+const LEVELS = ["low", "high"];
 export const MANIFEST = manifestOf([
   { slug: "gpt-conv", supported_reasoning_levels: LEVELS },
   { slug: "gpt-other", supported_reasoning_levels: LEVELS },

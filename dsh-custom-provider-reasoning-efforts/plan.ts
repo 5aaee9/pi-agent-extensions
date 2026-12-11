@@ -20,10 +20,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { ModelDeclaration, ModelInput } from "./declarations.ts";
 
 /** The model-entry field one intent and change names. */
-export type ModelField = "reasoningEfforts" | "input" | "name" | "contextWindow" | "maxTokens";
+type ModelField = "reasoningEfforts" | "input" | "name" | "contextWindow" | "maxTokens";
 
 /** The value one model-entry field carries. */
-export type FieldValue = ModelDeclaration | ModelInput | string | number;
+type FieldValue = ModelDeclaration | ModelInput | string | number;
 
 /** One route/model pair the plugin wants the configuration to carry. */
 export interface Intent {
@@ -64,7 +64,7 @@ export interface Skip {
 }
 
 /** The planned providers value and what the plan did with every intent. */
-export interface PlanResult {
+interface PlanResult {
   /** The next `providers` value, or `undefined` when the profile carries none. */
   readonly providers: Record<string, unknown> | undefined;
   readonly changes: readonly Change[];

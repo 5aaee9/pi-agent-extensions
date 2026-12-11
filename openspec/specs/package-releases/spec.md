@@ -130,12 +130,12 @@ Consuming intents SHALL, for every selected package with a positive intent, bump
 
 ### Requirement: Publication from main publishes only versions absent from the registry
 
-On every push to `main`, and on manual dispatch from `main`, the workflow at `.github/workflows/publish.yml` SHALL determine, without publishing credentials, which publishable packages have a manifest version that is not on the npm registry. Exactly those package versions SHALL be published by a separate job that is the only job with `id-token: write`, each built from that version's commit (the newest commit on `main`'s first-parent history that introduced the version into the package's `package.json`), never from a later state of the package. A push in which every package version is already published and every expected record exists SHALL end successfully without publishing. Registry lookup failures other than "not found" SHALL fail the run rather than count as absence. A manual dispatch from any ref other than `main` SHALL fail before reading any plan.
+On every push to `main` touching `pi-*/package.json` or `dsh-*/package.json`, and on manual dispatch from `main`, the workflow at `.github/workflows/publish.yml` SHALL determine, without publishing credentials, which publishable packages have a manifest version that is not on the npm registry. Exactly those package versions SHALL be published by a separate job that is the only job with `id-token: write`, each built from that version's commit (the newest commit on `main`'s first-parent history that introduced the version into the package's `package.json`), never from a later state of the package. A push in which every package version is already published and every expected record exists SHALL end successfully without publishing. Registry lookup failures other than "not found" SHALL fail the run rather than count as absence. A manual dispatch from any ref other than `main` SHALL fail before reading any plan.
 
 #### Scenario: Documentation push is a no-op
 
 - **WHEN** a push to `main` changes only documentation, tests, or intent files, every package's current version is published, and every expected record exists
-- **THEN** the plan reports nothing to publish or record and the run succeeds without running the publish job
+- **THEN** the push skips `.github/workflows/publish.yml` (or on manual dispatch, the plan reports nothing to publish or record and the run succeeds without running the publish job)
 
 #### Scenario: Package changed after a failed upload
 

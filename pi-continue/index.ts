@@ -9,7 +9,7 @@ const COMMAND_DESCRIPTION =
   "Retry the interrupted or failed turn with the currently selected model";
 const SHORTCUT_DESCRIPTION = "Continue the interrupted turn";
 
-export interface InterruptedTurn {
+interface InterruptedTurn {
   entryId: string;
   provider: string;
   model: string;

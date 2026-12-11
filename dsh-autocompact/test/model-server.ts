@@ -24,7 +24,7 @@ export interface ModelServer {
   close(): Promise<void>;
 }
 
-export interface ModelServerOptions {
+interface ModelServerOptions {
   /** Prompt tokens each reply reports in its usage chunk. */
   readonly promptTokens: number;
   /** Text each reply streams. */

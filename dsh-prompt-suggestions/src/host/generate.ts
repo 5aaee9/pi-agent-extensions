@@ -19,14 +19,14 @@ declare module "@deepseek-ai/dsh-llm" {
 }
 
 /** The exact route one auxiliary suggestion request uses. */
-export interface SuggestionRoute {
+interface SuggestionRoute {
   readonly provider: string;
   readonly model: string;
   readonly reasoningEffort?: ReasoningEffortId;
 }
 
 /** The LLM face the suggestion generator needs. */
-export type SuggestionLlm = Pick<Context["llm"], "stream">;
+type SuggestionLlm = Pick<Context["llm"], "stream">;
 
 /**
  * Pick the lowest useful reasoning effort the route advertises.

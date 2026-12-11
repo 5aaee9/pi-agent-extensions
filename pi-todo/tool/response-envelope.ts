@@ -42,7 +42,7 @@ function formatGetLines(task: Task, state: TaskState): string {
  * The strings on each branch are byte-equivalent to pre-refactor `todo.ts`
  * reducer output.
  */
-export function formatContent(op: Op, state: TaskState): string {
+function formatContent(op: Op, state: TaskState): string {
   switch (op.kind) {
     case "create": {
       // Defensive — each `op.taskIds` entry resolves on the success path.

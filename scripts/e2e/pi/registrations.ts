@@ -6,7 +6,7 @@ import { json } from "./servers.ts";
 import type { LocalServer, Reply } from "./servers.ts";
 import { PROBE_ARGS } from "./world.ts";
 
-export interface Registration {
+interface Registration {
   readonly commands: readonly string[];
   readonly models: readonly string[];
   /** Whether the package's own traffic must reach a local server. */

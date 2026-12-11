@@ -4,7 +4,7 @@
 import { json, sse } from "./servers.ts";
 import type { Handler, RecordedRequest, Reply } from "./servers.ts";
 
-export type OllamaChunk = Readonly<Record<string, unknown>>;
+type OllamaChunk = Readonly<Record<string, unknown>>;
 
 export const ollamaText = (content: string): OllamaChunk => ({
   message: { role: "assistant", content },
@@ -34,7 +34,7 @@ export const ndjson = (
   ...extra,
 });
 
-export const OLLAMA_CHAT_PATH = "/api/chat";
+const OLLAMA_CHAT_PATH = "/api/chat";
 export const isOllamaChat = (request: RecordedRequest): boolean => request.url === OLLAMA_CHAT_PATH;
 
 /** An Ollama daemon whose models all report tools and thinking. */

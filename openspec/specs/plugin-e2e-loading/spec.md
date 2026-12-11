@@ -83,9 +83,9 @@ The run SHALL continue after an individual package failure, SHALL report per-pac
 
 ### Requirement: The check is available in CI and by hand
 
-The repository SHALL expose the run as the root `test:e2e` script, SHALL run it in the CI quality workflow after the repository check, and SHALL document its command, offline guarantees, discovery rules, and failure diagnostics in repository workflow documentation.
+The repository SHALL expose the run as the root `test:e2e` script, supporting `--kind` and repeatable `--package` filters and running discovered plugins with bounded concurrency, SHALL run affected packages (or full systems on shared changes and pushes to `main`) in the CI quality workflow after repository lint and type checks, and SHALL document its command, offline guarantees, discovery rules, and failure diagnostics in repository workflow documentation.
 
 #### Scenario: CI runs the host loading gate
 
-- **WHEN** a push or pull request reaches the quality workflow
-- **THEN** `npm run test:e2e` runs after `npm run check` and a failing plugin fails the workflow
+- **WHEN** a push or pull request reaches the quality workflow with affected packages or shared changes
+- **THEN** `npm run test:e2e` runs for the affected packages (or all packages on shared changes/`main`) and a failing plugin fails the workflow

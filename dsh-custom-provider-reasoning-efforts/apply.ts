@@ -45,7 +45,7 @@ export interface ApplyResult {
 }
 
 /** One pass's inputs. */
-export interface ApplyOptions {
+interface ApplyOptions {
   /** The configurable namespace whose `providers` field is written. */
   readonly namespace: string;
   /** The route/model pairs to apply. */

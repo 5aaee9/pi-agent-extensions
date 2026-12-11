@@ -19,9 +19,7 @@ import {
 import { applyPromptReplacements } from "./prompt-replacements.ts";
 import type { DiscoveredModel, ModelsDevCatalog, ProviderDefinition } from "./types.ts";
 
-export { mapThinkingLevels, thinkingFromSuffix, variantKey } from "./thinking.ts";
 export { parseDiscoveredModel } from "./model-metadata.ts";
-export { parseRootConfig } from "./config.ts";
 
 type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0];
 

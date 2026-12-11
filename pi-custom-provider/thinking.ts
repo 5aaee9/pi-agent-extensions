@@ -1,15 +1,8 @@
 import type { SupportedApi, ThinkingLevel, ThinkingLevelMap } from "./types.ts";
 import { asRecord } from "./util.ts";
 
-export const THINKING_LEVELS: ThinkingLevel[] = [
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
-export const THINKING_ALIASES: Record<string, ThinkingLevel> = {
+const THINKING_LEVELS: ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const THINKING_ALIASES: Record<string, ThinkingLevel> = {
   min: "minimal",
   minimum: "minimal",
   minimal: "minimal",
@@ -26,7 +19,7 @@ export const THINKING_ALIASES: Record<string, ThinkingLevel> = {
   ultra: "max",
 };
 
-export const MODEL_VARIANT_SUFFIXES = [
+const MODEL_VARIANT_SUFFIXES = [
   "none-priority",
   "low-priority",
   "medium-priority",

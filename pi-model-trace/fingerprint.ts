@@ -11,12 +11,12 @@
  * probabilities through a per-query-count calibration temperature.
  */
 
-export const VALUE_MIN = 1;
-export const VALUE_MAX = 355;
-export const DIMENSION = VALUE_MAX - VALUE_MIN + 1;
-export const ALPHA = 0.5;
+const VALUE_MIN = 1;
+const VALUE_MAX = 355;
+const DIMENSION = VALUE_MAX - VALUE_MIN + 1;
+const ALPHA = 0.5;
 
-export interface BankModel {
+interface BankModel {
   id: string;
   display_name: string;
   family?: string;
@@ -56,12 +56,12 @@ export interface FingerprintBank {
   method?: { name?: string };
 }
 
-export interface ModelTraceOutput {
+interface ModelTraceOutput {
   text: string;
   expected_count?: number;
 }
 
-export interface ModelScore {
+interface ModelScore {
   model: string;
   display_name: string;
   probability: number;
@@ -115,7 +115,7 @@ export function parseNumbers(text: string): number[] {
   return runs.reduce((best, run) => (run.length > best.length ? run : best), []);
 }
 
-export function countNumbers(numbers: readonly number[]): number[] {
+function countNumbers(numbers: readonly number[]): number[] {
   const counts = Array(DIMENSION).fill(0) as number[];
   for (const number of numbers) counts[number - VALUE_MIN] += 1;
   return counts;

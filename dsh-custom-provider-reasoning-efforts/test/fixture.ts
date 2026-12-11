@@ -38,7 +38,7 @@ import type { ProviderDescriptor, SettingsSeam } from "../apply.ts";
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 
 /** The profile entry id the plugin defaults to. */
-export const NAMESPACE = "llm-pi-ai";
+const NAMESPACE = "llm-pi-ai";
 
 /** The `llm-pi-ai` layer this plugin exists for: a catalog route and a hand-written one. */
 export function magpieProfile(): Record<string, unknown> {
@@ -119,7 +119,7 @@ export function visionListing(): unknown {
 }
 
 /** A Codex-shaped relay route: an explicit model list whose inventory publishes no reasoning. */
-export function codexProfile(): Record<string, unknown> {
+function codexProfile(): Record<string, unknown> {
   return {
     providers: {
       "zero-aicoding-codex": {
@@ -189,14 +189,14 @@ export function codexManifest(): unknown {
 }
 
 /** One real HTTP reply served in-process. */
-export interface HttpReply {
+interface HttpReply {
   readonly status?: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body: unknown;
 }
 
 /** One request a real in-process server received. */
-export interface RecordedRequest {
+interface RecordedRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
@@ -225,7 +225,7 @@ export function isolateCredentialEnvironment(): void {
 }
 
 /** A real local HTTP server the package's real `fetch` calls. */
-export interface TestServer {
+interface TestServer {
   readonly url: string;
   readonly requests: RecordedRequest[];
   close(): Promise<void>;
@@ -287,7 +287,7 @@ export async function startServer(
 }
 
 /** Options for {@link createHost}. */
-export interface HostOptions {
+interface HostOptions {
   /** The deployment's `providers` table; defaults to {@link magpieProviders}. */
   readonly providers?: Record<string, unknown>;
   /** The plugin row's own configuration; defaults to `applyOnLoad: false`. */
@@ -313,7 +313,7 @@ export interface HostOptions {
 }
 
 /** The live host one test drives. */
-export interface Host {
+interface Host {
   readonly ctx: Context;
   readonly patchPath: string;
   readonly profileContext: ProfileContext;
@@ -637,12 +637,6 @@ export function conflictingSeam(ctx: Context, competitor: Record<string, unknown
       await seam.update(ns, patch, expectedRevision);
     },
   };
-}
-
-/** Read one value from a descriptor's `user` layer. */
-export function userValue(descriptor: SettingsDescriptor | undefined, key: string): unknown {
-  const user = descriptor?.user;
-  return isRecord(user) ? user[key] : undefined;
 }
 
 /** Read a model entry's field from a providers table read out of the profile. */

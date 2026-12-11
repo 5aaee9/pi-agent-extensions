@@ -13,7 +13,7 @@ import type {
   SupportedApi,
 } from "./types.ts";
 
-export const METADATA_PROVIDERS = ["anthropic", "openai", "openai-codex", "xai"] as const;
+const METADATA_PROVIDERS = ["anthropic", "openai", "openai-codex", "xai"] as const;
 export const BUILTIN_MODEL_METADATA: ModelMetadataCatalogs = new Map(
   METADATA_PROVIDERS.map((provider) => [
     provider,

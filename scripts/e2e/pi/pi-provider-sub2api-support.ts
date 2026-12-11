@@ -133,7 +133,7 @@ const parseJson = (text: string): unknown => {
   return parsed;
 };
 
-export const readDiscovery = (world: World): JsonRecord => {
+const readDiscovery = (world: World): JsonRecord => {
   const parsed = parseJson(readFileSync(join(world.agentDir, "sub2api-models.json"), "utf8"));
   return isRecord(parsed) ? parsed : {};
 };

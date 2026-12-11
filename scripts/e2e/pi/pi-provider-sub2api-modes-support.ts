@@ -20,7 +20,7 @@ export const NON_OPENAI = "other-e2e";
 export const COMPLETIONS_MODEL = "gpt-e2e-completions";
 export const COMPLETIONS_TOKEN = "${E2E_COMPLETIONS_TOKEN}";
 
-export interface ModesWorld {
+interface ModesWorld {
   readonly relay: Relay;
   readonly completions: Relay;
   readonly configPath: string;
@@ -63,7 +63,7 @@ export async function modesWorld(context: Scenario): Promise<ModesWorld> {
   };
 }
 
-export interface Modes {
+interface Modes {
   readonly tier: unknown;
   readonly daybreak: unknown;
 }

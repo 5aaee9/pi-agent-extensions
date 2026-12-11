@@ -15,7 +15,7 @@ import type {
 } from "./types.ts";
 import { asRecord, firstNumber, sanitizeDisplayString } from "./util.ts";
 
-export type FooterTheme = ExtensionContext["ui"]["theme"];
+type FooterTheme = ExtensionContext["ui"]["theme"];
 export type UsageFooterColor = "accent" | "dim";
 
 export interface UsageFooterLine {
@@ -68,7 +68,7 @@ function pickQuotaWindows(rateLimits: RateLimit[]) {
   return preferred.length ? preferred : rateLimits;
 }
 
-export function formatQuotaStatus(provider: string, info: QuotaInfo) {
+function formatQuotaStatus(provider: string, info: QuotaInfo) {
   const heading = provider;
   const windows = (
     info.subscriptionLimits.length ? info.subscriptionLimits : pickQuotaWindows(info.rateLimits)

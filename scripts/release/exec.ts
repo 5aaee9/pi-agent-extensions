@@ -1,7 +1,7 @@
 // Thin wrapper around child processes used by the release adapters.
 import { spawnSync } from "node:child_process";
 
-export interface RunOptions {
+interface RunOptions {
   readonly cwd?: string;
   readonly env?: Readonly<NodeJS.ProcessEnv>;
   readonly input?: string;

@@ -1,24 +1,28 @@
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { findPackageJSON } from "node:module";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { isRecord, type JsonRecord } from "../release/json.ts";
-import { CommandOptions, commandFailure, runCommand, shorten } from "./runtime.ts";
+import { isRecord, isStringArray, type JsonRecord } from "../release/json.ts";
+import {
+  CommandOptions,
+  commandFailure,
+  runCommand,
+  runWithConcurrency,
+  shorten,
+} from "./runtime.ts";
 
 interface PluginPackage {
   readonly dir: string;
   readonly name: string;
   readonly kind: "pi" | "dsh";
-  readonly extensions: readonly string[];
   readonly smoke: string | null;
 }
 interface PackageResult {
   readonly package: PluginPackage;
   readonly passed: boolean;
-  readonly durationMs: number;
 }
 const DEFAULT_TIMEOUT_MS = 120_000;
 const rootDir = resolve(import.meta.dirname, "../..");
@@ -28,17 +32,10 @@ function manifest(path: string): JsonRecord {
   if (!isRecord(value)) throw new Error(`${path} must contain a JSON object`);
   return value;
 }
-function objects(value: unknown): JsonRecord | null {
-  return isRecord(value) ? value : null;
-}
-function strings(value: unknown, source: string): readonly string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string"))
-    throw new Error(`${source} must be an array of strings`);
-  return value.filter((item): item is string => typeof item === "string");
-}
 function discoverPackages(): PluginPackage[] {
   const root = manifest(join(rootDir, "package.json"));
-  const workspaces = strings(root["workspaces"], "root package.json workspaces");
+  const workspaces = root["workspaces"];
+  if (!isStringArray(workspaces)) throw new Error("root package.json workspaces must be strings");
   const packages: PluginPackage[] = [];
   for (const workspace of workspaces) {
     const dir = resolve(rootDir, workspace);
@@ -48,19 +45,17 @@ function discoverPackages(): PluginPackage[] {
     const name = packageManifest["name"];
     if (typeof name !== "string" || name === "")
       throw new Error(`${path} must declare a package name`);
-    const pi = objects(packageManifest["pi"]);
-    const dsh = objects(packageManifest["dsh"]);
+    const pi = isRecord(packageManifest["pi"]) ? packageManifest["pi"] : null;
+    const dsh = isRecord(packageManifest["dsh"]) ? packageManifest["dsh"] : null;
     if (pi !== null && dsh !== null)
       throw new Error(`${path} cannot declare both pi and dsh manifests`);
     if (pi !== null) {
-      const extensions = strings(pi["extensions"], `${path} pi.extensions`);
-      if (extensions.length === 0) throw new Error(`${path} pi.extensions must not be empty`);
-      packages.push({ dir, name, kind: "pi", extensions, smoke: null });
-      continue;
-    }
-    if (dsh !== null) {
-      const release = objects(packageManifest["release"]);
-      const smoke = release?.["smoke"];
+      if (!isStringArray(pi["extensions"]) || pi["extensions"].length === 0)
+        throw new Error(`${path} pi.extensions must be a non-empty array of strings`);
+      packages.push({ dir, name, kind: "pi", smoke: null });
+    } else if (dsh !== null) {
+      const release = packageManifest["release"];
+      const smoke = isRecord(release) ? release["smoke"] : undefined;
       if (
         typeof smoke !== "string" ||
         smoke === "" ||
@@ -68,7 +63,7 @@ function discoverPackages(): PluginPackage[] {
         !smoke.endsWith(".ts")
       )
         throw new Error(`${path} must declare a relative release.smoke .ts script`);
-      packages.push({ dir, name, kind: "dsh", extensions: [], smoke });
+      packages.push({ dir, name, kind: "dsh", smoke });
     }
   }
   return packages.toSorted((left, right) => left.name.localeCompare(right.name));
@@ -78,9 +73,8 @@ function npmEnvironment(): NodeJS.ProcessEnv {
 }
 function piBinary(packageDir: string): string {
   const packagePath = join(packageDir, "package.json");
-  const expected = objects(manifest(packagePath)["devDependencies"])?.[
-    "@earendil-works/pi-coding-agent"
-  ];
+  const devDeps = manifest(packagePath)["devDependencies"];
+  const expected = isRecord(devDeps) ? devDeps["@earendil-works/pi-coding-agent"] : undefined;
   const hostPath = findPackageJSON("@earendil-works/pi-coding-agent", pathToFileURL(packagePath));
   if (hostPath === undefined)
     throw new Error(`Pi is not installed for ${packageDir}; run npm install`);
@@ -90,7 +84,7 @@ function piBinary(packageDir: string): string {
     throw new Error(
       `Pi version mismatch for ${packageDir}: expected ${String(expected)}, installed ${String(installed)}; run npm install`,
     );
-  const bin = objects(host["bin"])?.["pi"];
+  const bin = isRecord(host["bin"]) ? host["bin"]["pi"] : undefined;
   if (typeof bin !== "string") throw new Error(`${hostPath} does not declare bin.pi`);
   return resolve(dirname(hostPath), bin);
 }
@@ -107,16 +101,16 @@ function parseRpcResponse(output: string): JsonRecord | undefined {
     })
     .find((value) => value["type"] === "response" && value["command"] === "get_commands");
 }
-function packAndInstallPi(
+async function packAndInstallPi(
   pkg: PluginPackage,
   pi: string,
   tempRoot: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   timeoutMs: number,
-): void {
+): Promise<void> {
   const packDir = join(tempRoot, "pack");
   mkdirSync(packDir, { recursive: true });
-  const pack = runCommand(
+  const pack = await runCommand(
     "npm",
     ["pack", "--ignore-scripts", "--pack-destination", packDir, "--json"],
     new CommandOptions(pkg.dir, timeoutMs, environment),
@@ -125,7 +119,7 @@ function packAndInstallPi(
   const tarball = readdirSync(packDir).find((entry) => entry.endsWith(".tgz"));
   if (tarball === undefined)
     throw new Error(`npm pack produced no tarball\n${shorten(pack.stdout)}`);
-  const install = runCommand(
+  const install = await runCommand(
     process.execPath,
     [pi, "install", `npm:${pkg.name}@file:${join(packDir, tarball)}`],
     new CommandOptions(join(tempRoot, "cwd"), timeoutMs, {
@@ -135,7 +129,7 @@ function packAndInstallPi(
   );
   if (install.code !== 0 || install.timedOut) throw new Error(commandFailure(install));
 }
-function checkPi(pkg: PluginPackage, timeoutMs: number): void {
+async function checkPi(pkg: PluginPackage, timeoutMs: number): Promise<void> {
   const pi = piBinary(pkg.dir);
   const tempRoot = mkdtempSync(join(tmpdir(), "pi-e2e-load-"));
   for (const dir of ["agent", "home", "cwd"]) mkdirSync(join(tempRoot, dir), { recursive: true });
@@ -148,8 +142,8 @@ function checkPi(pkg: PluginPackage, timeoutMs: number): void {
     npm_config_logs_dir: join(tempRoot, "npm-logs"),
   };
   try {
-    packAndInstallPi(pkg, pi, tempRoot, environment, timeoutMs);
-    const result = runCommand(
+    await packAndInstallPi(pkg, pi, tempRoot, environment, timeoutMs);
+    const result = await runCommand(
       process.execPath,
       [
         pi,
@@ -180,23 +174,21 @@ function checkPi(pkg: PluginPackage, timeoutMs: number): void {
     rmSync(tempRoot, { recursive: true, force: true });
   }
 }
-function checkDsh(pkg: PluginPackage, timeoutMs: number): void {
+async function checkDsh(pkg: PluginPackage, timeoutMs: number): Promise<void> {
   if (pkg.smoke === null) throw new Error("DSH package has no release.smoke script");
   const tempRoot = mkdtempSync(join(tmpdir(), "dsh-e2e-"));
   const packDir = join(tempRoot, "pack");
   const installDir = join(tempRoot, "install");
   const cacheDir = join(tempRoot, "npm-cache");
-  mkdirSync(packDir, { recursive: true });
-  mkdirSync(installDir, { recursive: true });
-  mkdirSync(cacheDir, { recursive: true });
+  for (const dir of [packDir, installDir, cacheDir]) mkdirSync(dir, { recursive: true });
   try {
     const commandOptions = new CommandOptions(pkg.dir, timeoutMs, {
       ...npmEnvironment(),
       npm_config_cache: cacheDir,
     });
-    const build = runCommand("npm", ["run", "build"], commandOptions);
+    const build = await runCommand("npm", ["run", "build"], commandOptions);
     if (build.code !== 0 || build.timedOut) throw new Error(commandFailure(build));
-    const pack = runCommand(
+    const pack = await runCommand(
       "npm",
       ["pack", "--ignore-scripts", "--pack-destination", packDir, "--json"],
       commandOptions,
@@ -205,7 +197,7 @@ function checkDsh(pkg: PluginPackage, timeoutMs: number): void {
     const tarball = readdirSync(packDir).find((entry) => entry.endsWith(".tgz"));
     if (tarball === undefined)
       throw new Error(`npm pack produced no tarball\n${shorten(pack.stdout)}`);
-    const install = runCommand(
+    const install = await runCommand(
       "npm",
       ["install", "--ignore-scripts", "--omit=peer", "--legacy-peer-deps", join(packDir, tarball)],
       new CommandOptions(installDir, timeoutMs, {
@@ -215,7 +207,7 @@ function checkDsh(pkg: PluginPackage, timeoutMs: number): void {
     );
     if (install.code !== 0 || install.timedOut) throw new Error(commandFailure(install));
     const packagePath = join(installDir, "node_modules", ...pkg.name.split("/"));
-    const smoke = runCommand(
+    const smoke = await runCommand(
       process.execPath,
       [resolve(pkg.dir, pkg.smoke), packagePath],
       commandOptions,
@@ -225,30 +217,30 @@ function checkDsh(pkg: PluginPackage, timeoutMs: number): void {
     rmSync(tempRoot, { recursive: true, force: true });
   }
 }
-function checkPackage(pkg: PluginPackage, timeoutMs: number): PackageResult {
+async function checkPackage(pkg: PluginPackage, timeoutMs: number): Promise<PackageResult> {
   const started = Date.now();
   console.log(`[e2e] ${pkg.name} (${pkg.kind}) starting`);
   try {
-    if (pkg.kind === "pi") checkPi(pkg, timeoutMs);
-    else checkDsh(pkg, timeoutMs);
+    if (pkg.kind === "pi") await checkPi(pkg, timeoutMs);
+    else await checkDsh(pkg, timeoutMs);
     const durationMs = Date.now() - started;
     console.log(`[e2e] ${pkg.name} passed (${durationMs}ms)`);
-    return { package: pkg, passed: true, durationMs };
+    return { package: pkg, passed: true };
   } catch (error: unknown) {
     const durationMs = Date.now() - started;
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[e2e] ${pkg.name} failed (${durationMs}ms)\n${message}`);
-    return { package: pkg, passed: false, durationMs };
+    return { package: pkg, passed: false };
   }
 }
 function options(): {
-  readonly packageName: string | undefined;
+  readonly packageNames: readonly string[];
   readonly kind: PluginPackage["kind"] | undefined;
   readonly timeoutMs: number;
 } {
   const parsed = parseArgs({
     options: {
-      package: { type: "string" },
+      package: { type: "string", multiple: true },
       kind: { type: "string" },
       "timeout-ms": { type: "string", default: String(DEFAULT_TIMEOUT_MS) },
     },
@@ -260,26 +252,30 @@ function options(): {
   const kind = parsed.values.kind;
   if (kind !== undefined && kind !== "pi" && kind !== "dsh")
     throw new Error("--kind must be pi or dsh");
-  return { packageName: parsed.values.package, kind, timeoutMs };
+  return { packageNames: parsed.values.package ?? [], kind, timeoutMs };
 }
-function main(): void {
+async function main(): Promise<void> {
   const selected = options();
   const discovered = discoverPackages();
   const packages = discovered.filter(
     (pkg) =>
-      (selected.packageName === undefined || pkg.name === selected.packageName) &&
+      (selected.packageNames.length === 0 || selected.packageNames.includes(pkg.name)) &&
       (selected.kind === undefined || pkg.kind === selected.kind),
   );
   if (packages.length === 0)
     throw new Error(
-      selected.packageName === undefined
+      selected.packageNames.length === 0
         ? `no ${selected.kind ?? "Pi or DSH"} packages discovered`
-        : `package not discovered: ${selected.packageName}`,
+        : `package not discovered: ${selected.packageNames.join(", ")}`,
     );
   console.log(
     `[e2e] discovered ${packages.length} plugin(s): ${packages.map((pkg) => pkg.name).join(", ")}`,
   );
-  const results = packages.map((pkg) => checkPackage(pkg, selected.timeoutMs));
+  const concurrency = Math.min(packages.length, Math.max(4, availableParallelism()));
+  const results = await runWithConcurrency(packages, concurrency, async (pkg) => {
+    const result = await checkPackage(pkg, selected.timeoutMs);
+    return result;
+  });
   const failed = results.filter((result) => !result.passed);
   console.log(
     `[e2e] summary: total=${results.length} passed=${results.length - failed.length} failed=${failed.length}`,
@@ -292,7 +288,7 @@ function main(): void {
   }
 }
 try {
-  main();
+  await main();
 } catch (error: unknown) {
   console.error(`[e2e] fatal: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;

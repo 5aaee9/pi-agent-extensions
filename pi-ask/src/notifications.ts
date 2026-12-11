@@ -9,15 +9,15 @@ const EVENT = "question.waiting";
 const MAX_MESSAGE_LENGTH = 120;
 const COMMAND_TIMEOUT_MS = 5000;
 
-export interface AskNotificationPayload {
+interface AskNotificationPayload {
   event: typeof EVENT;
   message: string;
   title: string;
 }
 
-export type NotificationAttemptStatus = "attempted" | "failed" | "skipped";
+type NotificationAttemptStatus = "attempted" | "failed" | "skipped";
 
-export interface NotificationAttempt {
+interface NotificationAttempt {
   channel: string;
   error?: string;
   status: NotificationAttemptStatus;

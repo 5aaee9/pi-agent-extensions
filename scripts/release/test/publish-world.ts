@@ -31,7 +31,7 @@ interface UploadBehaviour {
   readonly visibleAfter?: number;
 }
 
-export interface World {
+interface World {
   readonly commits?: Readonly<Record<string, CommitFacts>>;
   readonly tags?: Readonly<Record<string, string>>;
   /** Published versions, or "error" when every lookup fails. */
@@ -55,7 +55,7 @@ interface Recorder {
   readonly wait: (ms: number) => void;
 }
 
-export interface Doubles {
+interface Doubles {
   readonly ops: PublishOps;
   /** Side effects, in order. */
   readonly actions: readonly string[];

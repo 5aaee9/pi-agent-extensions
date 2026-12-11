@@ -9,7 +9,7 @@ import {
 } from "./constants.ts";
 
 /** One recent user/assistant exchange, as it is framed for the model. */
-export interface ConversationTurn {
+interface ConversationTurn {
   user: string;
   assistant: string;
 }

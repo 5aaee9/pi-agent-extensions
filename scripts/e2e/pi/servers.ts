@@ -133,7 +133,7 @@ export function bodyOf(request: RecordedRequest): Readonly<Record<string, unknow
   return value;
 }
 
-export interface ChatToolCall {
+interface ChatToolCall {
   readonly name: string;
   readonly arguments: string;
 }

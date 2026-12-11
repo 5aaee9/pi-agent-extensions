@@ -10,7 +10,7 @@ import { formatTokens, parseLimit } from "./limits.ts";
 import type { Row } from "./state.ts";
 
 /** Everything the row list needs; the page owns the state these props read. */
-export interface ThresholdListProps {
+interface ThresholdListProps {
   readonly t: Translate;
   readonly rows: readonly Row[];
   /** Staged text per row key, empty until an input is edited. */

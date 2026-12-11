@@ -20,7 +20,7 @@
 import { THINKING_LEVELS, isThinkingLevel } from "./levels.ts";
 
 /** Every request modality a model entry may declare, in declaration order. */
-export const MODALITIES = ["text", "image"] as const;
+const MODALITIES = ["text", "image"] as const;
 
 /** One request modality a model entry may declare. */
 export type Modality = (typeof MODALITIES)[number];
@@ -56,7 +56,7 @@ export function isModelInput(value: unknown): value is ModelInput {
 }
 
 /** One level's wire spelling; `null` is legal for `off` only and means dispatch sends nothing. */
-export type EffortWire = string | null;
+type EffortWire = string | null;
 
 /** The levels one model offers, keyed by pi-ai thinking level. */
 export type Efforts = Record<string, EffortWire>;

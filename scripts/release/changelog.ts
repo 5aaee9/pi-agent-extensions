@@ -5,7 +5,7 @@ const HEADING = /^(?<level>#{1,2})\s+(?<text>.*?)\s*#*\s*$/u;
 /** `## <version>`, optionally carrying the date it was cut, as history does. */
 const SECTION = /^(?<version>\S+)(?:\s*[-–—]\s*\d{4}-\d{2}-\d{2})?$/u;
 
-export type ChangelogSection =
+type ChangelogSection =
   | { readonly ok: true; readonly count: 1; readonly body: string }
   | { readonly ok: false; readonly count: number; readonly reason: string };
 

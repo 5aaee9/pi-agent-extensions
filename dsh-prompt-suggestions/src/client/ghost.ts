@@ -11,7 +11,7 @@
  */
 
 /** The parts of the resident composer this overlay needs. */
-export interface ComposerParts {
+interface ComposerParts {
   readonly card: HTMLElement;
   readonly editor: HTMLElement;
   readonly placeholder: HTMLElement;

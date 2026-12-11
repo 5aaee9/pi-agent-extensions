@@ -22,7 +22,7 @@ import type { ModelServer } from "./model-server.ts";
 /** The package's own `model` setting that selects the local route. */
 export const LOCAL_MODEL = "local/summary-model";
 
-export interface LlmPlane {
+interface LlmPlane {
   readonly ctx: Context;
   readonly server: ModelServer;
   readonly calls: GenerateOptions[];

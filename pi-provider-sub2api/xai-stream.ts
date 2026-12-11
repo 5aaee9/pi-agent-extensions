@@ -11,7 +11,7 @@ import { asRecord } from "./util.ts";
 
 type CompatModule = typeof import("@earendil-works/pi-ai/compat");
 
-export const GROK_CLIENT_TOOL_CACHE_HEADER = "X-Sub2API-Grok-Client-Tool-Cache";
+const GROK_CLIENT_TOOL_CACHE_HEADER = "X-Sub2API-Grok-Client-Tool-Cache";
 const ENCRYPTED_REASONING = "reasoning.encrypted_content";
 
 // The extension loader exposes Pi's public Responses adapter through the compat
@@ -38,7 +38,7 @@ function supportedEfforts(model: Model<Api>) {
 
 // Applied after the caller's payload hooks so they cannot reintroduce stored
 // responses, an unsupported effort, or drop encrypted reasoning.
-export function normalizeXaiPayload(payload: unknown, model: Model<Api>): unknown {
+function normalizeXaiPayload(payload: unknown, model: Model<Api>): unknown {
   const request = asRecord(payload);
   if (!request) return payload;
   const normalized: Record<string, unknown> = { ...request, store: false };
@@ -63,7 +63,7 @@ export function normalizeXaiPayload(payload: unknown, model: Model<Api>): unknow
 
 // Request-scoped: rejects redirects and keeps client functions named web_search or
 // x_search local by opting out of Sub2API's Free-account mixed-tool cache route.
-export function createXaiFetch(upstreamFetch: typeof globalThis.fetch): typeof globalThis.fetch {
+function createXaiFetch(upstreamFetch: typeof globalThis.fetch): typeof globalThis.fetch {
   return (input, init) => {
     const request = typeof Request !== "undefined" && input instanceof Request ? input : undefined;
     const headers = new Headers(init?.headers ?? request?.headers);

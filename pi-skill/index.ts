@@ -20,7 +20,7 @@ export interface SkillRef {
   description?: string;
 }
 
-export interface ResolvedSkillBlock {
+interface ResolvedSkillBlock {
   name: string;
   text: string;
 }

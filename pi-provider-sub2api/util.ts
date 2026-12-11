@@ -12,7 +12,7 @@ export function isOffline() {
   return value === "1" || value === "true" || value === "yes";
 }
 
-export function isControlCharacter(character: string) {
+function isControlCharacter(character: string) {
   const code = character.codePointAt(0) ?? 0;
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
 }
@@ -70,7 +70,7 @@ export function discardResponse(response: Response) {
   void response.body?.cancel().catch(() => undefined);
 }
 
-export async function readResponseText(response: Response) {
+async function readResponseText(response: Response) {
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
     throw new Error(`response exceeds ${MAX_RESPONSE_BYTES} bytes`);
@@ -94,7 +94,7 @@ export async function readResponseText(response: Response) {
   return text + decoder.decode();
 }
 
-export type TextFetchResult =
+type TextFetchResult =
   | { response: Response; text: string }
   | { response: Response; bodyError: unknown }
   | { response: Response };
@@ -147,14 +147,14 @@ export function firstMaxTokensWithinContext(
   );
 }
 
-export function toFiniteNumber(value: unknown) {
+function toFiniteNumber(value: unknown) {
   if (typeof value !== "number" && typeof value !== "string") return undefined;
   if (typeof value === "string" && !value.trim()) return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function toNonNegativeNumber(value: unknown) {
+function toNonNegativeNumber(value: unknown) {
   const parsed = toFiniteNumber(value);
   return parsed === undefined ? undefined : Math.max(0, parsed);
 }

@@ -170,7 +170,7 @@ async function fetchCodexManifest(relay: RelayConfig) {
   return models;
 }
 
-export type ModelDiscovery = { ok: true; models: DiscoveredModel[] } | { ok: false; error: Error };
+type ModelDiscovery = { ok: true; models: DiscoveredModel[] } | { ok: false; error: Error };
 
 async function discoverModels(relay: RelayConfig): Promise<DiscoveredModel[]> {
   if (relay.api === "openai-codex-responses") {

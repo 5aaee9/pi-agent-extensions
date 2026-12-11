@@ -122,7 +122,7 @@ export default function (pi) {
 }
 `;
 
-export interface Bridge {
+interface Bridge {
   readonly path: string;
   readonly log: string;
   readonly env: EnvExtra;
@@ -135,7 +135,7 @@ export function bridgeExtension(root: string): Bridge {
   return { path, log, env: { ASK_BRIDGE_LOG: log } };
 }
 
-export interface BridgeEvent {
+interface BridgeEvent {
   readonly channel: string;
   readonly data: unknown;
 }

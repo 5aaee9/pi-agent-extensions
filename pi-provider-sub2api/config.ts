@@ -61,11 +61,11 @@ export function getConfigPath() {
   return join(getAgentDir(), CONFIG_FILENAME);
 }
 
-export function createRelayAccountId(provider: string) {
+function createRelayAccountId(provider: string) {
   return `sub2api-${Buffer.from(provider, "utf8").toString("base64url")}`;
 }
 
-export function createCodexAuthToken(accountId: string) {
+function createCodexAuthToken(accountId: string) {
   return [
     base64Encode(JSON.stringify({ alg: "none", typ: "JWT" })),
     base64Encode(
@@ -79,7 +79,7 @@ export function createCodexAuthToken(accountId: string) {
   ].join(".");
 }
 
-export function normalizeBaseUrls(value: string) {
+function normalizeBaseUrls(value: string) {
   const configured = value.trim();
   // Errors never echo the value: a malformed URL can still carry credentials or keys.
   if (hasControlCharacters(value)) {

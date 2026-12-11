@@ -21,7 +21,7 @@ import {
  * and `createAgentSession` mounts that same load result so session, model
  * registry, command context, and provider-header dispatch are the host's own.
  */
-export const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
+const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
 /** The published bin, whose module resolution is the one users get. */
 const hostManifest = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
 if (hostManifest === undefined) throw new Error("Pi is not installed; run npm install");
@@ -30,7 +30,7 @@ const piCliPath = join(
   (JSON.parse(readFileSync(hostManifest, "utf8")) as { bin: { pi: string } }).bin.pi,
 );
 
-export interface ProviderRegistration {
+interface ProviderRegistration {
   readonly name: string;
   readonly config: ProviderConfig;
 }
@@ -95,7 +95,7 @@ export async function bindHostSession(session: AgentSession): Promise<void> {
   await session.bindExtensions({});
 }
 
-export interface RecordedNotification {
+interface RecordedNotification {
   readonly message: string;
   readonly type: "info" | "warning" | "error" | undefined;
 }
@@ -122,7 +122,7 @@ export function recordNotifications(session: AgentSession): RecordedNotification
   return notifications;
 }
 
-export interface PiProcessLoad {
+interface PiProcessLoad {
   /** Names of the commands the real Pi process reports over RPC. */
   readonly commands: readonly string[];
   /** Everything the process wrote to stderr, which is where the extension's diagnostics go. */

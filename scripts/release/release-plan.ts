@@ -12,7 +12,7 @@ export interface BuiltUpload extends Upload {
   readonly sha256: string;
 }
 
-export interface ReleasePlan {
+interface ReleasePlan {
   /** The commit the plan was computed from. */
   readonly commit: string;
   readonly uploads: readonly BuiltUpload[];
@@ -35,7 +35,7 @@ function list(value: unknown, where: string): readonly Readonly<Record<string, u
 }
 
 /** Parses and validates a release-plan.json document. */
-export function parseReleasePlan(text: string): ReleasePlan {
+function parseReleasePlan(text: string): ReleasePlan {
   const value: unknown = JSON.parse(text);
   if (!isRecord(value)) {
     throw new TypeError("release-plan.json must be a JSON object");

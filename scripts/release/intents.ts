@@ -20,12 +20,12 @@ export function isIntentPath(path: string): boolean {
   return file.endsWith(".md") && !file.startsWith(".") && !IGNORED.has(file.toLowerCase());
 }
 
-export type ParsedIntent =
+type ParsedIntent =
   | { readonly ok: true; readonly releases: readonly Release[]; readonly summary: string }
   | { readonly ok: false; readonly error: string };
 
 /** Parses an intent file. */
-export function parseIntent(text: string): ParsedIntent {
+function parseIntent(text: string): ParsedIntent {
   try {
     const { releases, summary } = parseChangesetFile(text);
     return { ok: true, releases, summary };

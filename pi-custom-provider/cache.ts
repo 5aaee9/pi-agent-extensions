@@ -67,11 +67,11 @@ export function cacheKey(provider: ProviderDefinition) {
   });
 }
 
-export function emptyCache(): CacheDocument {
+function emptyCache(): CacheDocument {
   return { version: 1, providers: {} };
 }
 
-export async function readCache(path: string): Promise<CacheDocument> {
+async function readCache(path: string): Promise<CacheDocument> {
   try {
     const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
     const record = asRecord(parsed);
@@ -109,7 +109,7 @@ export async function readCache(path: string): Promise<CacheDocument> {
   }
 }
 
-export async function writeCache(path: string, cache: CacheDocument) {
+async function writeCache(path: string, cache: CacheDocument) {
   await mkdir(resolve(path, ".."), { recursive: true });
   const temporaryPath = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {

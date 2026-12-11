@@ -12,7 +12,7 @@
 export const NS = "prompt-suggestions";
 
 /** Error half of one Remote response. */
-export interface RemoteError {
+interface RemoteError {
   readonly code?: string;
   readonly message?: string;
 }
@@ -58,24 +58,24 @@ export interface ConnectionFace {
 }
 
 /** Locale client service. */
-export interface LocaleFace {
+interface LocaleFace {
   register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void;
   bind(namespace: string): (key: string) => string;
 }
 
 /** One effective keyboard binding as the shortcut catalog reports it. */
-export interface NormalizedShortcutBinding {
+interface NormalizedShortcutBinding {
   readonly code: string;
   readonly modifiers: readonly string[];
 }
 
 /** One editable shortcut catalog row. */
-export interface ShortcutCatalogEntry {
+interface ShortcutCatalogEntry {
   readonly binding: NormalizedShortcutBinding | null;
 }
 
 /** One fixed, owner-held shortcut row. */
-export interface ShortcutFixedEntry {
+interface ShortcutFixedEntry {
   readonly bindings: readonly NormalizedShortcutBinding[];
 }
 
@@ -86,7 +86,7 @@ export interface ShortcutsFace {
 }
 
 /** Slot runtime face for the registrations this half makes. */
-export interface SlotsFace {
+interface SlotsFace {
   inject(slot: string, register: () => unknown): unknown;
   register(
     options: Record<string, unknown>,
@@ -103,14 +103,14 @@ export interface ClientContext {
 }
 
 /** One published composer input snapshot (the subset the overlay reads). */
-export interface InputState {
+interface InputState {
   readonly draft: string;
   readonly phase: "plain" | "adjudicating" | "claimed" | "submitting";
   readonly attachmentIds: readonly unknown[];
 }
 
 /** One Session lifecycle snapshot (the subset the overlay reads). */
-export interface SessionSnapshot {
+interface SessionSnapshot {
   readonly running: boolean;
   readonly blank: boolean;
   readonly openState: "cold" | "loading" | "open" | "error";
@@ -119,10 +119,10 @@ export interface SessionSnapshot {
 }
 
 /** Selector hook over one observable snapshot. */
-export type SnapshotHook<T> = <Selected>(selector: (value: T) => Selected) => Selected;
+type SnapshotHook<T> = <Selected>(selector: (value: T) => Selected) => Selected;
 
 /** The stable composer actions the overlay may call. */
-export interface InputActions {
+interface InputActions {
   captureInsertion(): { readonly start: number; readonly end: number };
   insertText(text: string, span: { readonly start: number; readonly end: number }): boolean;
   setDraft(text: string): void;

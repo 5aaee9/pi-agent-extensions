@@ -80,9 +80,9 @@ export async function runPi(
 }
 
 export type RpcEvent = JsonRecord;
-export type RpcPredicate = (event: RpcEvent) => boolean;
+type RpcPredicate = (event: RpcEvent) => boolean;
 
-export interface Notification {
+interface Notification {
   readonly message: string;
   readonly type: string;
 }

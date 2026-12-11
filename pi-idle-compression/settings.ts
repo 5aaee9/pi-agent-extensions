@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 
-export type Settings = Record<string, unknown>;
+type Settings = Record<string, unknown>;
 
-export const SETTINGS_KEY = "piIdleCompression";
-export const DEFAULT_IDLE_MINUTES = 50;
+const SETTINGS_KEY = "piIdleCompression";
+const DEFAULT_IDLE_MINUTES = 50;
 /** setTimeout clamps delays above 2^31 - 1 ms to 1 ms; keep every idle time below it. */
 export const MAX_IDLE_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
 

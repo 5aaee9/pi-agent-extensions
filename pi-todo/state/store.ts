@@ -1,4 +1,3 @@
-import type { Task } from "../tool/types.ts";
 import { EMPTY_STATE, type TaskState } from "./state.ts";
 
 /**
@@ -38,19 +37,6 @@ function freshState(): TaskState {
  * EMPTY_STATE copy (not stored) when the slot is absent. */
 function slotFor(sessionId: string): TaskState {
   return sessions.get(sessionId) ?? freshState();
-}
-
-/**
- * Live tasks accessor for a session. Returned `readonly Task[]` so callers
- * (overlay render hook, `/todos` command, `renderCall` subject lookup) cannot
- * mutate the live slot. Consumers must not cast back.
- */
-export function getTodos(sessionId: string): readonly Task[] {
-  return slotFor(sessionId).tasks;
-}
-
-export function getNextId(sessionId: string): number {
-  return slotFor(sessionId).nextId;
 }
 
 /** Snapshot accessor used by reducer callers to pass canonical state in. */
@@ -110,16 +96,5 @@ export function getActiveRenderSession(): string {
  * pointer to "" so the next `hasUI` session_start reclaims the foreground.
  */
 export function clearActiveRenderSession(): void {
-  activeRenderSession = "";
-}
-
-/**
- * Test-setup reset. Wired into the global `test/setup.ts` `beforeEach` via
- * the existing `__resetState` import path. Signature unchanged ⇒ no
- * `test/setup.ts` edit needed. Clears BOTH the session Map and the render
- * pointer so filesystem/detect resets start from a clean state.
- */
-export function __resetState(): void {
-  sessions.clear();
   activeRenderSession = "";
 }

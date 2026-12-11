@@ -12,7 +12,7 @@
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** One pi-ai thinking level. */
-export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 const LEVEL_SET: ReadonlySet<string> = new Set(THINKING_LEVELS);
 

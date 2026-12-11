@@ -29,7 +29,7 @@ export interface TerminalOptions {
   readonly env?: EnvExtra;
 }
 
-export interface WaitOptions {
+interface WaitOptions {
   /** Considers only output after this offset, from `mark()`. */
   readonly mark?: number;
   readonly timeoutMs?: number;

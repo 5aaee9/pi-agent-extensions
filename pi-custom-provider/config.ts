@@ -25,7 +25,7 @@ import type {
 } from "./types.ts";
 import { asRecord, firstNonNegativeNumber, hasControlCharacters, isSafeModelId } from "./util.ts";
 
-export function parseApi(value: unknown): SupportedApi {
+function parseApi(value: unknown): SupportedApi {
   if (value === undefined) return "openai-completions";
   if (typeof value !== "string") throw new Error("api must be a string");
   const normalized = value.trim().toLowerCase();
@@ -52,7 +52,7 @@ export function parseApi(value: unknown): SupportedApi {
   return api;
 }
 
-export function normalizeBaseUrls(value: string) {
+function normalizeBaseUrls(value: string) {
   const configured = value.trim();
   if (!configured || hasControlCharacters(value)) throw new Error("baseURL must be a valid URL");
   let parsed: URL;
@@ -126,7 +126,7 @@ export function getConfigPath() {
   return join(getAgentDir(), CONFIG_FILENAME);
 }
 
-export function isConfigExpression(value: string) {
+function isConfigExpression(value: string) {
   return (
     value.startsWith("!") ||
     value.startsWith("$!") ||
@@ -135,7 +135,7 @@ export function isConfigExpression(value: string) {
   );
 }
 
-export function escapeProviderLiteral(value: string) {
+function escapeProviderLiteral(value: string) {
   const escaped = value.replace(/\$/g, "$$$$");
   return escaped.startsWith("!") ? `$!${escaped.slice(1)}` : escaped;
 }
@@ -156,7 +156,7 @@ export async function resolveConfigValue(value: string | undefined, signal?: Abo
     .replaceAll(ESCAPED_DOLLAR_PLACEHOLDER, "$");
 }
 
-export function parseCacheOptions(value: unknown, defaults: Partial<CacheOptions>): CacheOptions {
+function parseCacheOptions(value: unknown, defaults: Partial<CacheOptions>): CacheOptions {
   if (value === false) return { enabled: false, ttlSeconds: 0 };
   const record = asRecord(value);
   const ttl = firstNonNegativeNumber(
@@ -172,7 +172,7 @@ export function parseCacheOptions(value: unknown, defaults: Partial<CacheOptions
   };
 }
 
-export function defaultModelsDevOptions(): ModelsDevOptions {
+function defaultModelsDevOptions(): ModelsDevOptions {
   return {
     enabled: true,
     ttlSeconds: MODELS_DEV_DEFAULT_CACHE_TTL_SECONDS,
@@ -181,7 +181,7 @@ export function defaultModelsDevOptions(): ModelsDevOptions {
   };
 }
 
-export function parseModelsDevOptions(
+function parseModelsDevOptions(
   value: unknown,
   cacheDefaults: Partial<CacheOptions>,
 ): ModelsDevOptions {
@@ -406,7 +406,7 @@ export function parseRootConfig(value: unknown): RootConfig {
   };
 }
 
-export async function loadConfig(path: string): Promise<RootConfig> {
+async function loadConfig(path: string): Promise<RootConfig> {
   try {
     const text = await readFile(path, "utf8");
     return parseRootConfig(JSON.parse(text) as unknown);

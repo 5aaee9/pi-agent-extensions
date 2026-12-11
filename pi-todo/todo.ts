@@ -40,23 +40,11 @@ const SECTION_IN_PROGRESS = "── In Progress ──";
 const SECTION_COMPLETED = "── Completed ──";
 
 // ---------------------------------------------------------------------------
-// Public re-exports — existing consumers (overlay, tests, index.ts) keep
-// importing from `./todo.js`. New code may opt into deeper imports.
-// ---------------------------------------------------------------------------
-
-export { isTransitionValid } from "./state/invariants.ts";
-export { applyTaskMutation } from "./state/state-reducer.ts";
-export { __resetState, getNextId, getTodos, setActiveRenderSession, sid } from "./state/store.ts";
-export { deriveBlocks, detectCycle } from "./state/task-graph.ts";
-export type { Task, TaskAction, TaskDetails, TaskStatus } from "./tool/types.ts";
-export { TOOL_NAME } from "./tool/types.ts";
-
-// ---------------------------------------------------------------------------
 // Tool registration
 // ---------------------------------------------------------------------------
 
-export const DEFAULT_PROMPT_SNIPPET = "Manage a task list to track multi-step progress";
-export const DEFAULT_PROMPT_GUIDELINES: string[] = [
+const DEFAULT_PROMPT_SNIPPET = "Manage a task list to track multi-step progress";
+const DEFAULT_PROMPT_GUIDELINES: string[] = [
   "Use `todo` for complex work with 3+ steps, when the user gives you a list of tasks, or immediately after receiving new instructions to capture requirements. Skip it for single trivial tasks and purely conversational requests.",
   "When starting a task from the todo list, mark it in_progress BEFORE beginning work. Mark it completed IMMEDIATELY when done — never batch completions. Exactly one task in_progress at a time.",
   "Never mark a task completed if tests are failing, the implementation is partial, or you hit unresolved errors — keep it in_progress and create a new task for the blocker instead.",

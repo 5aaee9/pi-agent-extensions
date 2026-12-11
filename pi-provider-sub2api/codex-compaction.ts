@@ -108,7 +108,7 @@ const CODEX_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]
 const COMPACTION_ITEM_TYPES = new Set(["compaction", "compaction_summary"]);
 const RETAINED_COMPACTION_MESSAGE_ROLES = new Set(["user", "developer", "system"]);
 
-export interface CodexCompactionRelay {
+interface CodexCompactionRelay {
   provider: string;
   responsesUrl: string;
   apiKey: string;
@@ -122,7 +122,7 @@ type NativeCodexCompactionVersion =
   | typeof LEGACY_NATIVE_COMPACTION_VERSION
   | typeof NATIVE_COMPACTION_VERSION;
 
-export interface NativeCodexCompactionDetails {
+interface NativeCodexCompactionDetails {
   kind: typeof NATIVE_COMPACTION_KIND;
   version: NativeCodexCompactionVersion;
   provider: string;

@@ -57,7 +57,7 @@ export function createRepo(): FixtureRepo {
   };
 }
 
-export interface FixtureManifest {
+interface FixtureManifest {
   readonly name: string;
   readonly version: string;
   readonly files: readonly string[];

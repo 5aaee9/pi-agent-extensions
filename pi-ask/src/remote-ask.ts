@@ -8,13 +8,13 @@ import type {
 } from "./types.ts";
 
 export const PI_ASK_STARTED_EVENT = "@eko24ive/pi-ask:started";
-export const PI_ASK_COMPLETED_EVENT = "@eko24ive/pi-ask:completed";
-export const PI_ASK_SUBMIT_EVENT = "@eko24ive/pi-ask:submit";
-export const PI_ASK_SUBMIT_RESULT_EVENT = "@eko24ive/pi-ask:submit-result";
+const PI_ASK_COMPLETED_EVENT = "@eko24ive/pi-ask:completed";
+const PI_ASK_SUBMIT_EVENT = "@eko24ive/pi-ask:submit";
+const PI_ASK_SUBMIT_RESULT_EVENT = "@eko24ive/pi-ask:submit-result";
 
 export type RemoteAskSource = "tool" | "answer" | "answer:again" | "ask:replay" | "ask:resume";
 
-export interface RemoteAskAnswer {
+interface RemoteAskAnswer {
   customText?: string;
   note?: string;
   optionNotes?: Record<string, string>;
@@ -39,7 +39,7 @@ export interface RemoteAskStartedEvent {
   version: 1;
 }
 
-export interface RemoteAskCompletedEvent {
+interface RemoteAskCompletedEvent {
   completedAt: number;
   flowId: string;
   result: AskResult;
@@ -48,27 +48,27 @@ export interface RemoteAskCompletedEvent {
   version: 1;
 }
 
-export interface RemoteAskSubmitEvent {
+interface RemoteAskSubmitEvent {
   flowId: string;
   requestId: string;
   response: RemoteAskResponse;
   version: 1;
 }
 
-export type RemoteAskSubmitError = "flow_not_found" | "invalid_answer" | "invalid_request";
+type RemoteAskSubmitError = "flow_not_found" | "invalid_answer" | "invalid_request";
 
-export type RemoteAskSubmitResultEvent = {
+type RemoteAskSubmitResultEvent = {
   flowId: string;
   requestId: string;
   version: 1;
 } & ({ ok: true } | { error: RemoteAskSubmitError; message: string; ok: false });
 
-export interface RemoteAskFlowOptions {
+interface RemoteAskFlowOptions {
   source: RemoteAskSource;
   toolCallId?: string;
 }
 
-export interface RemoteAskFlowInput extends RemoteAskFlowOptions {
+interface RemoteAskFlowInput extends RemoteAskFlowOptions {
   onSubmit: (response: RemoteAskResponse) => RemoteAskSubmitResolution;
   questions: AskQuestion[];
   title?: string;

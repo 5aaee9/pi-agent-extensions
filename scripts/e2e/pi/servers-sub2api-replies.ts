@@ -3,7 +3,7 @@ import type { JsonRecord } from "../../release/json.ts";
 import { json, sse } from "./servers.ts";
 import type { Reply } from "./servers.ts";
 
-export const RESPONSES_USAGE: JsonRecord = {
+const RESPONSES_USAGE: JsonRecord = {
   input_tokens: 100,
   input_tokens_details: { cached_tokens: 20 },
   output_tokens: 10,
@@ -42,7 +42,7 @@ export function textReply(text = "pong", usage: JsonRecord = RESPONSES_USAGE): R
   );
 }
 
-export interface ToolCallFixture {
+interface ToolCallFixture {
   readonly name: string;
   readonly args: string;
   readonly encryptedReasoning?: string;
@@ -85,7 +85,7 @@ export function toolCallReply(call: ToolCallFixture): Reply {
   );
 }
 
-export interface CompactionFixture {
+interface CompactionFixture {
   readonly opaque?: string;
   readonly itemType?: string;
   readonly usage?: JsonRecord;

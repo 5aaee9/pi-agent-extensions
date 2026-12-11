@@ -71,7 +71,7 @@ export interface CompactTaskDetails {
  * `Static<typeof TodoParamsSchema>` without `as` casts.
  */
 /** One item in a batch `create` `tasks[]` payload. Same create-shaped fields as a single create, minus nested `tasks`. */
-export interface CreateTaskInput {
+interface CreateTaskInput {
   subject: string;
   description?: string;
   activeForm?: string;

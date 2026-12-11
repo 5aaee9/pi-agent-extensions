@@ -5,7 +5,7 @@ import type {
   AskStateAnswer,
 } from "../types.ts";
 
-export interface ExtraOptionNote {
+interface ExtraOptionNote {
   label: string;
   note: string;
 }
@@ -14,7 +14,7 @@ export function emptyAnswer(): AskStateAnswer {
   return { selected: [] };
 }
 
-export function cloneAnswer(answer: AskStateAnswer): AskStateAnswer {
+function cloneAnswer(answer: AskStateAnswer): AskStateAnswer {
   return {
     selected: answer.selected.map(cloneSelection),
     customSelected: answer.customSelected,

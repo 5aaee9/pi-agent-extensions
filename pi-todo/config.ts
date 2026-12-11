@@ -13,20 +13,20 @@ interface TodoConfig {
   collapseKey?: string;
 }
 
-export interface GuidanceFields {
+interface GuidanceFields {
   promptSnippet?: string;
   promptGuidelines?: string[];
   description?: string;
 }
 
 /** Default content-row budget when the config is missing or invalid. */
-export const DEFAULT_MAX_WIDGET_LINES = 12;
+const DEFAULT_MAX_WIDGET_LINES = 12;
 
 /** Key spec for the collapse/expand shortcut. */
-export type CollapseKeySpec = string;
+type CollapseKeySpec = string;
 
 /** Default collapse/expand key when the config value is missing or invalid. */
-export const DEFAULT_COLLAPSE_KEY: CollapseKeySpec = "ctrl+shift+t";
+const DEFAULT_COLLAPSE_KEY: CollapseKeySpec = "ctrl+shift+t";
 
 /** Sentinel value for `collapseKey` that disables the shortcut. */
 export const COLLAPSE_KEY_OFF: CollapseKeySpec = "off";
@@ -100,7 +100,7 @@ const SPECIAL_KEYS = new Set([
 const MODIFIERS = new Set(["ctrl", "shift", "alt", "super"]);
 
 /** Validate a collapse-key spec against pi-tui's KeyId grammar. */
-export function isValidCollapseKeySpec(spec: string): boolean {
+function isValidCollapseKeySpec(spec: string): boolean {
   if (!spec || spec.startsWith("+") || spec.endsWith("+") || spec.includes("++")) return false;
   const parts = spec.split("+");
   const base = parts.at(-1) ?? "";

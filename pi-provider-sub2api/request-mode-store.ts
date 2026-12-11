@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import type { RequestModes } from "./types.ts";
 import { asRecord } from "./util.ts";
 
-export interface RequestModeSaveTarget {
+interface RequestModeSaveTarget {
   provider: string;
   // Omitted for the provider defaults.
   modelId?: string;
