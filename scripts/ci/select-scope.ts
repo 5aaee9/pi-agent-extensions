@@ -154,7 +154,9 @@ function buildSelection(
   explicitPiE2eFiles: readonly string[],
   allPiE2e: boolean,
 ): ScopeSelection {
-  const piE2eSet = new Set<string>(explicitPiE2eFiles);
+  const piE2eSet = new Set<string>(
+    explicitPiE2eFiles.filter((file) => existsSync(join(root, file))),
+  );
   if (!allPiE2e && piPackages.length > 0) {
     for (const file of findPiE2eFiles(root, piPackages)) piE2eSet.add(file);
   }

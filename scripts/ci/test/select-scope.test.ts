@@ -138,3 +138,36 @@ void test("root config and workflow changes trigger full run", () => {
     });
   }
 });
+
+void test("deleted Pi E2E scenario file is excluded from explicit E2E targets", () => {
+  const scope = selectScope(ROOT, ["scripts/e2e/pi/pi-skill-deleted.e2e.ts"]);
+  assert.deepEqual(scope, {
+    full: false,
+    run_pi: false,
+    run_dsh: false,
+    run_pi_unit: false,
+    run_pi_load: false,
+    run_pi_e2e: false,
+    pi_packages: "",
+    dsh_packages: "",
+    pi_e2e_files: "",
+  });
+});
+
+void test("reorganized Pi E2E scenario keeps only existing explicit targets", () => {
+  const scope = selectScope(ROOT, [
+    "scripts/e2e/pi/pi-skill-deleted.e2e.ts",
+    "scripts/e2e/pi/pi-skill.e2e.ts",
+  ]);
+  assert.deepEqual(scope, {
+    full: false,
+    run_pi: true,
+    run_dsh: false,
+    run_pi_unit: false,
+    run_pi_load: false,
+    run_pi_e2e: true,
+    pi_packages: "",
+    dsh_packages: "",
+    pi_e2e_files: "scripts/e2e/pi/pi-skill.e2e.ts",
+  });
+});
