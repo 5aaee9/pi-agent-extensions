@@ -16,7 +16,7 @@ export const COMMAND_MARKER = "sub2api-openai-compress";
 export const COMPLETED = "OpenAI compaction completed";
 const LEVELS = ["low", "high"];
 export const MANIFEST = manifestOf([
-  { slug: "gpt-conv", supported_reasoning_levels: LEVELS },
+  { slug: "gpt-conv", supported_reasoning_levels: LEVELS, service_tiers: [{ id: "priority" }] },
   { slug: "gpt-other", supported_reasoning_levels: LEVELS },
 ]);
 

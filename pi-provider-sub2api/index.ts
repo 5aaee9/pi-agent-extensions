@@ -40,7 +40,6 @@ import {
   SERVICE_TIER_WIRE,
   supportsDaybreak,
   supportsRequestModes,
-  supportsServiceTier,
 } from "./request-modes.ts";
 import {
   billingByProvider,
@@ -101,11 +100,11 @@ function describeBillingFailure(provider: string, result: BillingRefreshResult) 
 export default async function (pi: ExtensionAPI) {
   pi.registerFlag?.("fast", {
     type: "boolean",
-    description: "Use the Fast service tier for the initial Sub2API model",
+    description: "Use Fast if advertised by the initial Sub2API Codex model",
   });
   pi.registerFlag?.("ultrafast", {
     type: "boolean",
-    description: "Use the Ultrafast service tier for the initial Sub2API model",
+    description: "Use Ultrafast if advertised by the initial Sub2API Codex model",
   });
 
   const configPath = getConfigPath();
@@ -139,7 +138,7 @@ export default async function (pi: ExtensionAPI) {
   let usageFooterLine: UsageFooterLine | undefined;
   let requestFooterRender: (() => void) | undefined;
   let ultraEnabled = false;
-  const requestModes = createRequestModeState();
+
   const saveRequestModes = createRequestModeStore(configPath);
   const setUsageLine = (
     ctx: ExtensionContext,
@@ -268,6 +267,11 @@ export default async function (pi: ExtensionAPI) {
     loadCachedModelMetadata(),
   ]);
 
+  const discoveredModelsByProvider = new Map(
+    providers.map(({ relay, models }) => [relay.provider, models]),
+  );
+  const requestModes = createRequestModeState(discoveredModelsByProvider);
+
   registerCodexCompaction(
     pi,
     (provider) => relaysByProvider.get(provider),
@@ -283,9 +287,6 @@ export default async function (pi: ExtensionAPI) {
     ),
   );
 
-  const discoveredModelsByProvider = new Map(
-    providers.map(({ relay, models }) => [relay.provider, models]),
-  );
   const registeredPriceMultipliers = new Map<string, number>();
   let registrationClaim: ReturnType<typeof claimProviders> | undefined;
   const registerXaiProvider = (relay: RelayConfig, models: DiscoveredModel[]) => {
@@ -420,13 +421,18 @@ export default async function (pi: ExtensionAPI) {
     },
   });
 
-  const toggleServiceTier = (ctx: ExtensionContext, tier: ServiceTierMode, label: string) => {
-    if (rejectXaiSelection(ctx, tier === "fast" ? "toggle-fast" : "toggle-ultrafast")) return;
+  const toggleServiceTier = (
+    ctx: ExtensionContext,
+    tier: Exclude<ServiceTierMode, "default">,
+    label: string,
+  ) => {
     const model = ctx.model;
-    if (!supportsServiceTier(model, tier)) {
-      ctx.ui.notify(`${label} mode is not supported for the selected model.`, "warning");
+    const error = requestModes.tierError(model, tier);
+    if (error) {
+      ctx.ui.notify(error, "warning");
       return;
     }
+    if (!model) return;
     const enabled = requestModes.resolve(model).serviceTier !== tier;
     requestModes.set(model, { serviceTier: enabled ? tier : "default" });
     requestFooterRender?.();
@@ -434,12 +440,12 @@ export default async function (pi: ExtensionAPI) {
   };
 
   pi.registerCommand("toggle-fast", {
-    description: "Toggle OpenAI priority service tier for the selected model (not saved)",
+    description: "Toggle Fast for a supported Sub2API Codex model (not saved)",
     handler: async (_args, ctx) => toggleServiceTier(ctx, "fast", "Fast"),
   });
 
   pi.registerCommand("toggle-ultrafast", {
-    description: "Toggle OpenAI ultrafast service tier for the selected model (not saved)",
+    description: "Toggle Ultrafast for a supported Sub2API Codex model (not saved)",
     handler: async (_args, ctx) => toggleServiceTier(ctx, "ultrafast", "Ultrafast"),
   });
 
@@ -564,6 +570,7 @@ export default async function (pi: ExtensionAPI) {
         return { failures, billingFailures, cacheWriteFailures, refreshed, cancelled: true };
       discoveredModelsByProvider.set(relay.provider, discovery.models);
       registerRelayProvider(relay, discovery.models);
+      requestFooterRender?.();
       refreshed.push(`${relay.provider} (${discovery.models.length})`);
     }
     return { failures, billingFailures, cacheWriteFailures, refreshed, cancelled: false };
@@ -713,32 +720,39 @@ export default async function (pi: ExtensionAPI) {
     return result;
   };
 
+  const warnTier = (ctx: ExtensionContext, message: string) => {
+    if (ctx.hasUI) ctx.ui.notify(message, "warning");
+    else console.warn(`[sub2api] ${message}`);
+  };
+
+  const checkSelectedTier = (ctx: ExtensionContext, model = ctx.model) => {
+    if (!model) return;
+    const tier = requestModes.resolve(model).serviceTier;
+    if (!tier || tier === "default") return;
+    const error = requestModes.tierError(model, tier);
+    if (error) warnTier(ctx, error);
+  };
+
   const applyStartupTier = (ctx: ExtensionContext) => {
     const fast = pi.getFlag?.("fast") === true;
     const ultrafast = pi.getFlag?.("ultrafast") === true;
-    if (!fast && !ultrafast) return;
-
-    const warn = (message: string) => {
-      if (ctx.hasUI) ctx.ui.notify(message, "warning");
-      else console.warn(`[sub2api] ${message}`);
-    };
+    if (!fast && !ultrafast) return checkSelectedTier(ctx);
     if (fast && ultrafast) {
-      warn("--fast and --ultrafast are mutually exclusive.");
+      warnTier(ctx, "--fast and --ultrafast are mutually exclusive.");
       return;
     }
 
     const tier = fast ? "fast" : "ultrafast";
     const model = ctx.model;
-    if (!supportsServiceTier(model, tier)) {
-      warn(`${fast ? "Fast" : "Ultrafast"} mode is not supported for the selected model.`);
-      return;
-    }
-    requestModes.set(model, { serviceTier: tier });
+    const error = requestModes.tierError(model, tier);
+    if (error) warnTier(ctx, error);
+    else if (model) requestModes.set(model, { serviceTier: tier });
   };
 
   pi.on("session_start", (event, ctx) => {
     bindProviderClaim(providerClaim, modelRuntimeOf(ctx));
     if (event.reason === "startup") applyStartupTier(ctx);
+    else checkSelectedTier(ctx);
     installUsageFooter(ctx);
     if (ctx.model) {
       refreshActiveQuota(
@@ -754,6 +768,7 @@ export default async function (pi: ExtensionAPI) {
   });
 
   pi.on("model_select", (event, ctx) => {
+    checkSelectedTier(ctx, event.model);
     requestFooterRender?.();
     refreshActiveQuota(
       ctx,

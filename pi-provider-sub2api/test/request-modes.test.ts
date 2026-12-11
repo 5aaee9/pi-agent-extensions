@@ -43,10 +43,7 @@ describe("request mode injection", () => {
       access_programs: { future: "keep", cyber: "daybreak_blue" },
     });
     expect(payload.access_programs.cyber).toBe("standard");
-    expect(addServiceTier(result, selected, "ultrafast")).toEqual({
-      ...result,
-      service_tier: "ultrafast",
-    });
+    expect(addServiceTier(result, selected, "ultrafast")).toBeUndefined();
     expect(addDaybreakProgram(result, selected, "standard")).toEqual(payload);
   });
 
@@ -115,7 +112,7 @@ describe("request mode resolution", () => {
       requestModes: { serviceTier: "fast" },
     });
     addRelay("other", { api: "openai-responses" });
-    const state = createRequestModeState();
+    const state = createRequestModeState(new Map());
     const a = { provider: "relay", id: MODEL_A, api: "openai-responses" } as Model<any>;
     const b = { provider: "relay", id: MODEL_B, api: "openai-responses" } as Model<any>;
     const otherA = { ...a, provider: "other" };
@@ -131,7 +128,7 @@ describe("request mode resolution", () => {
     expect(relay.modelRequestModes.size).toBe(0);
 
     // A fresh state (extension reload) discards unsaved preferences.
-    expect(createRequestModeState().resolve(a)).toEqual({ serviceTier: "fast" });
+    expect(createRequestModeState(new Map()).resolve(a)).toEqual({ serviceTier: "fast" });
   });
 
   it("filters active modes by protocol support", () => {
@@ -139,19 +136,38 @@ describe("request mode resolution", () => {
       api: "openai-completions",
       requestModes: { serviceTier: "ultrafast", daybreak: "blue" },
     });
-    const state = createRequestModeState();
+    const state = createRequestModeState(new Map());
     const completions = { provider: "relay", id: MODEL_A, api: "openai-completions" } as Model<any>;
     expect(state.resolve(completions)).toEqual({ serviceTier: "ultrafast", daybreak: "blue" });
     expect(state.active(completions)).toEqual({});
     state.set(completions, { serviceTier: "fast" });
-    expect(state.active(completions)).toEqual({ serviceTier: "fast" });
+    expect(state.active(completions)).toEqual({});
     expect(state.active({ ...completions, api: "openai-responses" })).toEqual({
-      serviceTier: "fast",
       daybreak: "blue",
     });
     expect(state.active({ ...completions, id: "grok-test" })).toEqual({});
     expect(state.active({ ...completions, id: "gpt-synthetic\u0007" })).toEqual({});
     expect(state.active({ ...completions, api: "anthropic-messages" })).toEqual({});
     expect(state.active(undefined)).toEqual({});
+  });
+
+  it("checks the exact provider and advertised tier even for Codex aliases", () => {
+    const alias = "vendor/custom";
+    const selected = model("openai-codex-responses", "relay", alias);
+    const state = createRequestModeState(
+      new Map([["relay", [{ id: alias, name: alias, serviceTiers: ["priority"] }]]]),
+    );
+    expect(state.tierError(undefined, "fast")).toContain("Sub2API Codex");
+    expect(state.tierError({ ...selected, provider: "foreign" }, "fast")).toContain(
+      "Sub2API Codex",
+    );
+    expect(state.tierError(selected, "ultrafast")).toContain("ultrafast");
+    expect(state.tierError(selected, "fast")).toBeUndefined();
+    state.set(selected, { serviceTier: "fast" });
+    expect(state.active(selected)).toEqual({ serviceTier: "fast" });
+    expect(addServiceTier({ model: alias }, selected, "fast")).toEqual({
+      model: alias,
+      service_tier: "priority",
+    });
   });
 });

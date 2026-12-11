@@ -115,7 +115,7 @@ scenario(
         env: { E2E_COMPLETIONS_TOKEN: "completions-token" },
       },
     );
-    await unsupported.prompt("Ultrafast is only a Responses tier");
+    await unsupported.prompt("Ultrafast requires a Codex route");
     assert.ok(
       unsupported
         .notifications()
@@ -123,6 +123,53 @@ scenario(
     );
     const request = modes.completions.at("/v1/chat/completions").at(-1) ?? assert.fail();
     assert.equal(bodyOf(request)["service_tier"], undefined);
+  },
+);
+
+scenario(
+  "Codex tier checks preserve valid settings and follow refresh",
+  PACKAGE,
+  async ({ server, world, rpc, print }) => {
+    const relay = await startRelay(server, {
+      manifest: manifestOf([
+        { slug: MODEL_A, service_tiers: [{ id: "priority" }] },
+        { slug: MODEL_B },
+      ]),
+    });
+    world.writeAgentFile("sub2api.json", {
+      relay: {
+        baseURL: relay.v1,
+        token: "tok",
+        api: "openai-codex-responses",
+        requestModes: { serviceTier: "fast" },
+      },
+    });
+    const args = modelArgs(world, "relay", MODEL_A);
+    const result = await print([...args, "--print", "--ultrafast", "--", "unsupported flag"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(bodyOf(relay.turns().at(-1) ?? assert.fail())["service_tier"], "priority");
+    assert.match(result.stderr, /relay\/gpt-e2e-a.*ultrafast/u);
+    const client = rpc(args);
+    await runCommand(client, "/toggle-ultrafast", "does not advertise");
+    assert.equal((await wireModes(client, relay, MODEL_A)).tier, "priority");
+    assert.equal((await wireModes(client, relay, MODEL_B)).tier, undefined);
+    assert.ok(
+      client
+        .notifications()
+        .some(({ message }) => message.includes(MODEL_B) && message.includes("priority")),
+    );
+    await runCommand(client, "/toggle-fast", "/sub2api-refresh");
+    assert.equal(relay.at("/backend-api/codex/models").length, 1);
+    relay.route({
+      manifest: manifestOf([
+        { slug: MODEL_A, service_tiers: [] },
+        { slug: MODEL_B, service_tiers: [{ id: "ultrafast" }] },
+      ]),
+    });
+    await runCommand(client, "/sub2api-refresh", "Refreshed");
+    await runCommand(client, "/toggle-ultrafast", "Ultrafast mode enabled");
+    assert.equal((await wireModes(client, relay, MODEL_B)).tier, "ultrafast");
+    assert.equal((await wireModes(client, relay, MODEL_A)).tier, undefined);
   },
 );
 
@@ -137,10 +184,10 @@ scenario("unsupported toggles warn and change nothing", PACKAGE, async (context)
   const silent = bodyOf(modes.completions.at("/v1/chat/completions").at(-1) ?? assert.fail());
   assert.equal(silent["service_tier"], undefined);
   assert.equal(silent["access_programs"], undefined);
-  await runCommand(client, "/toggle-fast", "Fast mode enabled");
-  await client.prompt("fast is supported here");
+  await runCommand(client, "/toggle-fast", "select a Sub2API Codex model");
+  await client.prompt("Fast is also unavailable here");
   const fast = bodyOf(modes.completions.at("/v1/chat/completions").at(-1) ?? assert.fail());
-  assert.equal(fast["service_tier"], "priority");
+  assert.equal(fast["service_tier"], undefined);
 
   await client.send({ type: "set_model", provider: "relay", modelId: NON_OPENAI });
   await runCommand(client, "/toggle-fast", "Fast mode is not supported");
@@ -161,7 +208,13 @@ scenario(
   PACKAGE,
   async ({ rpc, server, world }) => {
     const relay = await startRelay(server, {
-      manifest: manifestOf([{ slug: "gpt-5.5", supported_reasoning_levels: CODEX_LEVELS }]),
+      manifest: manifestOf([
+        {
+          slug: "gpt-5.5",
+          supported_reasoning_levels: CODEX_LEVELS,
+          service_tiers: [{ id: "priority" }],
+        },
+      ]),
     });
     world.writeAgentFile("sub2api.json", {
       relay: { baseURL: relay.v1, token: "RELAY-TOKEN", api: "openai-codex-responses" },

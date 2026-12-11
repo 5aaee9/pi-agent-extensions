@@ -143,6 +143,11 @@ function parseModel(value: unknown): DiscoveredModel | undefined {
   const name = sanitizeDisplayString(model.name);
   if (!name) return undefined;
   const parsed: DiscoveredModel = { id: model.id, name };
+  if (Array.isArray(model.serviceTiers)) {
+    parsed.serviceTiers = model.serviceTiers.filter(
+      (id) => id === "priority" || id === "ultrafast",
+    );
+  }
 
   if ("contextWindow" in model) {
     const contextWindow = toPositiveInteger(model.contextWindow);
@@ -236,6 +241,7 @@ function serializeModel(model: DiscoveredModel) {
   return {
     id: model.id,
     name: model.name,
+    serviceTiers: model.serviceTiers,
     ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
     ...(model.maxTokens !== undefined ? { maxTokens: model.maxTokens } : {}),
     ...(model.supportedThinkingLevels !== undefined

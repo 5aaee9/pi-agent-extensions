@@ -32,7 +32,7 @@ Existing toggle commands SHALL modify only the selected provider/model's in-memo
 
 #### Scenario: Fast coexists with Daybreak
 
-- **WHEN** the user enables Fast and then Daybreak on an eligible Responses model
+- **WHEN** the user enables Fast and then Daybreak on an eligible Codex Responses model
 - **THEN** requests contain `service_tier: "priority"` and `access_programs.cyber: "daybreak_blue"`
 - **AND** the configuration file is unchanged
 
@@ -92,11 +92,11 @@ Saving SHALL preserve unrelated configuration and literal credential expressions
 
 ### Requirement: Apply resolved preferences consistently
 
-Generation requests and footer indicators SHALL use the selected model's resolved modes with the existing protocol/model-ID guards. Fast SHALL map to priority, Ultrafast to ultrafast, default to default; Blue and standard SHALL map to their existing cyber values while preserving other access-program fields. Ultrafast and Daybreak SHALL NOT be injected into Chat Completions; unsupported APIs/models SHALL receive no mode injection or active mode indicators. The existing native compaction tier precedence SHALL remain explicit command tier, configured compaction tier, then resolved conversation tier. Daybreak SHALL NOT be added to native compaction. These protocol guards SHALL NOT be presented as proof of upstream model/account eligibility.
+Generation requests and footer indicators SHALL use the selected model's resolved modes with accelerated tiers restricted to eligible Sub2API Codex models. Fast SHALL map to priority, Ultrafast to ultrafast, default to default; Blue and standard SHALL map to their existing cyber values while preserving other access-program fields. Ultrafast and Daybreak SHALL NOT be injected into Chat Completions; unsupported APIs/models SHALL receive no mode injection or active mode indicators. The existing native compaction tier precedence SHALL remain explicit command tier, configured compaction tier, then active conversation tier. Daybreak SHALL NOT be added to native compaction. These protocol guards SHALL NOT be presented as proof of upstream model/account eligibility.
 
 #### Scenario: Compaction fallback
 
-- **WHEN** the conversation resolves to Fast and Blue and no compaction tier override exists
+- **WHEN** the conversation has active Fast and Blue and no compaction tier override exists
 - **THEN** native compaction uses priority without adding Daybreak
 - **AND** an explicit or configured compaction tier takes precedence without changing conversation preferences
 
@@ -111,9 +111,25 @@ Generation requests and footer indicators SHALL use the selected model's resolve
 - **THEN** they use clearly synthetic protocol fixtures or a real model whose capability was verified against an authoritative source
 - **AND** they do not claim GPT-5.5 supports Ultrafast
 
+#### Scenario: Ineligible saved or temporary tier
+
+- **WHEN** the resolved accelerated tier is unsupported, including after a manifest refresh
+- **THEN** the extension omits it from conversation requests and inherited compaction, hides its indicator, and preserves saved and temporary preferences without substituting a lower tier
+- **AND** Daybreak, explicit default and independent compaction overrides keep their existing rules
+
+#### Scenario: Saved tier on selection
+
+- **WHEN** the user starts without a tier flag or switches to a model with an unsupported saved accelerated tier
+- **THEN** the extension explains the rejection on selection, not on every request
+
+#### Scenario: Explicit Codex alias
+
+- **WHEN** an explicitly configured Codex model with a vendor-prefixed ID advertises priority
+- **THEN** Fast works for that exact ID, including save, footer and toggle-off, without broadening Daybreak eligibility
+
 ### Requirement: xAI entry request-mode eligibility
 
-Explicit `api: "xai"` entries SHALL keep valid stored request-mode preferences inactive for every model ID. Their requests and footer SHALL receive no mode injection or active mode indicators. `/toggle-fast`, `/toggle-ultrafast`, `/toggle-daybreak`, and `/sub2api-save` SHALL reject an xAI selection without changing memory or disk. Other entry types SHALL retain their existing behavior.
+Explicit `api: "xai"` entries SHALL keep valid stored request-mode preferences inactive for every model ID. Their requests and footer SHALL receive no mode injection or active mode indicators. `/toggle-fast`, `/toggle-ultrafast`, `/toggle-daybreak`, and `/sub2api-save` SHALL reject an xAI selection without changing memory or disk.
 
 #### Scenario: Stored preferences on an xAI model
 
@@ -166,3 +182,22 @@ The extension SHALL register boolean CLI flags `--fast` and `--ultrafast`. When 
 
 - **WHEN** Pi starts without either tier flag
 - **THEN** existing saved and temporary request-mode resolution is unchanged
+
+### Requirement: Validate accelerated conversation tiers
+
+The extension SHALL accept `/toggle-fast`, `/toggle-ultrafast`, `--fast` and `--ultrafast` only for its discovered Codex Responses models advertising the requested ID (priority for Fast, ultrafast for Ultrafast). Rejection SHALL identify the requested tier, selection where available, and reason without changing preferences. Startup SHALL continue, using UI notifications or stderr without UI.
+
+#### Scenario: Wrong route
+
+- **WHEN** either mode is requested without a model, on a foreign provider even with Codex API, or on a non-Codex route including xAI
+- **THEN** the extension explains that a Sub2API Codex model is required
+
+#### Scenario: Missing tier
+
+- **WHEN** a Codex model advertises only priority and the user requests Ultrafast by command or flag
+- **THEN** the extension reports the missing tier and preserves any active Fast preference
+
+#### Scenario: No capability evidence
+
+- **WHEN** tier metadata is missing or contains no recognized IDs
+- **THEN** both accelerated modes are rejected and missing metadata suggests /sub2api-refresh
