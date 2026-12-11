@@ -107,6 +107,7 @@ export interface DiscoveredModel {
   contextWindow?: number;
   maxTokens?: number;
   supportedThinkingLevels?: string[];
+  serviceTiers?: ("priority" | "ultrafast")[];
   reasoning?: boolean;
   input?: ("text" | "image")[];
   // xAI only: valid remote output limits in alias order.

@@ -10,7 +10,11 @@ import { inventoryOf, manifestOf, startRelay } from "./servers-sub2api.ts";
 import { PACKAGE } from "./pi-provider-sub2api-support.ts";
 
 const MANIFEST = manifestOf([
-  { slug: "gpt-5.5", supported_reasoning_levels: ["low", "max", "ultra"] },
+  {
+    slug: "gpt-e2e-footer",
+    supported_reasoning_levels: ["low", "max", "ultra"],
+    service_tiers: [{ id: "priority" }, { id: "ultrafast" }],
+  },
   { slug: "gpt-5.4", supported_reasoning_levels: ["low"] },
 ]);
 
@@ -64,7 +68,7 @@ function sessionWithUsage(cwd: string): string {
     timestamp,
     kind: "subagent",
     provider: "relay",
-    model: "gpt-5.5",
+    model: "gpt-e2e-footer",
     usage: {
       input: 8,
       output: 4,
@@ -96,7 +100,12 @@ scenario(
       usage: () => json(SUBSCRIPTION),
     });
     world.writeAgentFile("sub2api.json", {
-      relay: { baseURL: relay.v1, token: "tok", api: "openai-codex-responses" },
+      relay: {
+        baseURL: relay.v1,
+        token: "tok",
+        api: "openai-codex-responses",
+        modelRequestModes: { "gpt-5.4": { serviceTier: "fast" } },
+      },
     });
     const fixture = world.writeAgentFile("e2e-status.ts", STATUS_EXTENSION);
     const session = world.writeAgentFile("fixtures/session.jsonl", sessionWithUsage(world.cwd));
@@ -105,7 +114,7 @@ scenario(
       fixture,
       "--session",
       session,
-      ...terminalArgs(world.sessionDir, "relay", "gpt-5.5"),
+      ...terminalArgs(world.sessionDir, "relay", "gpt-e2e-footer"),
     ]);
     await term.waitForText(USAGE_ROW);
     const raw = term.raw();
@@ -136,7 +145,7 @@ scenario(
     world.writeAgentFile("sub2api.json", {
       relay: { baseURL: relay.v1, token: "tok", api: "openai-codex-responses" },
     });
-    const term = terminal(terminalArgs(world.sessionDir, "relay", "gpt-5.5"));
+    const term = terminal(terminalArgs(world.sessionDir, "relay", "gpt-e2e-footer"));
     await waitForRow(term, "relay", "relay · usage unavailable");
     const before = relay.at("/v1/usage").length;
     term.send("hello\r");
@@ -157,7 +166,7 @@ scenario(
     world.writeAgentFile("sub2api.json", {
       relay: { baseURL: relay.v1, token: "tok", api: "openai-codex-responses" },
     });
-    const term = terminal(terminalArgs(world.sessionDir, "relay", "gpt-5.5"));
+    const term = terminal(terminalArgs(world.sessionDir, "relay", "gpt-e2e-footer"));
     await waitForRow(term, "relay", "relay · d $200.74 · 317.7m tok");
     relay.route({
       usage: () =>
@@ -187,7 +196,7 @@ scenario(
       }),
     };
     const relay = await startRelay(server, {
-      inventory: inventoryOf([{ id: "gpt-e2e-relay" }]),
+      manifest: manifestOf([{ slug: "gpt-e2e-relay", service_tiers: [{ id: "priority" }] }]),
       ...held,
     });
     const grok = await startRelay(server, {
@@ -195,7 +204,7 @@ scenario(
       ...held,
     });
     world.writeAgentFile("sub2api.json", {
-      relay: { baseURL: relay.v1, token: "tok", api: "openai-responses" },
+      relay: { baseURL: relay.v1, token: "tok", api: "openai-codex-responses" },
       grok: { baseURL: grok.v1, token: "tok", api: "xai" },
     });
     const term = terminal(terminalArgs(world.sessionDir, "relay", "gpt-e2e-relay"));

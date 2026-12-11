@@ -1,4 +1,4 @@
-import { getModelMetadataIds } from "./model-metadata.ts";
+import { getModelApi, getModelMetadataIds } from "./model-metadata.ts";
 import { isGrokMediaModel, pickXaiReasoning, toInputModalities } from "./xai.ts";
 import { EXCLUDED, OPENAI, REASONING, THINKING_LEVELS } from "./types.ts";
 import type { DiscoveredModel, RelayConfig } from "./types.ts";
@@ -163,6 +163,11 @@ async function fetchCodexManifest(relay: RelayConfig) {
       contextWindow: pickRemoteContextWindow(model),
       maxTokens: pickRemoteMaxTokens(model),
       supportedThinkingLevels,
+      serviceTiers: Array.isArray(model.service_tiers)
+        ? model.service_tiers
+            .map((tier) => asRecord(tier)?.id)
+            .filter((id) => id === "priority" || id === "ultrafast")
+        : undefined,
       reasoning: Boolean(supportedThinkingLevels?.length),
       input: input.length ? [...new Set(input)] : ["text"],
     });
@@ -183,7 +188,8 @@ async function discoverModels(relay: RelayConfig): Promise<DiscoveredModel[]> {
     (model) =>
       !EXCLUDED.test(model.id) &&
       OPENAI.test(model.id) &&
-      (model.contextWindow === undefined ||
+      (getModelApi(model.id, relay.api) === "openai-codex-responses" ||
+        model.contextWindow === undefined ||
         model.maxTokens === undefined ||
         model.maxTokens > model.contextWindow ||
         (REASONING.test(model.id) && !model.supportedThinkingLevels?.includes("ultra"))),
@@ -219,6 +225,7 @@ async function discoverModels(relay: RelayConfig): Promise<DiscoveredModel[]> {
     );
     return {
       ...model,
+      serviceTiers: manifest.get(model.id)?.serviceTiers,
       contextWindow,
       maxTokens,
       supportedThinkingLevels,

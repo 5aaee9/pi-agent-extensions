@@ -29,7 +29,7 @@ const SESSION_CONFIG = (grok: Relay, relay: Relay, codex: Relay): JsonRecord => 
     requestModes: { serviceTier: "fast", daybreak: "blue" },
     modelRequestModes: { "gpt-5.5": { serviceTier: "ultrafast" } },
   },
-  relay: { baseURL: relay.v1, token: "sk-relay", api: "openai-responses" },
+  relay: { baseURL: relay.v1, token: "sk-relay", api: "openai-codex-responses" },
   codex: { baseURL: codex.v1, token: "sk-codex", api: "openai-codex-responses" },
 });
 
@@ -46,7 +46,9 @@ async function sessionWorld(context: Scenario): Promise<SessionWorld> {
   const grok = await startRelay(server, {
     inventory: inventoryOf([{ id: "grok-e2e" }, { id: "gpt-5.5" }]),
   });
-  const relay = await startRelay(server, { inventory: inventoryOf([{ id: "gpt-e2e-relay" }]) });
+  const relay = await startRelay(server, {
+    manifest: manifestOf([{ slug: "gpt-e2e-relay", service_tiers: [{ id: "priority" }] }]),
+  });
   const codex = await startRelay(server, {
     manifest: manifestOf([{ slug: "gpt-5.5", supported_reasoning_levels: ["low"] }]),
   });
@@ -71,6 +73,10 @@ scenario(
     await inSequence(["grok-e2e", "gpt-5.5"], async (model) => {
       await client.send({ type: "set_model", provider: "grok", modelId: model });
       await inSequence(COMMANDS, async ([name, command]) => {
+        if (name === "toggle-fast" || name === "toggle-ultrafast") {
+          await runCommand(client, command, "select a Sub2API Codex model");
+          return;
+        }
         const notice = await runCommand(client, command, "is not supported for the selected xAI");
         assert.equal(notice, `/${name} is not supported for the selected xAI entry grok.`);
       });

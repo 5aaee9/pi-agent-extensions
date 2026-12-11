@@ -13,7 +13,7 @@ import {
   DAYBREAK_WIRE,
   SERVICE_TIER_WIRE,
   supportsDaybreak,
-  supportsServiceTier,
+  supportsRequestModes,
 } from "./request-modes.ts";
 import { RESPONSES_SERVER_TOOL_API, relaysByProvider } from "./types.ts";
 import type { DaybreakMode, RelayConfig, ServiceTierMode, SupportedApi } from "./types.ts";
@@ -116,7 +116,11 @@ export function addServiceTier(
   model: Model<any> | undefined,
   tier: ServiceTierMode,
 ) {
-  if (!supportsServiceTier(model, tier)) return undefined;
+  if (
+    !supportsRequestModes(model) ||
+    (tier !== "default" && model.api !== "openai-codex-responses")
+  )
+    return undefined;
   const request = asRecord(payload);
   if (!request || request.model !== model.id) return undefined;
   return { ...request, service_tier: SERVICE_TIER_WIRE[tier] };

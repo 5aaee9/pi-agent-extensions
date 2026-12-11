@@ -1,7 +1,13 @@
 import type { Model } from "@earendil-works/pi-ai";
 
 import { FAST_MODE_APIS, OPENAI, relaysByProvider } from "./types.ts";
-import type { DaybreakMode, RequestModes, ServiceTierMode, SupportedApi } from "./types.ts";
+import type {
+  DaybreakMode,
+  DiscoveredModel,
+  RequestModes,
+  ServiceTierMode,
+  SupportedApi,
+} from "./types.ts";
 import { isSafeModelId } from "./util.ts";
 
 type ModeModel = Pick<Model<any>, "provider" | "id" | "api">;
@@ -28,23 +34,13 @@ export function supportsRequestModes(model: ModeModel | undefined): model is Mod
     !relay.xai &&
     // A saved ID must pass the same check configuration loading applies.
     isSafeModelId(model.id) &&
-    OPENAI.test(model.id) &&
+    (model.api === "openai-codex-responses" || OPENAI.test(model.id)) &&
     FAST_MODE_APIS.has(model.api as SupportedApi)
   );
 }
 
-export function supportsServiceTier(
-  model: ModeModel | undefined,
-  tier: ServiceTierMode,
-): model is ModeModel {
-  // Ultrafast is a Responses tier; Chat Completions keeps default and Fast only.
-  return (
-    supportsRequestModes(model) && (tier !== "ultrafast" || model.api !== "openai-completions")
-  );
-}
-
 export function supportsDaybreak(model: ModeModel | undefined): model is ModeModel {
-  return supportsRequestModes(model) && model.api !== "openai-completions";
+  return supportsRequestModes(model) && OPENAI.test(model.id) && model.api !== "openai-completions";
 }
 
 export function describeRequestModes(modes: RequestModes) {
@@ -57,8 +53,26 @@ export function describeRequestModes(modes: RequestModes) {
 
 // Temporary per-model preferences live only as long as the loaded extension
 // instance; resolution layers them over the saved model and provider fields.
-export function createRequestModeState() {
+export function createRequestModeState(
+  discovered: ReadonlyMap<string, readonly DiscoveredModel[]>,
+) {
   const temporary = new Map<string, Map<string, RequestModes>>();
+
+  const tierError = (model: ModeModel | undefined, tier: Exclude<ServiceTierMode, "default">) => {
+    const selected = model ? `${model.provider}/${model.id}` : "no selected model";
+    const label = tier === "fast" ? "Fast" : "Ultrafast";
+    const prefix = `${label} mode is not supported for ${selected}`;
+    const entry = model && discovered.get(model.provider)?.find(({ id }) => id === model.id);
+    if (!supportsRequestModes(model) || model.api !== "openai-codex-responses" || !entry) {
+      return `${prefix}: select a Sub2API Codex model.`;
+    }
+    const id = SERVICE_TIER_WIRE[tier];
+    if (entry.serviceTiers?.includes(id)) return undefined;
+    return (
+      `${prefix}: the Codex manifest does not advertise service_tier "${id}".` +
+      (entry.serviceTiers ? "" : " Run /sub2api-refresh to update model metadata.")
+    );
+  };
 
   const resolve = (model: Pick<ModeModel, "provider" | "id">): RequestModes => {
     const relay = relaysByProvider.get(model.provider);
@@ -77,12 +91,15 @@ export function createRequestModeState() {
   };
 
   return {
+    tierError,
     resolve,
     active(model: ModeModel | undefined): RequestModes {
       if (!supportsRequestModes(model)) return {};
       const { serviceTier, daybreak } = resolve(model);
       return {
-        ...(serviceTier && supportsServiceTier(model, serviceTier) ? { serviceTier } : {}),
+        ...(serviceTier && (serviceTier === "default" || !tierError(model, serviceTier))
+          ? { serviceTier }
+          : {}),
         ...(daybreak && supportsDaybreak(model) ? { daybreak } : {}),
       };
     },
