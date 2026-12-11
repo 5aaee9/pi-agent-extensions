@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4
+
+### Patch Changes
+
+- Check Fast and Ultrafast against the selected Sub2API Codex model’s advertised tiers. Reject unsupported commands and flags, and keep unsupported saved tiers out of requests and the footer.
+
 ## 0.8.3
 
 ### Patch Changes
