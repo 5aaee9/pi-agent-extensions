@@ -6,7 +6,7 @@ import { join } from "node:path";
 export const LOCAL_PROVIDER = "probe";
 export const LOCAL_MODEL = "retry-model";
 
-export interface RecordedRequest {
+interface RecordedRequest {
   readonly url: string | undefined;
   readonly body: unknown;
 }

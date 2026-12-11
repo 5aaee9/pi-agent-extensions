@@ -1,7 +1,7 @@
 // Lists the publishable workspace packages from the root manifest.
 import { type Manifest, parseManifest } from "./json.ts";
 
-export interface WorkspacePackage {
+interface WorkspacePackage {
   readonly dir: string;
   readonly name: string;
   readonly version: string;
@@ -9,7 +9,7 @@ export interface WorkspacePackage {
 }
 
 /** Reads a file relative to the repository root, or returns `null` when it does not exist. */
-export type ReadFile = (path: string) => string | null;
+type ReadFile = (path: string) => string | null;
 
 /** Returns every non-private workspace package. */
 export function listPackages(readFile: ReadFile): WorkspacePackage[] {

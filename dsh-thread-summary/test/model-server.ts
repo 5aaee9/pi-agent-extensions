@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net";
 import type { PiAiProviderProfile } from "@deepseek-ai/dsh-llm-pi-ai";
 
 /** One exchange as the endpoint observed it. */
-export interface ModelRequest {
+interface ModelRequest {
   readonly path: string;
   readonly authorization: string | undefined;
   readonly body: unknown;
@@ -24,7 +24,7 @@ export interface ModelRequest {
 }
 
 /** Writes the reply for one request; `send` emits one SSE `data:` frame. */
-export interface ModelReply {
+interface ModelReply {
   readonly request: ModelRequest;
   status(code: number, body: unknown): void;
   send(delta: Record<string, unknown>, finishReason?: string | null): void;
@@ -33,7 +33,7 @@ export interface ModelReply {
   end(): void;
 }
 
-export type ModelScript = (reply: ModelReply) => Promise<void> | void;
+type ModelScript = (reply: ModelReply) => Promise<void> | void;
 
 export interface ModelServer {
   readonly baseURL: string;

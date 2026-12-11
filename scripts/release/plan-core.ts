@@ -18,9 +18,7 @@ export interface PlannedPackage {
  * declares Pi resources. A package Pi cannot load declares `release.smoke`, a
  * TypeScript script the engine runs against the installed copy instead.
  */
-export type SmokeCheck =
-  | { readonly kind: "declared"; readonly script: string }
-  | { readonly kind: "pi" };
+type SmokeCheck = { readonly kind: "declared"; readonly script: string } | { readonly kind: "pi" };
 
 /**
  * Chooses the smoke check for one package, or fails when it declares none.
@@ -57,7 +55,7 @@ export interface RecordItem extends PlannedPackage {
   readonly versionCommit: string;
 }
 
-export interface PackagePlan {
+interface PackagePlan {
   readonly errors: readonly string[];
   readonly upload: Upload | null;
   readonly record: RecordItem | null;
@@ -117,7 +115,7 @@ export function planPackage(pkg: PlannedPackage, ops: PlanOps): PackagePlan {
   return { errors: [], upload, record };
 }
 
-export interface Plan {
+interface Plan {
   readonly errors: readonly string[];
   readonly uploads: readonly Upload[];
   readonly records: readonly RecordItem[];
@@ -136,7 +134,7 @@ export function planPackages(packages: readonly PlannedPackage[], ops: PlanOps):
 /** Normalizes a manifest path entry (`./index.ts` -> `index.ts`). */
 const normalize = (entry: string): string => entry.replace(/^\.\//u, "").replace(/\/+$/u, "");
 
-export interface TarballFacts {
+interface TarballFacts {
   readonly name: string;
   readonly version: string;
   /** The `files` allowlist and Pi resource paths of the manifest at the version commit. */

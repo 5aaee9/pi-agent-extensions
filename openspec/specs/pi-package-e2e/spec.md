@@ -168,12 +168,12 @@ Each scenario SHALL use its own agent, session, home, npm cache, and working dir
 
 ### Requirement: The suite runs in CI and by hand
 
-The repository SHALL expose the suite as a root script that runs without building or installing any dsh package, and CI SHALL run it for pushes and pull requests, failing the workflow on any failed scenario.
+The repository SHALL expose the suite as a root script that pre-packs Pi packages and runs scenarios concurrently without building or installing any dsh package, and CI SHALL run affected scenarios (or the full suite on shared changes and pushes to `main`) for pushes and pull requests, failing the workflow on any failed scenario.
 
 #### Scenario: A pull request breaks a scenario
 
 - **WHEN** a pull request changes a Pi package so a scenario fails
-- **THEN** the quality workflow fails and reports the scenario, the command, and captured output
+- **THEN** the quality workflow runs the affected Pi E2E scenarios, fails, and reports the scenario, the command, and captured output
 
 #### Scenario: Only dsh packages changed
 

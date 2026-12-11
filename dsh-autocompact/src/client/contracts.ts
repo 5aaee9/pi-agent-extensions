@@ -14,7 +14,7 @@
 export const NS = "autocompact";
 
 /** Interpolation parameters for one dictionary entry. */
-export type TranslateParams = Readonly<Record<string, string | number>>;
+type TranslateParams = Readonly<Record<string, string | number>>;
 
 /** Localized text lookup bound to this module's locale namespace. */
 export type Translate = (key: string, params?: TranslateParams) => string;
@@ -26,7 +26,7 @@ export type Translate = (key: string, params?: TranslateParams) => string;
  * `bind` returns the translator for it, which falls back to the key itself when
  * a lookup misses — so a missing entry degrades to visible text, never a crash.
  */
-export interface LocaleFace {
+interface LocaleFace {
   register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void;
   bind(namespace: string): Translate;
 }
@@ -40,10 +40,10 @@ export interface LocaleFace {
  * the central panel registry keyed by sidebar entry id, which is where the
  * status pill sends a user who wants to change a threshold.
  */
-export type SlotName = "settings.section" | "conversation.composer.dock" | "main";
+type SlotName = "settings.section" | "conversation.composer.dock" | "main";
 
 /** One slot registration: the cell identity its kind asks for, plus the entry. */
-export interface SlotRegistration {
+interface SlotRegistration {
   readonly name: SlotName;
   /** Cell id: what a `list` slot requires. */
   readonly id?: string;
@@ -72,31 +72,31 @@ export interface SlotsFace {
 }
 
 /** One entry registered in a slot cell, as far as this half reads it. */
-export interface StoredSlotEntry {
+interface StoredSlotEntry {
   /** The store seat this entry declared, if any. */
   readonly store?: StoreHandle;
 }
 
 /** A declared store: its action table, and the instance the slot renders from. */
-export interface StoreHandle {
+interface StoreHandle {
   /** The declaration: `init`, optional persistence, and the action table. */
   readonly spec?: StoreSpec;
   create(): StoreInstance;
 }
 
 /** A store declaration. */
-export interface StoreSpec {
+interface StoreSpec {
   /** The declared mutators, keyed by the action name a caller invokes. */
   readonly actions?: Record<string, unknown>;
 }
 
 /** A live store instance: its baked actions, including `openSection` on the settings shell. */
-export interface StoreInstance {
+interface StoreInstance {
   readonly actions?: Record<string, (...params: string[]) => void>;
 }
 
 /** Props the shell hands every `settings.section` entry, plus the bound translator. */
-export interface SectionProps {
+interface SectionProps {
   /** Close the settings panel (the shell owns the open state). */
   readonly close?: () => void;
   /** Bound translator, injected by this module's own registration. */
@@ -115,13 +115,13 @@ export interface ClientContext {
 }
 
 /** Error half of one Remote response. */
-export interface RemoteError {
+interface RemoteError {
   readonly code?: string;
   readonly message?: string;
 }
 
 /** Envelope every Remote namespace method answers with. */
-export type RemoteResult<T> =
+type RemoteResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error?: RemoteError };
 
@@ -167,7 +167,7 @@ export interface SettingsNamespace {
 }
 
 /** One model inside the live catalog. */
-export interface CatalogModel {
+interface CatalogModel {
   readonly id: string;
   readonly name?: string;
 }

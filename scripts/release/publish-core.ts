@@ -26,7 +26,7 @@ export interface PublishRecord extends PlannedPackage {
   readonly versionCommit: string;
 }
 
-export interface PublishPlan {
+interface PublishPlan {
   readonly uploads: readonly PublishUpload[];
   readonly records: readonly PublishRecord[];
 }
@@ -41,13 +41,8 @@ export interface PublishOps extends WaitOps {
   readonly pushTag: (tag: string) => void;
 }
 
-export type UploadOutcome =
-  | "not planned"
-  | "published"
-  | "already published"
-  | "failed"
-  | "not attempted";
-export type TagOutcome = "unchanged" | "created" | "existing" | "failed";
+type UploadOutcome = "not planned" | "published" | "already published" | "failed" | "not attempted";
+type TagOutcome = "unchanged" | "created" | "existing" | "failed";
 
 export interface Outcome {
   readonly name: string;

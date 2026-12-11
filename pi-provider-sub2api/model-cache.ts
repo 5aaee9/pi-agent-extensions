@@ -21,8 +21,8 @@ import {
 
 // Relay discovery results, separate from Pi's models-store.json catalog cache.
 // Pi's catalog has no Sub2API inventory and no Codex supported_reasoning_levels.
-export const DISCOVERY_CACHE_FILENAME = "sub2api-models.json";
-export const DISCOVERY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const DISCOVERY_CACHE_FILENAME = "sub2api-models.json";
+const DISCOVERY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const CACHE_VERSION = 1;
 
 interface StoredEntry {
@@ -38,13 +38,13 @@ interface StoredEntry {
   models: DiscoveredModel[];
 }
 
-export interface CachedDiscovery {
+interface CachedDiscovery {
   models: DiscoveredModel[];
   fresh: boolean;
   priceMultiplier?: number;
 }
 
-export interface DiscoveryCache {
+interface DiscoveryCache {
   // Undefined when nothing usable is cached for this relay's endpoint and API.
   get(relay: RelayConfig, now?: number): CachedDiscovery | undefined;
   // priceMultiplier is omitted to keep the previous rate. Pass a number, including

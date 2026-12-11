@@ -85,7 +85,7 @@ export function hasCodexManifest(api: string): boolean {
  * @param api - the route's wire protocol.
  * @returns true for a protocol {@link probeRoute} interrogates.
  */
-export function isListableApi(api: string): boolean {
+function isListableApi(api: string): boolean {
   return LISTABLE_APIS.has(api);
 }
 

@@ -2,19 +2,16 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const APP = "pi";
 const MAX_MESSAGE_BYTES = 2048;
 
-export type ProgramStatusState = "blocked" | "done" | "error" | "idle" | "working";
+type ProgramStatusState = "blocked" | "done" | "error" | "idle" | "working";
 
-export interface ProgramStatus {
+interface ProgramStatus {
   kind?: "question";
   message?: string;
   state: ProgramStatusState;
 }
 
 /** Pi's status between runs; `done` takes the session name when it is written. */
-export type RestingStatus =
-  | { state: "done" }
-  | { message: string; state: "error" }
-  | { state: "idle" };
+type RestingStatus = { state: "done" } | { message: string; state: "error" } | { state: "idle" };
 
 /** Formats a root OSC 7501 record exactly as Pi does, so terminals treat it as Pi's own. */
 export function formatProgramStatus(status: ProgramStatus): string {

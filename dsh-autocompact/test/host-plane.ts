@@ -52,14 +52,14 @@ import { apply, Config, inject } from "../index.ts";
 import type { AutocompactConfig } from "../index.ts";
 
 /** Native policy a real compaction backend publishes for retention resolution. */
-export interface BackendConfig {
+interface BackendConfig {
   readonly auto: boolean;
   readonly retainRatio?: number;
   readonly retainTokens?: number;
 }
 
 /** One explicit `compactRegion` call observed by the real compaction service. */
-export interface RegionCall {
+interface RegionCall {
   readonly start: SessionSeq;
   readonly end: SessionSeq;
   readonly agent: Agent;
@@ -75,7 +75,7 @@ export interface RegionCall {
  * exercised by this plugin, so they answer "nothing to do" as a backend without
  * an active pressure policy would.
  */
-export class RecordingCompactionEngine extends CompactionEngine {
+class RecordingCompactionEngine extends CompactionEngine {
   readonly config: BackendConfig;
   readonly calls: RegionCall[] = [];
   failNext = false;
@@ -118,7 +118,7 @@ export class RecordingCompactionEngine extends CompactionEngine {
 }
 
 /** Route metadata the plugin resolves, without any model transport. */
-export interface AdapterOptions {
+interface AdapterOptions {
   readonly provider: string;
   readonly model: string;
   /** `undefined` models an adapter that publishes no context capacity. */
@@ -127,7 +127,7 @@ export interface AdapterOptions {
 }
 
 /** Real `LlmAdapter` that resolves route metadata and refuses model streams. */
-export class MetadataLlmAdapter extends LlmAdapter {
+class MetadataLlmAdapter extends LlmAdapter {
   readonly #options: AdapterOptions;
 
   constructor(options: AdapterOptions) {
@@ -165,14 +165,14 @@ export class MetadataLlmAdapter extends LlmAdapter {
 }
 
 /** Options for the real service graph shared by the host tests. */
-export interface RuntimeOptions extends AdapterOptions {
+interface RuntimeOptions extends AdapterOptions {
   /** When false no Host-plane compaction service is mounted. */
   readonly backend?: boolean;
   readonly backendConfig?: BackendConfig;
 }
 
 /** Services one mounted test runtime exposes. */
-export interface TestRuntime {
+interface TestRuntime {
   readonly ctx: Context;
   readonly backend: RecordingCompactionEngine | undefined;
 }
@@ -287,7 +287,7 @@ export async function runCommand(
 }
 
 /** Append one real user message to a real session surface. */
-export function appendUserText(session: Session, text: string): SessionSeq {
+function appendUserText(session: Session, text: string): SessionSeq {
   return session.append(
     "user/message",
     createUserMessage({ content: [{ type: "text", text }], source: { kind: "user" } }),

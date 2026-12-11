@@ -2,7 +2,7 @@ import { Type } from "typebox";
 
 const ASK_QUESTION_TYPES = ["single", "multi", "preview"] as const;
 
-export const AskOptionSchema = Type.Object({
+const AskOptionSchema = Type.Object({
   value: Type.String({
     description: "Required machine-readable value returned for this option in the result",
   }),
@@ -28,7 +28,7 @@ export const AskOptionSchema = Type.Object({
   ),
 });
 
-export const AskQuestionSchema = Type.Object({
+const AskQuestionSchema = Type.Object({
   id: Type.String({
     description: "Required stable question identifier used as the key in returned answers",
   }),

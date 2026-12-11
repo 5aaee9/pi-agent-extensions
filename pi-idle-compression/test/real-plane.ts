@@ -21,7 +21,7 @@ const SUMMARIZER_MARKER = "context summarization assistant";
 
 /** A real OpenAI-compatible endpoint. The pinned provider streams to it with
  * its own HTTP client; nothing here replaces a host module or an injected stream. */
-export interface ModelServer {
+interface ModelServer {
   readonly baseUrl: string;
   readonly requests: Array<{
     readonly method: string | undefined;

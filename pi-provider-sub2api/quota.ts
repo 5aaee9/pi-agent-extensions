@@ -163,7 +163,7 @@ export function getLatestDailyUsage(dailyUsage: DailyUsage[]) {
   }, undefined);
 }
 
-export function parseQuotaInfo(value: unknown, usageUrl: string): QuotaInfo | undefined {
+function parseQuotaInfo(value: unknown, usageUrl: string): QuotaInfo | undefined {
   const payload = selectQuotaPayload(value);
   if (!payload) return undefined;
 
@@ -216,7 +216,7 @@ export function parseQuotaInfo(value: unknown, usageUrl: string): QuotaInfo | un
   };
 }
 
-export function getUsageUrls(relay: RelayConfig) {
+function getUsageUrls(relay: RelayConfig) {
   return [...new Set([`${relay.anthropicBaseUrl}/usage`, `${relay.baseUrl}/usage`])];
 }
 

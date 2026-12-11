@@ -16,14 +16,14 @@ import {
   sanitizeDisplayString,
 } from "./util.ts";
 
-export const ZERO_COST = {
+const ZERO_COST = {
   input: 0,
   output: 0,
   cacheRead: 0,
   cacheWrite: 0,
 } satisfies ProviderModelConfig["cost"];
 
-export function pickContextWindow(model: JsonRecord) {
+function pickContextWindow(model: JsonRecord) {
   const limit = asRecord(model.limit);
   const limits = asRecord(model.limits);
   const context = asRecord(model.context);
@@ -44,7 +44,7 @@ export function pickContextWindow(model: JsonRecord) {
   );
 }
 
-export function pickMaxTokens(model: JsonRecord) {
+function pickMaxTokens(model: JsonRecord) {
   const limit = asRecord(model.limit);
   const limits = asRecord(model.limits);
   return firstPositiveInteger(
@@ -59,7 +59,7 @@ export function pickMaxTokens(model: JsonRecord) {
   );
 }
 
-export function pickThinkingValues(model: JsonRecord) {
+function pickThinkingValues(model: JsonRecord) {
   const capabilities = asRecord(model.capabilities);
   const reasoning = asRecord(model.reasoning);
   const thinking = asRecord(model.thinking);
@@ -96,7 +96,7 @@ export function pickThinkingValues(model: JsonRecord) {
   return undefined;
 }
 
-export function hasReasoningMetadata(model: JsonRecord, thinkingValues: string[] | undefined) {
+function hasReasoningMetadata(model: JsonRecord, thinkingValues: string[] | undefined) {
   const capabilities = asRecord(model.capabilities);
   const supportedParameters = [model.supported_parameters, capabilities?.supported_parameters]
     .flatMap((value) => (Array.isArray(value) ? value : []))
@@ -127,7 +127,7 @@ export function hasReasoningMetadata(model: JsonRecord, thinkingValues: string[]
   );
 }
 
-export function pickReasoning(model: JsonRecord, thinkingValues: string[] | undefined) {
+function pickReasoning(model: JsonRecord, thinkingValues: string[] | undefined) {
   const capabilities = asRecord(model.capabilities);
   const supportedParameters = [model.supported_parameters, capabilities?.supported_parameters]
     .flatMap((value) => (Array.isArray(value) ? value : []))
@@ -169,7 +169,7 @@ export function pickReasoning(model: JsonRecord, thinkingValues: string[] | unde
   );
 }
 
-export function hasInputMetadata(model: JsonRecord) {
+function hasInputMetadata(model: JsonRecord) {
   const architecture = asRecord(model.architecture);
   const capabilities = asRecord(model.capabilities);
   return [
@@ -298,7 +298,7 @@ export function pickCost(model: JsonRecord): {
   };
 }
 
-export function pickCompat(model: JsonRecord, api: SupportedApi): JsonRecord | undefined {
+function pickCompat(model: JsonRecord, api: SupportedApi): JsonRecord | undefined {
   const configured = asRecord(model.compat);
   const capabilities = asRecord(model.capabilities);
   const result: JsonRecord = configured ? structuredClone(configured) : {};

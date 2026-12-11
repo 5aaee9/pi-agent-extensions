@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
+const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
 export function hostCli(legacy = false): string {
   const packagePath = findPackageJSON(
     legacy ? "pi-coding-agent-legacy" : "@earendil-works/pi-coding-agent",

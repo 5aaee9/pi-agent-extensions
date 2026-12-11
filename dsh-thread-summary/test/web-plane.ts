@@ -35,7 +35,7 @@ export interface WebPlane {
   close(): Promise<void>;
 }
 
-export interface WebPlaneOptions {
+interface WebPlaneOptions {
   /** Profile patch entries written before the server boots (for example a `llm-pi-ai` section). */
   readonly patch?: readonly unknown[];
   /** Extra environment for the server, such as a route's credential reference. */

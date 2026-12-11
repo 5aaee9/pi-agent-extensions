@@ -13,7 +13,7 @@ import type { Session, SessionSeq } from "@deepseek-ai/dsh-session";
 import type { TokenMeasurement } from "@deepseek-ai/dsh-token-meter";
 
 /** One inclusive positional span on the session surface. */
-export interface CompactableRange {
+interface CompactableRange {
   /** First surface-node seq to replace, inclusive. */
   readonly start: SessionSeq;
   /** Last surface-node seq to replace, inclusive. */
@@ -33,7 +33,7 @@ export function needsCompaction(
 }
 
 /** The `system/message` occupying surface node 0, or `undefined` for other heads. */
-export function systemHead(session: Session, headSeq: SessionSeq) {
+function systemHead(session: Session, headSeq: SessionSeq) {
   const head = session.eventAt(headSeq);
   return head?.type === "system/message" ? head : undefined;
 }

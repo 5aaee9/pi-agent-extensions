@@ -17,7 +17,7 @@ export class AskConfigMigrationError extends Error {
   }
 }
 
-export interface AskConfigMigrationResult {
+interface AskConfigMigrationResult {
   config: AskConfig;
   migrated: boolean;
   notice?: string;

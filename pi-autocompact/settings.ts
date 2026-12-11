@@ -1,9 +1,9 @@
 import { chmod, mkdir, open, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-export type Settings = Record<string, unknown>;
+type Settings = Record<string, unknown>;
 
-export const AUTOCOMPACT_USAGE =
+const AUTOCOMPACT_USAGE =
   "Usage: /autocompact [300k | 1m | 300000 | 80% | off | default] [--save | --save-provider | --save-global]";
 
 /** A threshold or cap: an absolute token count or a share of the model's context window. */
@@ -11,29 +11,29 @@ export type LimitValue =
   | { readonly kind: "tokens"; readonly tokens: number }
   | { readonly kind: "percent"; readonly percent: number };
 
-export type SaveTarget = "model" | "provider" | "global";
+type SaveTarget = "model" | "provider" | "global";
 
-export type AutocompactCommand =
+type AutocompactCommand =
   | { readonly kind: "status" }
   | { readonly kind: "off" }
   | { readonly kind: "default" }
   | { readonly kind: "limit"; readonly value: LimitValue; readonly save: SaveTarget | null };
 
 /** User plugin defaults: thresholds per `provider/modelId`, caps per provider and globally. */
-export interface PluginDefaults {
+interface PluginDefaults {
   readonly models: Map<string, LimitValue>;
   readonly providers: Map<string, LimitValue>;
   global: LimitValue | undefined;
 }
 
-export type LimitSource = "session" | "model" | "provider" | "global" | "window";
+type LimitSource = "session" | "model" | "provider" | "global" | "window";
 
 export interface EffectiveLimit {
   readonly tokens: number;
   readonly source: LimitSource;
 }
 
-export interface LimitLevels {
+interface LimitLevels {
   /** undefined: no session override; null: `/autocompact off`. */
   readonly session: LimitValue | null | undefined;
   readonly model: LimitValue | undefined;
@@ -68,7 +68,7 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-export function object(value: unknown, label: string): Settings {
+function object(value: unknown, label: string): Settings {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${label} must be an object`);
@@ -119,7 +119,7 @@ export function limitFromSettings(value: unknown, label: string): LimitValue {
   );
 }
 
-export function limitToSettings(value: LimitValue): number | string {
+function limitToSettings(value: LimitValue): number | string {
   return value.kind === "tokens" ? value.tokens : `${value.percent}%`;
 }
 
@@ -279,11 +279,7 @@ export function parseAutocompactCommand(input: string): AutocompactCommand {
 }
 
 /** Merge one limit into settings without mutating the input. */
-export function withLimit(
-  settings: Settings,
-  destination: SaveDestination,
-  value: LimitValue,
-): Settings {
+function withLimit(settings: Settings, destination: SaveDestination, value: LimitValue): Settings {
   const stored = limitToSettings(value);
   limitFromSettings(stored, "limit");
   const config = object(settings.piAutocompact, "piAutocompact");

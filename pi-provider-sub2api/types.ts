@@ -26,7 +26,6 @@ export const THINKING_LEVELS = [
   "max",
   "ultra",
 ] as const;
-export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 // Claude 4.6+ uses adaptive thinking instead of token-budget thinking.
 export const ADAPTIVE_CLAUDE =
@@ -122,7 +121,7 @@ export interface XaiRemoteReasoning {
   efforts?: XaiEffort[];
 }
 
-export interface ModelTokenLimits {
+interface ModelTokenLimits {
   contextWindow?: number;
   maxTokens?: number;
 }

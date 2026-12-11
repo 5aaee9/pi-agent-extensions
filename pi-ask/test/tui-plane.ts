@@ -5,7 +5,7 @@ import * as pty from "node-pty";
 
 import { createAskPlane, hostCli, record } from "./host-plane.ts";
 
-export interface ProgramStatusRecord {
+interface ProgramStatusRecord {
   state?: string;
   app?: string;
   kind?: string;

@@ -11,13 +11,11 @@ export const SERVICE_TIER_WIRE = {
   fast: "priority",
   ultrafast: "ultrafast",
 } as const satisfies Record<ServiceTierMode, string>;
-export type ServiceTierWire = (typeof SERVICE_TIER_WIRE)[ServiceTierMode];
 
 export const DAYBREAK_WIRE = {
   standard: "standard",
   blue: "daybreak_blue",
 } as const satisfies Record<DaybreakMode, string>;
-export type DaybreakWire = (typeof DAYBREAK_WIRE)[DaybreakMode];
 
 // Protocol guards only: they say where a field may be sent, not whether the
 // upstream model or account is eligible for it.
@@ -95,5 +93,3 @@ export function createRequestModeState() {
     },
   };
 }
-
-export type RequestModeState = ReturnType<typeof createRequestModeState>;

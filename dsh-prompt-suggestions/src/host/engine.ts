@@ -7,7 +7,7 @@ import { generateSuggestion, resolveSuggestionRoute } from "./generate.ts";
 import { buildSuggestionPrompt, messageText, selectRecentTurns } from "./history.ts";
 
 /** A `.volatile()` Config field, read live so Settings writes apply without restart. */
-export interface VolatileField<T> {
+interface VolatileField<T> {
   get(): T | undefined;
 }
 
@@ -59,7 +59,7 @@ function replyOf(state: SessionSuggestionState): SuggestionReply {
 }
 
 /** Whether a completed turn contains a human prompt and visible assistant text. */
-export function turnHasPredictionInput(session: Session, turn: number): boolean {
+function turnHasPredictionInput(session: Session, turn: number): boolean {
   const events = session.snapshotEvents();
   let hasUser = false;
   let hasAssistant = false;

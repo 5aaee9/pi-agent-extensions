@@ -13,7 +13,7 @@ import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, MAX_RESPONSE_BYTES } from "
 import type { CacheDocument, DiscoveredModel, JsonRecord, ProviderDefinition } from "./types.ts";
 import { asRecord, fetchJson, mergeCompat, toPositiveInteger } from "./util.ts";
 
-export async function discoveryHeaders(provider: ProviderDefinition, signal?: AbortSignal) {
+async function discoveryHeaders(provider: ProviderDefinition, signal?: AbortSignal) {
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(provider.headers)) {
     headers[key] = (await resolveConfigValue(value, signal)) ?? value;
@@ -28,7 +28,7 @@ export async function discoveryHeaders(provider: ProviderDefinition, signal?: Ab
   return headers;
 }
 
-export async function fetchModels(provider: ProviderDefinition, signal: AbortSignal) {
+async function fetchModels(provider: ProviderDefinition, signal: AbortSignal) {
   const payload = await fetchJson(
     provider.modelsURL,
     signal,

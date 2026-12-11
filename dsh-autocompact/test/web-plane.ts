@@ -39,7 +39,7 @@ export interface WebPlane {
   close(): Promise<void>;
 }
 
-export interface WebPlaneOptions {
+interface WebPlaneOptions {
   /** Package sources `dsh plugin add` installs, in order. */
   readonly sources: readonly string[];
   /** The profile's user patch layer (YAML), written before the server boots. */
@@ -304,7 +304,7 @@ async function dismissFirstRunDialogs(page: Page): Promise<void> {
 }
 
 /** Load the page and wait for the host shell. */
-export async function loadPage(page: Page, url: string): Promise<void> {
+async function loadPage(page: Page, url: string): Promise<void> {
   await page.goto(url, { waitUntil: "load", timeout: 30_000 });
   await page
     .getByRole("button", { name: "Account menu" })
@@ -313,7 +313,7 @@ export async function loadPage(page: Page, url: string): Promise<void> {
 }
 
 /** Open the host's Settings sheet from its account menu in a loaded page. */
-export async function openSettings(page: Page): Promise<void> {
+async function openSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Account menu" }).click({ timeout: 10_000 });
   await page.getByRole("menuitem", { name: "Settings" }).first().click({ timeout: 10_000 });
   await page.locator("[role=dialog]").first().waitFor({ state: "visible", timeout: 15_000 });
@@ -384,24 +384,26 @@ export async function openLiveSession(page: Page, url: string, workspace: string
   await loadPage(page, url);
   const name = workspace.slice(workspace.lastIndexOf("/") + 1);
   const editor = page.locator('div[contenteditable="true"]').first();
-  const row = page.getByRole("button", { name, exact: true }).first();
-  await page
-    .getByRole("button", { name: /choose workspace/i })
-    .first()
-    .click({ timeout: 15_000 });
-  await row.waitFor({ state: "visible", timeout: 15_000 });
-  await row.click({ timeout: 10_000 });
-  // Picking a row either opens the session directly or arms the picker's "Open"
-  // button, depending on the picker the host composed.
-  const open = page.locator("[role=dialog]").getByRole("button", { name: "Open", exact: true });
-  await Promise.race([
-    editor.waitFor({ state: "visible", timeout: 30_000 }),
-    open
+  if (!(await editor.isVisible())) {
+    const row = page.getByRole("button", { name, exact: true }).first();
+    await page
+      .getByRole("button", { name: /choose workspace/i })
       .first()
-      .waitFor({ state: "visible", timeout: 30_000 })
-      .then(async () => {
-        await open.first().click({ timeout: 10_000 });
-      }),
-  ]);
+      .click({ timeout: 15_000 });
+    await row.waitFor({ state: "visible", timeout: 15_000 });
+    await row.click({ timeout: 10_000 });
+    // Picking a row either opens the session directly or arms the picker's "Open"
+    // button, depending on the picker the host composed.
+    const open = page.locator("[role=dialog]").getByRole("button", { name: "Open", exact: true });
+    await Promise.race([
+      editor.waitFor({ state: "visible", timeout: 30_000 }),
+      open
+        .first()
+        .waitFor({ state: "visible", timeout: 30_000 })
+        .then(async () => {
+          await open.first().click({ timeout: 10_000 });
+        }),
+    ]);
+  }
   await editor.waitFor({ state: "visible", timeout: 30_000 });
 }

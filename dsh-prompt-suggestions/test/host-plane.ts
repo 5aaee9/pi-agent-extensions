@@ -41,7 +41,7 @@ import type { SuggestionConfig } from "../src/host/engine.ts";
 import { startModelServer, type ModelServer, type Responder } from "./model-server.ts";
 
 /** Real validated `enabled` row value; the Host settings plane owns its writes. */
-export type LiveConfig = ReturnType<typeof Config>;
+type LiveConfig = ReturnType<typeof Config>;
 
 /** The declared adapter route every plane serves. */
 export const PROVIDER = "local";
@@ -55,7 +55,7 @@ const KEY_REF = "PROMPT_SUGGESTIONS_LOCAL_KEY";
 export const LOCAL_KEY = "local-endpoint-key";
 
 /** A mounted Host plane plus the real requests it sent to the LLM runtime. */
-export interface HostPlane {
+interface HostPlane {
   readonly ctx: Context;
   readonly session: Session;
   readonly calls: GenerateOptions[];
@@ -103,7 +103,7 @@ function providersFor(baseURL: string): Record<string, unknown> {
 }
 
 /** Options for one mounted plane. */
-export interface PlaneOptions {
+interface PlaneOptions {
   /** How the local endpoint answers; defaults to a plain text reply. */
   readonly responder?: Responder;
   /** Mount the plugin and the Connection service (route tests skip them). */
@@ -270,7 +270,7 @@ export function promptOf(options: GenerateOptions): string {
 }
 
 /** One suggestion answer as the route returns it. */
-export type SuggestionReply =
+type SuggestionReply =
   | { readonly state: "ready"; readonly text: string }
   | { readonly state: "pending" }
   | { readonly state: "none" }
@@ -305,7 +305,7 @@ async function querySuggestion(
 }
 
 /** A real pinned LLM service with the real adapter over a local endpoint. */
-export interface LlmPlane {
+interface LlmPlane {
   readonly ctx: Context;
   readonly calls: GenerateOptions[];
   readonly server: ModelServer;
@@ -322,7 +322,7 @@ export async function createLlmPlane(responder?: Responder): Promise<LlmPlane> {
 }
 
 /** A real engine over the real session service, without the plugin's route wiring. */
-export interface EnginePlane {
+interface EnginePlane {
   readonly ctx: Context;
   readonly engine: SuggestionEngine;
   readonly session: Session;

@@ -19,7 +19,7 @@ import { RESPONSES_SERVER_TOOL_API, relaysByProvider } from "./types.ts";
 import type { DaybreakMode, RelayConfig, ServiceTierMode, SupportedApi } from "./types.ts";
 import { asRecord } from "./util.ts";
 
-export function createRelayFetch(
+function createRelayFetch(
   relay: RelayConfig,
   upstreamFetch: typeof globalThis.fetch,
 ): typeof globalThis.fetch {

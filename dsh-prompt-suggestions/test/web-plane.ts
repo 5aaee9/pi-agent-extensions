@@ -87,7 +87,7 @@ export interface WebPlane {
   close(): Promise<void>;
 }
 
-export interface WebPlaneOptions {
+interface WebPlaneOptions {
   /** Extra rows appended to the profile's own `cordis.patch.yml`. */
   readonly patch?: string;
   /** Extra environment for the server process. */
@@ -310,7 +310,7 @@ export function localModelPatch(baseURL: string): string {
 }
 
 /** Load the page and wait for the host shell, then clear first-run dialogs. */
-export async function loadPage(page: Page, url: string): Promise<void> {
+async function loadPage(page: Page, url: string): Promise<void> {
   await page.goto(url, { waitUntil: "load", timeout: 30_000 });
   await page
     .getByRole("button", { name: "Account menu" })

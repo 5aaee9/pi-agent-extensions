@@ -15,7 +15,7 @@ import {
 
 const REQUEST_WAIT_MS = 30_000;
 
-export const isCompactionRequest = (request: RecordedRequest): boolean => {
+const isCompactionRequest = (request: RecordedRequest): boolean => {
   const { input } = bodyOf(request);
   if (!Array.isArray(input)) return false;
   const last: unknown = input.at(-1);

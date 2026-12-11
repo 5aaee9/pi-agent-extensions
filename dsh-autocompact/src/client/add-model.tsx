@@ -9,7 +9,7 @@ import type { CatalogGroup, Translate } from "./contracts.ts";
 import type { Pick } from "./state.ts";
 
 /** Everything the add controls need; the page owns the draft they edit. */
-export interface AddModelProps {
+interface AddModelProps {
   readonly t: Translate;
   readonly groups: readonly CatalogGroup[];
   readonly selectedGroup: CatalogGroup | undefined;

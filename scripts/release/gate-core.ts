@@ -52,7 +52,7 @@ export interface GateInput {
   readonly consumedIntent: boolean;
 }
 
-export type GateDecision =
+type GateDecision =
   | { readonly status: "none"; readonly published: readonly string[] }
   | {
       readonly status: "pass" | "fail";

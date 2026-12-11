@@ -15,7 +15,7 @@ export function shouldConfirmDirtyDismiss(args: {
   return hasDirtyFlowState(args.state, args.editingText ?? "");
 }
 
-export function hasDirtyFlowState(state: AskState, editingText = ""): boolean {
+function hasDirtyFlowState(state: AskState, editingText = ""): boolean {
   return Object.keys(state.answers).length > 0 || editingText.length > 0;
 }
 

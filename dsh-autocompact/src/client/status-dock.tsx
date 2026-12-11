@@ -54,7 +54,7 @@ interface ContextPressureView {
 type ProjectionReader = (key: string) => unknown;
 
 /** Props the slot kit hands this entry beyond the bound translator. */
-export interface AutocompactStatusProps {
+interface AutocompactStatusProps {
   readonly t: Translate;
   /** The slot kit's standard props, including `useProjection`. */
   readonly kit?: Readonly<Record<string, unknown>>;

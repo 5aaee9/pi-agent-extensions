@@ -14,7 +14,7 @@ export function maybeAutoSubmitState(state: AskState, config: AskConfig): AskSta
   };
 }
 
-export function shouldAutoSubmit(state: AskState, config: AskConfig): boolean {
+function shouldAutoSubmit(state: AskState, config: AskConfig): boolean {
   if (!config.behaviour.autoSubmitWhenAnsweredWithoutNotes) {
     return false;
   }

@@ -51,11 +51,11 @@ type KeyId = Parameters<typeof matchesKey>[1];
 type InputKey = KeyId | (string & {});
 type ModifierName = (typeof MODIFIER_ORDER)[number];
 
-export type AskKeymapContext = keyof AskConfigKeymaps;
-export type AskKeymapAction<C extends AskKeymapContext = AskKeymapContext> =
-  keyof AskConfigKeymaps[C] & string;
-export type AskKeyBindingKind = "command" | "affordance";
-export type AskKeyBindingId = `${AskKeymapContext}.${string}` | "numberShortcut" | "fileReference";
+type AskKeymapContext = keyof AskConfigKeymaps;
+type AskKeymapAction<C extends AskKeymapContext = AskKeymapContext> = keyof AskConfigKeymaps[C] &
+  string;
+type AskKeyBindingKind = "command" | "affordance";
+type AskKeyBindingId = `${AskKeymapContext}.${string}` | "numberShortcut" | "fileReference";
 
 export interface AskKeyBinding {
   contexts: readonly string[];
@@ -155,7 +155,7 @@ const footerHint = (binding: AskKeyBinding, action: string, label = binding.labe
 
 const footerKeyIdLabel = (binding: AskKeyBinding) => binding.keys.join(" / ");
 
-export function formatKeybindingLabel(key: string): string {
+function formatKeybindingLabel(key: string): string {
   if (key === "up") {
     return "↑";
   }
@@ -182,7 +182,7 @@ export function formatKeybindingLabel(key: string): string {
     .join("+");
 }
 
-export function formatBindingLabel(keys: readonly string[]): string {
+function formatBindingLabel(keys: readonly string[]): string {
   return keys.map(formatKeybindingLabel).join(" / ");
 }
 
@@ -195,7 +195,7 @@ export function matchesDigitShortcut(data: string): number | null {
   return key !== undefined && DIGIT_SHORTCUT_PATTERN.test(key) ? Number(key) : null;
 }
 
-export function getAskKeyBindings(config: AskConfig): Record<string, AskKeyBinding> {
+function getAskKeyBindings(config: AskConfig): Record<string, AskKeyBinding> {
   const entries: [string, AskKeyBinding][] = [];
   for (const context of Object.keys(config.keymaps) as AskKeymapContext[]) {
     const actions = config.keymaps[context] as Record<string, readonly string[]>;
@@ -254,19 +254,6 @@ export function getGlobalBindings(
   config: AskConfig,
 ): Record<AskKeymapAction<"global">, AskKeyBinding> {
   return getAskContextBindings(config, "global");
-}
-
-export function getAskKeymaps(config: AskConfig): {
-  customizable: readonly AskKeyBinding[];
-  fixed: readonly AskKeyBinding[];
-} {
-  const bindings = getAskKeyBindings(config);
-  return {
-    customizable: Object.keys(bindings)
-      .filter((id) => id !== "numberShortcut" && id !== "fileReference")
-      .map((id) => bindings[id]),
-    fixed: [bindings.numberShortcut, bindings.fileReference],
-  };
 }
 
 export function renderFooterKeymaps(config: AskConfig, context: FooterKeymapContext): string {

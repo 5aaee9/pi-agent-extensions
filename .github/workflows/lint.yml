@@ -15,13 +15,141 @@ concurrency:
 
 jobs:
   quality:
-    name: Check formatting, lint, types, tests, and release impact
+    name: Check formatting, lint, types, scripts, and release impact
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      run_pi: ${{ steps.scope.outputs.run_pi }}
+      run_dsh: ${{ steps.scope.outputs.run_dsh }}
+      run_pi_unit: ${{ steps.scope.outputs.run_pi_unit }}
+      run_pi_load: ${{ steps.scope.outputs.run_pi_load }}
+      run_pi_e2e: ${{ steps.scope.outputs.run_pi_e2e }}
+      pi_packages: ${{ steps.scope.outputs.pi_packages }}
+      dsh_packages: ${{ steps.scope.outputs.dsh_packages }}
+      pi_e2e_files: ${{ steps.scope.outputs.pi_e2e_files }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint repository
+        run: npm run lint
+
+      - name: Typecheck repository
+        run: npm run typecheck
+
+      - name: Test release and CI scripts
+        run: npm run test:scripts
+
+      - name: Check release impact
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/release/gate.ts --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      - name: Select affected scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            node scripts/ci/select-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA" --github-output
+          else
+            {
+              echo "full=true"
+              echo "run_pi=true"
+              echo "run_dsh=true"
+              echo "run_pi_unit=true"
+              echo "run_pi_load=true"
+              echo "run_pi_e2e=true"
+              echo "pi_packages="
+              echo "dsh_packages="
+              echo "pi_e2e_files="
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+  pi:
+    name: Test Pi packages
+    needs: quality
+    if: needs.quality.outputs.run_pi == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Pi package tests
+        if: needs.quality.outputs.run_pi_unit == 'true'
+        env:
+          PI_PACKAGES: ${{ needs.quality.outputs.pi_packages }}
+        run: |
+          if [ -n "$PI_PACKAGES" ]; then
+            node scripts/ci/run-workspaces.ts --script test $PI_PACKAGES
+          else
+            node scripts/ci/run-workspaces.ts --script test --kind pi
+          fi
+
+      - name: Load Pi plugins through host
+        if: needs.quality.outputs.run_pi_load == 'true'
+        env:
+          PI_PACKAGES: ${{ needs.quality.outputs.pi_packages }}
+        run: |
+          if [ -n "$PI_PACKAGES" ]; then
+            ARGS=""
+            for pkg in $PI_PACKAGES; do
+              ARGS="$ARGS --package @indexyz/$pkg"
+            done
+            npm run test:e2e -- $ARGS
+          else
+            npm run test:e2e -- --kind pi
+          fi
+
+      - name: Exercise installed Pi packages end to end
+        if: needs.quality.outputs.run_pi_e2e == 'true'
+        env:
+          PI_E2E_FILES: ${{ needs.quality.outputs.pi_e2e_files }}
+        run: |
+          if [ -n "$PI_E2E_FILES" ]; then
+            npm run test:e2e:pi -- $PI_E2E_FILES
+          else
+            npm run test:e2e:pi
+          fi
+
+  dsh:
+    name: Build and test dsh packages
+    needs: quality
+    if: needs.quality.outputs.run_dsh == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -38,18 +166,36 @@ jobs:
       - name: Install the browser for real-environment tests
         run: npx playwright install --with-deps chromium
 
-      - name: Check repository
-        run: npm run check
-
-      - name: Load every plugin through its host
-        run: npm run test:e2e
-
-      - name: Exercise installed Pi packages end to end
-        run: npm run test:e2e:pi
-
-      - name: Check release impact
-        if: github.event_name == 'pull_request'
+      - name: Build dsh packages
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/release/gate.ts --base "$BASE_SHA" --head "$HEAD_SHA"
+          DSH_PACKAGES: ${{ needs.quality.outputs.dsh_packages }}
+        run: |
+          if [ -n "$DSH_PACKAGES" ]; then
+            node scripts/ci/run-workspaces.ts --script build $DSH_PACKAGES
+          else
+            node scripts/ci/run-workspaces.ts --script build --kind dsh
+          fi
+
+      - name: Run dsh package tests
+        env:
+          DSH_PACKAGES: ${{ needs.quality.outputs.dsh_packages }}
+        run: |
+          if [ -n "$DSH_PACKAGES" ]; then
+            node scripts/ci/run-workspaces.ts --script test --concurrency 2 $DSH_PACKAGES
+          else
+            node scripts/ci/run-workspaces.ts --script test --kind dsh --concurrency 2
+          fi
+
+      - name: Load dsh plugins through host
+        env:
+          DSH_PACKAGES: ${{ needs.quality.outputs.dsh_packages }}
+        run: |
+          if [ -n "$DSH_PACKAGES" ]; then
+            ARGS=""
+            for pkg in $DSH_PACKAGES; do
+              ARGS="$ARGS --package @indexyz/$pkg"
+            done
+            npm run test:e2e -- $ARGS
+          else
+            npm run test:e2e -- --kind dsh
+          fi

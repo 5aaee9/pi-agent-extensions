@@ -21,12 +21,12 @@ export interface RpcMessage {
   readonly [key: string]: unknown;
 }
 
-export interface Notification {
+interface Notification {
   readonly message: string;
   readonly type: string | undefined;
 }
 
-export interface RpcWorkspace {
+interface RpcWorkspace {
   readonly agentDir: string;
   readonly sessionDir: string;
   readonly sessionFile: string;

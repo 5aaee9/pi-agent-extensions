@@ -9,7 +9,7 @@
  */
 
 /** Untrusted JSON-shaped configuration object. */
-export type Settings = Record<string, unknown>;
+type Settings = Record<string, unknown>;
 
 /** One exact `provider/model` route key, the unit every threshold is keyed by. */
 export function modelKey(provider: string, model: string): string {
@@ -109,7 +109,7 @@ export function resolveLimit(
 }
 
 /** Native compaction policy a backend happens to expose for read-only introspection. */
-export interface NativeCompactionPolicy {
+interface NativeCompactionPolicy {
   readonly auto?: boolean;
   readonly retainRatio?: number;
   readonly retainTokens?: number;

@@ -21,7 +21,7 @@ export type Op =
   | { kind: "clear"; count: number }
   | { kind: "error"; message: string };
 
-export interface ApplyResult {
+interface ApplyResult {
   state: TaskState;
   op: Op;
 }

@@ -39,7 +39,7 @@ export function bindContext(ctx: ClientContext): void {
  * slot entry and leaves the page empty. `ctx.get` never throws for a missing
  * service, so this reads either the namespace or `undefined`.
  */
-export function clientService<T>(name: string): T | undefined {
+function clientService<T>(name: string): T | undefined {
   try {
     return pluginCtx?.get<T>(name) ?? undefined;
   } catch {

@@ -2,7 +2,7 @@ import type { AskQuestionType, AskState, AskStateAnswer } from "../types.ts";
 import { isAnswerEmpty } from "./answers.ts";
 import { getAnswer, getCurrentQuestion, isSubmitTab } from "./selectors.ts";
 
-export interface QuestionTypeChangeResult {
+interface QuestionTypeChangeResult {
   needsConfirmation: boolean;
   notice?: string;
   state: AskState;

@@ -3,7 +3,7 @@ import { SUBMIT_CHOICES } from "../constants/text.ts";
 const REVIEW_SHORTCUT_DIGIT_MIN = 1;
 const REVIEW_SHORTCUT_DIGIT_MAX = 3;
 
-export interface ReviewShortcutResolution {
+interface ReviewShortcutResolution {
   actionIndex?: number;
   confirmed: boolean;
   pendingActionIndex?: number;

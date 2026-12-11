@@ -41,7 +41,7 @@ const CODING_AGENT = "@earendil-works/pi-coding-agent";
 // different copy, so resolving from the root would test the wrong Pi.
 const HOST_WORKSPACE = "pi-continue";
 
-export interface PiHost {
+interface PiHost {
   readonly bin: string;
   readonly version: string;
 }
@@ -93,10 +93,18 @@ export function assertCleanTemporaryRoot(path: string): void {
 
 const tarballs = new Map<string, string>();
 
-/** Packs a workspace package once per process. */
-export function tarballFor(name: string): string {
+/** Packs a workspace package once per process, or reuses a pre-packed tarball when available. */
+function tarballFor(name: string): string {
   const packed = tarballs.get(name);
   if (packed !== undefined) return packed;
+  const prepackedDir = process.env["PI_E2E_TARBALL_DIR"];
+  if (prepackedDir !== undefined && prepackedDir !== "") {
+    const prepacked = join(prepackedDir, `${name}.tgz`);
+    if (existsSync(prepacked)) {
+      tarballs.set(name, prepacked);
+      return prepacked;
+    }
+  }
   const dir = mkdtempSync(join(tmpdir(), "pi-e2e-pack-"));
   process.once("exit", () => {
     rmSync(dir, { recursive: true, force: true });

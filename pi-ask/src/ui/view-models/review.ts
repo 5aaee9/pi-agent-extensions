@@ -9,12 +9,12 @@ import {
 } from "../../state/result.ts";
 import type { AskState } from "../../types.ts";
 
-export interface ReviewSelectionModel {
+interface ReviewSelectionModel {
   label: string;
   note?: string;
 }
 
-export interface ReviewQuestionModel {
+interface ReviewQuestionModel {
   answerText?: string;
   extraOptionNotes?: Array<{ label: string; note: string }>;
   isCustomOnly?: boolean;
@@ -24,7 +24,7 @@ export interface ReviewQuestionModel {
   unanswered: boolean;
 }
 
-export interface ReviewScreenModel {
+interface ReviewScreenModel {
   actionColumnWidth: number;
   actions: Array<{ label: string; selected: boolean }>;
   layout: "stacked" | "wide";

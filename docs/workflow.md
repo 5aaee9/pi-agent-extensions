@@ -62,7 +62,7 @@ npm run check --workspace @indexyz/<name>
 npm run test:e2e -- --package @indexyz/<name>
 ```
 
-`check` runs the package's typecheck and tests, plus the build for a dsh package. `test:e2e --package` then loads it through its own host from its packed tarball, offline and with isolated directories. A Pi package is installed with `pi install` into an isolated agent directory, so no host package sits beside it as for a user, and answers `get_commands` over RPC with `PI_OFFLINE=1`; a package that imports a file its `files` allowlist does not ship, or a host path Pi does not map, fails here. An installed Pi that differs from the package's exact pin is rejected with an `npm install` hint. A dsh package is built, packed, installed into a temporary directory without peer resolution, and checked with its `release.smoke` script. The run makes no model or business API calls, applies a 120-second per-package timeout (`--timeout-ms <milliseconds>` adjusts it), and prints the command, exit status, stdout, and stderr on failure.
+`check` runs the package's typecheck and tests, plus the build for a dsh package. `test:e2e --package` (repeatable) then loads selected packages in parallel through their own hosts from packed tarballs, offline and with isolated directories. A Pi package is installed with `pi install` into an isolated agent directory, so no host package sits beside it as for a user, and answers `get_commands` over RPC with `PI_OFFLINE=1`; a package that imports a file its `files` allowlist does not ship, or a host path Pi does not map, fails here. An installed Pi that differs from the package's exact pin is rejected with an `npm install` hint. A dsh package is built, packed, installed into a temporary directory without peer resolution, and checked with its `release.smoke` script. The run makes no model or business API calls, applies a 120-second per-package timeout (`--timeout-ms <milliseconds>` adjusts it), and prints the command, exit status, stdout, and stderr on failure. `test:e2e:pi` pre-packs Pi packages once and runs `scripts/e2e/pi/*.e2e.ts` (or passed file paths) concurrently via `node --test`.
 
 Then finish with your system's document, which adds what only that host needs: `docs/pi/README.md` or `docs/dsh/README.md`, "Verify". State in the final report exactly what was exercised.
 
@@ -73,9 +73,9 @@ npm run test:e2e -- --kind pi
 npm run check $(for d in pi-*/; do printf -- '--workspace @indexyz/%s ' "${d%/}"; done)
 ```
 
-Once the change is committed on a branch, run the release-impact gate as CI does: `npm run release:gate -- --base origin/main --head HEAD`. It reads the branch's diff and fails when a package's published content changed without a release decision (`docs/releases.md`).
+Once the change is committed on a branch, run the release-impact gate as CI does: `npm run release:gate -- --base origin/main --head HEAD`. It reads the branch's diff and fails when a package's published content changed without a release decision (`docs/releases.md`). On pull requests, `lint.yml` runs `quality` (`format:check`, `lint`, `typecheck`, `test:scripts`, `release:gate`) and uses `scripts/ci/select-scope.ts` to scope the parallel `pi` and `dsh` jobs to affected packages and E2E suites (falling back to full checks on shared changes and pushes to `main`).
 
-A repository-wide change runs the same gate after root `npm run check` (format, lint, typecheck, every build, every package's tests, and the release-script tests), `npm run test:e2e`, which discovers every plugin from the workspace manifests, continues after an individual failure, and exits non-zero after printing the full summary, and `npm run test:e2e:pi`.
+A repository-wide change runs the same gate after root `npm run check` (format, lint, typecheck, every build, every package's tests, and the script tests), `npm run test:e2e`, which discovers every plugin from the workspace manifests, runs checks in parallel, continues after an individual failure, and exits non-zero after printing the full summary, and `npm run test:e2e:pi`.
 
 ## Remove a package
 

@@ -97,7 +97,7 @@ function catalogEfforts(metadata: BuiltinModelMetadata | undefined): XaiEffort[]
 
 // Without configurable efforts only `off` remains selectable; its mapping stays
 // unset so the request wrapper can omit the reasoning control entirely.
-export function getXaiThinkingLevelMap(efforts: readonly XaiEffort[]): ThinkingLevelMap {
+function getXaiThinkingLevelMap(efforts: readonly XaiEffort[]): ThinkingLevelMap {
   const supported = new Set(efforts);
   const level = (effort: XaiEffort) => (supported.has(effort) ? effort : null);
   return {
@@ -111,7 +111,7 @@ export function getXaiThinkingLevelMap(efforts: readonly XaiEffort[]): ThinkingL
   };
 }
 
-export interface ResolvedXaiMetadata {
+interface ResolvedXaiMetadata {
   contextWindow: number;
   maxTokens: number;
   input: InputModality[];

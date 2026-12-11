@@ -46,7 +46,7 @@ export interface ModelsDevCatalog {
   models: JsonRecord;
 }
 
-export interface ModelsDevCache extends ModelsDevCatalog {
+interface ModelsDevCache extends ModelsDevCatalog {
   fetchedAt: number;
   cacheKey?: string;
   /** Set once the catalog holds only the fields enrichment reads; older caches lack it. */

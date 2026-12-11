@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { firstParent, git, manifestVersionAt, showFile } from "./git.ts";
 import { listPackages } from "./workspace.ts";
 
-export interface VersionCommitQuery {
+interface VersionCommitQuery {
   readonly cwd: string;
   readonly head?: string;
   readonly dir: string;

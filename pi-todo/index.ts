@@ -33,7 +33,8 @@ import {
   setActiveRenderSession,
   sid,
 } from "./state/store.ts";
-import { registerTodosCommand, registerTodoTool, TOOL_NAME } from "./todo.ts";
+import { registerTodosCommand, registerTodoTool } from "./todo.ts";
+import { TOOL_NAME } from "./tool/types.ts";
 import type { TodoOverlay } from "./todo-overlay.ts";
 
 type I18nLoader = {
@@ -45,7 +46,7 @@ type I18nLoader = {
 };
 
 /** Delay the overlay graph pre-warm until Pi's startup work has settled. */
-export const PREWARM_DELAY_MS = 2000;
+const PREWARM_DELAY_MS = 2000;
 
 type TodoOverlayModule = typeof import("./todo-overlay.ts");
 type TodoOverlayImporter = () => Promise<TodoOverlayModule>;
@@ -58,7 +59,7 @@ type TodoOverlayImporter = () => Promise<TodoOverlayModule>;
 const STALE_OVERLAY_MESSAGE = "Todo overlay module cache is stale; restart Pi";
 
 /** True for the loader's latched poisoned-namespace error (see below). */
-export function isStaleOverlayModuleError(e: unknown): boolean {
+function isStaleOverlayModuleError(e: unknown): boolean {
   return String(e).includes(STALE_OVERLAY_MESSAGE);
 }
 
@@ -68,7 +69,7 @@ export function isStaleOverlayModuleError(e: unknown): boolean {
  * The export guard turns jiti's poisoned-namespace failure into a useful restart
  * error instead of a bare "TodoOverlay is not a constructor" TypeError.
  */
-export function makeTodoOverlayLoader(
+function makeTodoOverlayLoader(
   importOverlay: TodoOverlayImporter = () => import("./todo-overlay.ts"),
 ): TodoOverlayImporter {
   let memo: Promise<TodoOverlayModule> | undefined;

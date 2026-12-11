@@ -19,7 +19,7 @@ import { pickNamespace, settingsFace } from "./services.ts";
 import { toDefaultLimit, toEntries } from "./state.ts";
 
 /** The bundle row's editable values. */
-export interface AutocompactConfig {
+interface AutocompactConfig {
   readonly enabled: boolean;
   /** Deployment-wide threshold for models without their own entry, or `undefined` when unset. */
   readonly defaultLimit: number | undefined;
@@ -32,7 +32,7 @@ export interface AutocompactConfig {
 }
 
 /** What the surfaces know about the bundle row right now. */
-export type ConfigSnapshot =
+type ConfigSnapshot =
   | { readonly state: "loading" }
   /** The deployment does not expose a configurable autocompact row. */
   | { readonly state: "absent" }

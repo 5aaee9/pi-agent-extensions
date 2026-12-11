@@ -455,19 +455,19 @@ export function describeResult(summary: RunSummary): string {
 }
 
 /** How many times a load-time pass retries while its namespace is not reachable yet. */
-export const LOAD_PASS_ATTEMPTS = 6;
+const LOAD_PASS_ATTEMPTS = 6;
 
 /** Delay between load-time retries, in milliseconds. */
-export const LOAD_PASS_RETRY_MS = 100;
+const LOAD_PASS_RETRY_MS = 100;
 
 /** One load-time pass's outcome: a summary, or the error it rejected with. */
-export interface AttemptOutcome {
+interface AttemptOutcome {
   readonly summary?: RunSummary;
   readonly error?: unknown;
 }
 
 /** How {@link runUntilAvailable} retries, and how it waits. */
-export interface RetryOptions {
+interface RetryOptions {
   readonly attempts?: number;
   readonly delayMs?: number;
   readonly sleep?: (ms: number) => Promise<void>;
