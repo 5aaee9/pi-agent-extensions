@@ -163,13 +163,13 @@ scenario(
   PACKAGE,
   async (context) => {
     const { server, world } = context;
+    const id = "gpt-6-e2e-astra";
+    const bareIds = ["gpt-6", id, id.toUpperCase()];
     const withManifest = {
-      inventory: inventoryOf([
-        { id: "gpt-6-astra", context_window: 272_000, max_output_tokens: 64_000 },
-      ]),
+      inventory: inventoryOf([{ id, context_window: 272_000, max_output_tokens: 64_000 }]),
       manifest: manifestOf([
         {
-          slug: "gpt-6-astra",
+          slug: id,
           supported_reasoning_levels: ["low", "high", "max", "ultra"].map((effort) => ({ effort })),
         },
       ]),
@@ -178,7 +178,7 @@ scenario(
     const responses = await startRelay(server, withManifest);
     const completions = await startRelay(server, withManifest);
     const bare = await startRelay(server, {
-      inventory: inventoryOf([{ id: "gpt-6" }, { id: "gpt-6-astra" }, { id: "GPT-6-ASTRA" }]),
+      inventory: inventoryOf(bareIds.map((modelId) => ({ id: modelId }))),
     });
     world.writeAgentFile("sub2api.json", {
       auto: { baseURL: auto.v1, token: "tok" },
@@ -193,20 +193,20 @@ scenario(
       ["completions", "openai-completions", null],
     ] as const;
     for (const [provider, api, off] of rows) {
-      const model = mustFindModel(models, provider, "gpt-6-astra");
+      const model = mustFindModel(models, provider, id);
       assert.equal(model["api"], api, provider);
       assert.equal(model["reasoning"], true, provider);
       assert.deepEqual(limitsOf(model), [272_000, 64_000], provider);
       assert.deepEqual(model["thinkingLevelMap"], { off, ...GPT6_LEVELS }, provider);
     }
-    for (const id of ["gpt-6", "gpt-6-astra", "GPT-6-ASTRA"]) {
-      const model = mustFindModel(models, "bare", id);
-      assert.equal(model["api"], CODEX, id);
-      assert.equal(model["reasoning"], true, id);
+    for (const bareId of bareIds) {
+      const model = mustFindModel(models, "bare", bareId);
+      assert.equal(model["api"], CODEX, bareId);
+      assert.equal(model["reasoning"], true, bareId);
       assert.deepEqual(
         model["thinkingLevelMap"],
         { off: "none", minimal: "low", xhigh: "xhigh" },
-        id,
+        bareId,
       );
     }
   },

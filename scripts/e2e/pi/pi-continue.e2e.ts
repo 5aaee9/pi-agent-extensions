@@ -15,7 +15,7 @@ import {
   ollamaHandler,
   ollamaText,
 } from "./servers-custom-provider.ts";
-import { PROBE_ARGS } from "./world.ts";
+import { PROBE_ARGS, PROBE_MODEL_ALT, PROBE_PROVIDER } from "./world.ts";
 
 const PACKAGES = { packages: ["pi-continue"] };
 const FAILURE: ChatReply = { failure: { status: 400, message: "bad request" } };
@@ -114,7 +114,7 @@ scenario(
 );
 
 scenario(
-  "a retry killed in flight can still be continued after a restart",
+  "a retry killed in flight after a model switch resumes exactly once after restart",
   PACKAGES,
   async ({ world, probeServer, print, rpc }) => {
     world.mergeSettings({ retry: { enabled: false } });
@@ -136,17 +136,29 @@ scenario(
     await print(["-p", ...args, "hello"]);
     mode = "hang";
     const crashed = rpc(args);
+    const switched = await crashed.send({
+      type: "set_model",
+      provider: PROBE_PROVIDER,
+      modelId: PROBE_MODEL_ALT,
+    });
+    assert.equal(switched["success"], true, JSON.stringify(switched));
     await crashed.send({ type: "prompt", message: "/continue" });
     await inFlight.promise;
     await crashed.kill();
     const lastEntry = readFileSync(session, "utf8").trim().split("\n").at(-1) ?? "";
     assert.ok(lastEntry.includes("pi-continue:retry"), "the crash leaves the marker last");
     mode = "answer";
+    const before = server.requests.length;
     const restarted = rpc(args);
     await restarted.prompt("/continue");
-    const retry = server.requests.at(-1);
+    const retries = server.requests.slice(before);
+    assert.equal(retries.length, 1, "exactly one request after restart");
+    const [retry] = retries;
     assert.ok(retry !== undefined);
-    assert.deepEqual(rolesOf(retry), ["user"]);
+    assert.deepEqual(
+      messagesOf(retry).filter((message) => message.role !== "system"),
+      [{ role: "user", text: "hello" }],
+    );
     assert.ok(
       restarted.notifications().some((notice) => notice.message.startsWith("Retrying")),
       JSON.stringify(restarted.notifications()),

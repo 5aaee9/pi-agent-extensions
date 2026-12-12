@@ -1,16 +1,21 @@
-// Offline: models the relay gives no metadata for follow Pi's built-in catalog, compared
-// with the built-in model Pi itself reports.
+// Offline: check relay models against Pi's built-in catalog without a catalog refresh.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { isRecord } from "../../release/json.ts";
 import type { JsonRecord } from "../../release/json.ts";
 import { scenario } from "./scenario.ts";
 import type { Scenario } from "./scenario.ts";
+import { bodyOf } from "./servers.ts";
+import { startRelay } from "./servers-sub2api.ts";
 import {
   CODEX,
   OFFLINE_WORLD,
+  inSequence,
+  modelArgs,
   mustFindModel,
+  requireModel,
   seedDiscovery,
 } from "./pi-provider-sub2api-support.ts";
 import type { SeededRelay } from "./pi-provider-sub2api-support.ts";
@@ -118,6 +123,48 @@ scenario(
     assertAnthropic(models, ids.anthropic);
     assertOpenai(models, ids.openai);
     assertXai(models, ids.xai);
+  },
+);
+
+scenario(
+  "Codex keeps thinking off unavailable for Astra and sends low for both off and minimal",
+  OFFLINE_WORLD,
+  async ({ server, world, rpc }) => {
+    const id = "gpt-6.3-astra";
+    const relay = await startRelay(server, {});
+    world.writeAgentFile("sub2api.json", {
+      relay: { baseURL: relay.v1, token: "tok", api: CODEX },
+    });
+    seedDiscovery(world, {
+      relay: {
+        baseUrl: relay.v1,
+        api: CODEX,
+        models: [
+          named(id, {
+            reasoning: true,
+            supportedThinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+            serviceTiers: ["priority"],
+          }),
+        ],
+      },
+    });
+    const client = rpc([...modelArgs(world, "relay", id), "--fast"]);
+    await inSequence(["off", "minimal"], async (level) => {
+      await client.send({ type: "set_thinking_level", level });
+      await client.prompt(`request ${level}`);
+    });
+    const efforts = relay.turns().map((turn) => {
+      const body = bodyOf(turn);
+      assert.equal(body["model"], id);
+      assert.equal(body["service_tier"], "priority");
+      const reasoning = body["reasoning"];
+      assert.ok(isRecord(reasoning));
+      return reasoning["effort"];
+    });
+    assert.deepEqual(efforts, ["low", "low"]);
+    const levels = (await requireModel(client, "relay", id))["thinkingLevelMap"];
+    assert.ok(isRecord(levels));
+    assert.equal(levels["off"], null);
   },
 );
 

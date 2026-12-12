@@ -444,7 +444,11 @@ When a relayed Codex stream reports or throws an upstream error, including `Upst
 
 The relay remains responsible for model/account eligibility and tier policy; current Sub2API versions derive the upstream `x-codex-routing-hint` from the final model and service tier, so the extension does not forge that gateway-owned header. The protocol was checked against [Codex commit `550eb505`](https://github.com/openai/codex/tree/550eb50545a78468a09ce86b82426338640ef22d), including `cyber_access_program.rs` and service-tier tests, plus the official [Daybreak](https://developers.openai.com/api/docs/guides/daybreak) and [Ultrafast](https://developers.openai.com/api/docs/guides/ultrafast-mode) guides.
 
-Reasoning models use the upstream Codex manifest's `supported_reasoning_levels` when available, so pi exposes only the efforts declared for each model. Pi has one highest UI level, `max`; by default it sends the upstream `max` effort when advertised. Run `/toggle-ultra` to switch the current session into ultra mode: the command selects Pi's `max` level, remaps it to the upstream `ultra` effort for models that advertise it, and adds `[ULTRA ENABLED]` to the usage footer. Run it again to restore the normal `max` wire value. This lets models such as `gpt-5.6` use their highest `gpt-5.6-sol` effort without adding a Pi-only level name. `minimal` still clamps to `low` because relayed Codex backends reject the `minimal` and `none` efforts. The Codex adapter omits the `reasoning` field when thinking is off; for plain OpenAI Responses models, `off` is not selectable, which makes that adapter omit the field as well. If the manifest is unavailable or omits the capability field, the previous `low` through `xhigh` compatibility mapping remains the fallback.
+For reasoning models, the Codex manifest's `supported_reasoning_levels` determines which efforts are available. Pi's `minimal` sends `low` when supported. If the manifest is unavailable or omits the capability field, the extension falls back to `low` through `xhigh`.
+
+On Codex, `off` sends `reasoning.effort: "none"`. If Pi's catalog explicitly disables `off` for a model, as it does for GPT-6.3 Astra, you can't select it. Plain OpenAI Responses reasoning models never offer `off`.
+
+Pi has one highest UI level, `max`; by default it sends the upstream `max` effort when advertised. Run `/toggle-ultra` to switch the current session into ultra mode: the command selects Pi's `max` level, remaps it to the upstream `ultra` effort for models that advertise it, and adds `[ULTRA ENABLED]` to the usage footer. Run it again to restore the normal `max` wire value. This lets models such as `gpt-5.6` use their highest `gpt-5.6-sol` effort without adding a Pi-only level name.
 
 OpenAI Responses and Chat Completions models use pi's built-in implementations and call `/v1/responses` and `/v1/chat/completions`, respectively.
 
@@ -506,7 +510,7 @@ Use HTTPS for remote relays. Plain HTTP is accepted for trusted local developmen
 
 ## Development
 
-Verified against Pi 1.9.0.
+Verified against Pi 1.10.0.
 
 From the repository root:
 

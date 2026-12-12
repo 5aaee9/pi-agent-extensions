@@ -53,14 +53,13 @@ export function getThinkingLevelMap(
 ) {
   if (!reasoning) return undefined;
   if (api === "anthropic-messages") return { xhigh: "max", ...builtinThinkingLevelMap };
-  // Relayed Codex backends reject the "none" and "minimal" efforts with
-  // upstream 5xx errors, so clamp minimal to low. The Codex adapter omits the
-  // reasoning field entirely when thinking is off, while the plain Responses
-  // adapter requires off to be unselectable (null) to do the same.
-  const map =
-    api === "openai-codex-responses"
-      ? { off: "none", minimal: "low", xhigh: "xhigh" }
-      : { off: null, minimal: "low", xhigh: "xhigh" };
+  // Codex sends "none" for off, which models such as Astra reject.
+  // Keep off unavailable when Pi's catalog explicitly disables it.
+  const map = {
+    off: api === "openai-codex-responses" && builtinThinkingLevelMap?.off !== null ? "none" : null,
+    minimal: "low",
+    xhigh: "xhigh",
+  };
   if (!supportedThinkingLevels) return map;
 
   const supported = new Set(supportedThinkingLevels);

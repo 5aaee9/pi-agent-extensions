@@ -22,6 +22,8 @@ export function findInterruptedTurn(entries: readonly SessionEntry[]): Interrupt
     if (entry.type !== "message") continue;
 
     const message = entry.message;
+    // A model switch can leave a system prompt update between the failure and the retry marker.
+    if (message.role === "system") continue;
     if (message.role === "custom" && message.customType === CONTINUATION_TRIGGER_TYPE) continue;
     if (
       message.role !== "assistant" ||

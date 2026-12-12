@@ -23,8 +23,8 @@ import {
 import type { RpcClient } from "./pi.ts";
 import type { Terminal } from "./pty.ts";
 import { scenario } from "./scenario.ts";
-import { messagesOf } from "./servers.ts";
-import { PROBE_ARGS, ROOT_DIR } from "./world.ts";
+import { bodyOf, isChatRequest, messagesOf, rolesOf } from "./servers.ts";
+import { PROBE_ARGS, PROBE_MODEL, PROBE_MODEL_ALT, PROBE_PROVIDER, ROOT_DIR } from "./world.ts";
 
 const PROMPT = "Ask the questions";
 const CTRL_K = "\v";
@@ -228,6 +228,51 @@ scenario(
     await assertRefusalsFrom(client, 0);
     assert.equal(server.requests.length, before);
     assert.deepEqual(client.extensionErrors(), []);
+  },
+);
+
+scenario(
+  "switching models during a tool updates the prompt identity and keeps pi-ask guidance once",
+  PACKAGES,
+  async ({ world, probeServer, rpc }) => {
+    const toolCall = {
+      name: "bash",
+      arguments: JSON.stringify({ command: "until test -f switched; do sleep 0.05; done" }),
+    };
+    const server = await probeServer((request) =>
+      rolesOf(request).includes("tool") ? { text: FINISHED } : { toolCall },
+    );
+    const client = rpc(["--no-session", ...PROBE_ARGS]);
+    const started = client.next(
+      (event) => event["type"] === "tool_execution_start",
+      "the bash tool to start",
+    );
+    const settled = client.prompt("run the tool");
+    await started;
+    const switched = await client.send({
+      type: "set_model",
+      provider: PROBE_PROVIDER,
+      modelId: PROBE_MODEL_ALT,
+    });
+    writeFileSync(join(world.cwd, "switched"), "");
+    await settled;
+    assert.equal(switched["success"], true, JSON.stringify(switched));
+
+    const requests = server.requests.filter(isChatRequest);
+    assert.deepEqual(
+      requests.map((request) => bodyOf(request)["model"]),
+      [PROBE_MODEL, PROBE_MODEL_ALT],
+    );
+    for (const request of requests) {
+      const prompt = [sentText(request, "system"), sentText(request, "developer")].join("\n");
+      const guidance = prompt.match(
+        /@indexyz\/pi-ask settings or keymaps, first read .*\/docs\/configuration\.md/gu,
+      );
+      assert.equal(guidance?.length, 1);
+      const identities = [...prompt.matchAll(/powered by the model (?<model>\S+)/gu)];
+      assert.equal(identities.length, 1);
+      assert.equal(identities[0]?.groups?.["model"], bodyOf(request)["model"]);
+    }
   },
 );
 
