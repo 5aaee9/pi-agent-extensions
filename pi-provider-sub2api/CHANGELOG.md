@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.6
+
+### Patch Changes
+
+- Improve runtime performance across streaming compaction, request hooks, model caching, and footer rendering by streaming SSE compaction responses without full-body buffering, precompiling prompt-replacement patterns, eliminating redundant per-turn cloning and deep-equality work, and removing unused billing/quota parsing overhead.
+
 ## 0.8.5
 
 ### Patch Changes

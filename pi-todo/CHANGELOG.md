@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+### Patch Changes
+
+- Speed up session branch replay with compiled schema validation and clear-point skipping, replace repeated task scans with single-pass overlay and `/todos` formatting, use O(V+E) dependency cycle checks, and remove the startup pre-warm timer.
+
 ## 0.1.1
 
 ### Patch Changes

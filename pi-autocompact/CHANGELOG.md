@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4
+
+### Patch Changes
+
+- Reduce hot-path overhead on turn boundaries and idle input by skipping context-usage scans when no threshold applies, reading user and project settings concurrently, and avoiding unnecessary allocations during compaction planning and limit resolution.
+
 ## 0.3.3
 
 ### Patch Changes

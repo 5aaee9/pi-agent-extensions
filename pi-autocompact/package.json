@@ -1,6 +1,6 @@
 {
   "name": "@indexyz/pi-autocompact",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Set automatic compaction thresholds per model, with provider and global caps, via /autocompact",
   "keywords": [
     "compaction",
