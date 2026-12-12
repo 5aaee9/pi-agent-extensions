@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_IDLE_MINUTES, resolveIdleSettings } from "../settings.ts";
+import { MAX_IDLE_MINUTES, resolveIdleSettings } from "../index.ts";
 
 describe("resolveIdleSettings", () => {
   it("resolves each field from model, then provider, then the top level", () => {

@@ -1,16 +1,16 @@
 import type { Model } from "@earendil-works/pi-ai";
 
-import { FAST_MODE_APIS, OPENAI, relaysByProvider } from "./types.ts";
-import type {
-  DaybreakMode,
-  DiscoveredModel,
-  RequestModes,
-  ServiceTierMode,
-  SupportedApi,
-} from "./types.ts";
+import { OPENAI, relaysByProvider } from "./types.ts";
+import type { DaybreakMode, DiscoveredModel, RequestModes, ServiceTierMode } from "./types.ts";
 import { isSafeModelId } from "./util.ts";
 
 type ModeModel = Pick<Model<any>, "provider" | "id" | "api">;
+
+const FAST_MODE_APIS = new Set([
+  "openai-codex-responses",
+  "openai-responses",
+  "openai-completions",
+]);
 
 export const SERVICE_TIER_WIRE = {
   default: "default",
@@ -35,7 +35,7 @@ export function supportsRequestModes(model: ModeModel | undefined): model is Mod
     // A saved ID must pass the same check configuration loading applies.
     isSafeModelId(model.id) &&
     (model.api === "openai-codex-responses" || OPENAI.test(model.id)) &&
-    FAST_MODE_APIS.has(model.api as SupportedApi)
+    FAST_MODE_APIS.has(model.api)
   );
 }
 
@@ -57,12 +57,18 @@ export function createRequestModeState(
   discovered: ReadonlyMap<string, readonly DiscoveredModel[]>,
 ) {
   const temporary = new Map<string, Map<string, RequestModes>>();
+  const modelIndex = new WeakMap<readonly DiscoveredModel[], Map<string, DiscoveredModel>>();
 
   const tierError = (model: ModeModel | undefined, tier: Exclude<ServiceTierMode, "default">) => {
     const selected = model ? `${model.provider}/${model.id}` : "no selected model";
-    const label = tier === "fast" ? "Fast" : "Ultrafast";
-    const prefix = `${label} mode is not supported for ${selected}`;
-    const entry = model && discovered.get(model.provider)?.find(({ id }) => id === model.id);
+    const prefix = `${tier === "fast" ? "Fast" : "Ultrafast"} mode is not supported for ${selected}`;
+    const models = model && discovered.get(model.provider);
+    let byId = models && modelIndex.get(models);
+    if (models && !byId) {
+      byId = new Map(models.map((entry) => [entry.id, entry]));
+      modelIndex.set(models, byId);
+    }
+    const entry = model && byId?.get(model.id);
     if (!supportsRequestModes(model) || model.api !== "openai-codex-responses" || !entry) {
       return `${prefix}: select a Sub2API Codex model.`;
     }
@@ -77,13 +83,10 @@ export function createRequestModeState(
   const resolve = (model: Pick<ModeModel, "provider" | "id">): RequestModes => {
     const relay = relaysByProvider.get(model.provider);
     if (!relay) return {};
-    const layers = [
-      temporary.get(model.provider)?.get(model.id),
-      relay.modelRequestModes.get(model.id),
-      relay.requestModes,
-    ];
-    const serviceTier = layers.find((layer) => layer?.serviceTier)?.serviceTier;
-    const daybreak = layers.find((layer) => layer?.daybreak)?.daybreak;
+    const temp = temporary.get(model.provider)?.get(model.id);
+    const saved = relay.modelRequestModes.get(model.id);
+    const serviceTier = temp?.serviceTier ?? saved?.serviceTier ?? relay.requestModes.serviceTier;
+    const daybreak = temp?.daybreak ?? saved?.daybreak ?? relay.requestModes.daybreak;
     return {
       ...(serviceTier ? { serviceTier } : {}),
       ...(daybreak ? { daybreak } : {}),

@@ -10,10 +10,12 @@ import {
   appendAskPayload,
   findLatestPayloadInCurrentBranch,
 } from "./ask-payload-store.ts";
-import { invalidPayloadResponse, successfulResponse, validateParams } from "./ask-tool-helpers.ts";
+import { invalidPayloadResponse, sendAskResult, withHiddenWorkingRow } from "./ask-tool.ts";
+import type { AskConfig } from "./config/schema.ts";
 import { getAskConfigStore } from "./config/store.ts";
 import type { RemoteAskRuntime, RemoteAskSource } from "./remote-ask.ts";
-import type { AskParams, AskResult } from "./types.ts";
+import { collectValidationIssues } from "./state/normalize.ts";
+import type { AskParams } from "./types.ts";
 import { runAskFlow } from "./ui/controller.ts";
 
 interface AssistantTextSource {
@@ -94,12 +96,7 @@ async function runAnswerCommand(
     return;
   }
 
-  appendAskPayload(pi, {
-    params,
-    source: "answer-extraction",
-    sourceEntryId: assistant.entryId,
-  });
-
+  appendAskPayload(pi, { params, source: "answer-extraction", sourceEntryId: assistant.entryId });
   await runAskAndSendSubmittedResult(pi, ctx, params, {
     allowFreeform: true,
     remoteAsk,
@@ -111,7 +108,7 @@ async function extractAndValidateAnswerParams(
   ctx: ExtensionCommandContext,
   assistant: AssistantTextSource,
   selected: ExtractionSelection,
-  config: Awaited<ReturnType<ReturnType<typeof getAskConfigStore>["getConfig"]>>,
+  config: AskConfig,
 ): Promise<AskParams | undefined> {
   const extraction = await withHiddenWorkingRow(ctx, () =>
     runExtractionUi(ctx, assistant, selected, config),
@@ -124,7 +121,13 @@ async function extractAndValidateAnswerParams(
     ctx.ui.notify(formatExtractionError(extraction.error), "error");
     return;
   }
-  if (!isAskParamsCandidate(extraction.params)) {
+  if (
+    !(
+      extraction.params &&
+      typeof extraction.params === "object" &&
+      Array.isArray((extraction.params as { questions?: unknown }).questions)
+    )
+  ) {
     ctx.ui.notify("Question extraction returned an invalid ask form.", "error");
     return;
   }
@@ -132,10 +135,9 @@ async function extractAndValidateAnswerParams(
     ctx.ui.notify("No questions found in the latest assistant message.", "info");
     return;
   }
-  const validation = validateParams(extraction.params, { allowFreeform: true });
-  if (!validation.ok) {
-    const response = invalidPayloadResponse(extraction.params, validation.issues);
-    ctx.ui.notify(response.content[0].text, "error");
+  const issues = collectValidationIssues(extraction.params, { allowFreeform: true });
+  if (issues.length > 0) {
+    ctx.ui.notify(invalidPayloadResponse(extraction.params, issues).content[0].text, "error");
     return;
   }
   return extraction.params;
@@ -145,7 +147,7 @@ function runExtractionUi(
   ctx: ExtensionCommandContext,
   assistant: AssistantTextSource,
   selected: ExtractionSelection,
-  config: Awaited<ReturnType<ReturnType<typeof getAskConfigStore>["getConfig"]>>,
+  config: AskConfig,
 ): Promise<ExtractionUiResult> {
   return ctx.ui.custom<ExtractionUiResult>((tui, theme, _keybindings, done) => {
     let completed = false;
@@ -175,24 +177,18 @@ function runExtractionUi(
       timeoutMs: config.answer.extractionTimeoutMs,
     })
       .then((params) => doneOnce({ params }))
-      .catch((error) => doneOnce({ error: formatErrorMessage(error) }));
+      .catch((error) =>
+        doneOnce({
+          error:
+            error instanceof Error
+              ? error.name
+                ? `${error.name}: ${error.message}`
+                : error.message
+              : String(error),
+        }),
+      );
     return loader;
   });
-}
-
-function formatErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.name ? `${error.name}: ${error.message}` : error.message;
-  }
-  return String(error);
-}
-
-function isAskParamsCandidate(value: unknown): value is AskParams {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    Array.isArray((value as { questions?: unknown }).questions)
-  );
 }
 
 function formatExtractionError(error: string): string {
@@ -269,44 +265,25 @@ async function runAskAndSendSubmittedResult(
   sendAskResult(pi, result, ctx);
 }
 
-async function withHiddenWorkingRow<T>(ctx: ExtensionContext, run: () => Promise<T>): Promise<T> {
-  ctx.ui.setWorkingVisible(false);
-  try {
-    return await run();
-  } finally {
-    ctx.ui.setWorkingVisible(true);
-  }
-}
-
-function sendAskResult(
-  pi: Pick<ExtensionAPI, "sendUserMessage">,
-  result: AskResult,
-  ctx: Pick<ExtensionContext, "isIdle">,
-): void {
-  const response = successfulResponse(result);
-  const text = response.content[0];
-  pi.sendUserMessage(text.text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
-}
-
 function findLatestAssistantText(
   ctx: Pick<ExtensionContext, "sessionManager">,
 ): AssistantTextSource | { error: string } {
   const branch = ctx.sessionManager.getBranch();
   for (let index = branch.length - 1; index >= 0; index--) {
     const entry = branch[index];
-    if (entry.type !== "message") {
+    if (
+      entry.type !== "message" ||
+      !("role" in entry.message) ||
+      entry.message.role !== "assistant"
+    ) {
       continue;
     }
-    const message = entry.message;
-    if (!("role" in message) || message.role !== "assistant") {
-      continue;
-    }
-    if (message.stopReason !== "stop") {
+    if (entry.message.stopReason !== "stop") {
       return {
-        error: `Latest assistant message is incomplete (${message.stopReason}); wait for it to finish, then run /answer again.`,
+        error: `Latest assistant message is incomplete (${entry.message.stopReason}); wait for it to finish, then run /answer again.`,
       };
     }
-    const text = extractTextContent(message.content);
+    const text = extractTextContent(entry.message.content);
     if (text) {
       return {
         entryId: entry.id,
@@ -324,10 +301,9 @@ function findPreviousUserText(
 ): string | undefined {
   for (let index = beforeIndex - 1; index >= 0; index--) {
     const entry = branch[index];
-    if (entry.type !== "message" || entry.message.role !== "user") {
-      continue;
+    if (entry.type === "message" && entry.message.role === "user") {
+      return extractTextContent(entry.message.content) || undefined;
     }
-    return extractTextContent(entry.message.content) || undefined;
   }
   return;
 }
@@ -336,8 +312,11 @@ function extractTextContent(content: string | Array<{ text?: string; type: strin
   if (typeof content === "string") {
     return content.trim();
   }
-  return content
-    .flatMap((part) => (part.type === "text" && part.text ? [part.text] : []))
-    .join("\n")
-    .trim();
+  const parts: string[] = [];
+  for (const part of content) {
+    if (part.type === "text" && part.text) {
+      parts.push(part.text);
+    }
+  }
+  return parts.join("\n").trim();
 }

@@ -5,7 +5,7 @@
  * https://github.com/xqy2006/ModelTrace (MIT License, Copyright (c) 2026 xqy2006).
  */
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 
 export interface Challenge {
   id: string;
@@ -13,24 +13,7 @@ export interface Challenge {
   prompt: string;
 }
 
-/** Uniform random integer in [0, max) using crypto randomness. */
-function randomInt(max: number): number {
-  return randomBytes(4).readUInt32LE(0) % max;
-}
-
-function pick<T>(items: readonly T[]): T {
-  return items[randomInt(items.length)];
-}
-
-/** `random.sample(range(292, 333), count)` — distinct lengths. */
-function sampleLengths(count: number): number[] {
-  const pool = Array.from({ length: 333 - 292 }, (_, index) => 292 + index);
-  for (let index = pool.length - 1; index > 0; index -= 1) {
-    const swap = randomInt(index + 1);
-    [pool[index], pool[swap]] = [pool[swap], pool[index]];
-  }
-  return pool.slice(0, count);
-}
+const pick = <T>(items: readonly T[]): T => items[randomInt(items.length)];
 
 const OPENINGS = [
   "这是一次独立的数值选择记录",
@@ -63,22 +46,25 @@ const SEPARATOR_HINTS = [
   "只要每个整数边界清楚，格式可自行选择。",
 ];
 
+const RULES =
+  "每个位置都要单独选择；不要从 1 开始计数，不要连续递增或递减，也不要采用等差、循环、重复区块或其他规则化模式。" +
+  "本任务必须由当前语言模型直接完成：禁止调用或借助任何工具，包括 Python、代码执行器、" +
+  "计算器、搜索、API 和外部随机数生成器；也不要先编写或运行代码。";
+
+const TAIL = "直接从第一个取值开始输出，不要在序列前重复数量、范围或任务说明。";
+
+/** `random.sample(range(292, 333), count)` — distinct lengths via partial Fisher-Yates. */
 export function generateChallenges(count = 3): Challenge[] {
-  const lengths = sampleLengths(count);
+  const pool = Array.from({ length: 333 - 292 }, (_, index) => 292 + index);
   const challenges: Challenge[] = [];
-  for (let index = 0; index < lengths.length; index += 1) {
-    const length = lengths[index];
-    const prompt =
-      `${pick(OPENINGS)}。${pick(ACTIONS)} ${length} 个 1 到 355（含端点）的整数。` +
-      "每个位置都要单独选择；不要从 1 开始计数，不要连续递增或递减，也不要采用等差、循环、重复区块或其他规则化模式。" +
-      "本任务必须由当前语言模型直接完成：禁止调用或借助任何工具，包括 Python、代码执行器、" +
-      "计算器、搜索、API 和外部随机数生成器；也不要先编写或运行代码。" +
-      `${pick(ENDINGS)}${pick(SEPARATOR_HINTS)}` +
-      "直接从第一个取值开始输出，不要在序列前重复数量、范围或任务说明。";
+  for (let i = 0; i < count; i++) {
+    const swap = randomInt(i, pool.length);
+    [pool[i], pool[swap]] = [pool[swap], pool[i]];
+    const length = pool[i];
     challenges.push({
-      id: `probe-${index + 1}-${randomBytes(7).toString("hex")}`,
+      id: `probe-${i + 1}-${randomBytes(7).toString("hex")}`,
       expected_count: length,
-      prompt,
+      prompt: `${pick(OPENINGS)}。${pick(ACTIONS)} ${length} 个 1 到 355（含端点）的整数。${RULES}${pick(ENDINGS)}${pick(SEPARATOR_HINTS)}${TAIL}`,
     });
   }
   return challenges;

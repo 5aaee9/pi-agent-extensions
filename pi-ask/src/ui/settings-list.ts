@@ -1,12 +1,9 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { DEFAULT_ASK_CONFIG, normalizeAskConfig } from "../config/defaults.ts";
 import type { AskConfig } from "../config/schema.ts";
-import type { AskConfigNotice } from "../config/store.ts";
-import {
-  getAskContextBindings,
-  matchesBinding,
-  renderSettingsFooterKeymaps,
-} from "../constants/keymaps.ts";
+import { type AskConfigNotice, getAskConfigPath, getAskConfigStore } from "../config/store.ts";
+import { matchesKeys, renderSettingsFooterKeymaps } from "../constants/keymaps.ts";
 
 interface Theme {
   bg(color: string, text: string): string;
@@ -29,27 +26,26 @@ interface AskSettingsListOptions {
 const DESCRIPTION_LINE_COUNT = 3;
 const COMPACT_WIDTH = 40;
 const RESET_CONFIRMATION_MS = 2000;
+const SETTING_PREFIX_WIDTH = 2;
 
 type SettingSection = "Actions" | "Defaults for future asks" | "Live settings";
 type ToggleSettingKey = keyof AskConfig["behaviour"] | "notifications.enabled";
 
-interface BaseSetting {
-  description: string;
-  label: string;
-  section: SettingSection;
-}
-
-interface ActionSetting extends BaseSetting {
-  key: "resetConfig";
-  type: "action";
-}
-
-interface ToggleSetting extends BaseSetting {
-  key: ToggleSettingKey;
-  type: "toggle";
-}
-
-type Setting = ActionSetting | ToggleSetting;
+type Setting =
+  | {
+      description: string;
+      key: "resetConfig";
+      label: string;
+      section: SettingSection;
+      type: "action";
+    }
+  | {
+      description: string;
+      key: ToggleSettingKey;
+      label: string;
+      section: SettingSection;
+      type: "toggle";
+    };
 
 const SETTINGS = [
   {
@@ -107,7 +103,35 @@ const SETTINGS = [
   },
 ] as const satisfies readonly Setting[];
 
-type SettingKey = ToggleSettingKey;
+export async function showAskSettings(ctx: Pick<ExtensionContext, "mode" | "ui">): Promise<void> {
+  if (ctx.mode !== "tui") {
+    ctx.ui.notify("/ask-settings requires interactive TUI mode.", "error");
+    return;
+  }
+  const store = getAskConfigStore();
+  const { config, notice } = await store.ensureLoaded();
+  return ctx.ui.custom<void>(
+    (tui, theme, _keybindings, done) =>
+      new AskSettingsList(theme, {
+        configPath: getAskConfigPath(),
+        notice,
+        onClose: () => done(),
+        onSave: (nextConfig) => store.save(nextConfig),
+        savedConfig: config,
+        tui,
+      }),
+    {
+      overlay: true,
+      overlayOptions: {
+        anchor: "center",
+        margin: 1,
+        maxHeight: "90%",
+        minWidth: 26,
+        width: 72,
+      },
+    },
+  );
+}
 
 export class AskSettingsList {
   private closed = false;
@@ -133,68 +157,107 @@ export class AskSettingsList {
   }
 
   handleInput(data: string): void {
-    const bindings = getAskContextBindings(this.config, "settingsModal");
-    if (matchesBinding(data, bindings.close)) {
+    const bindings = this.config.keymaps.settingsModal;
+    if (matchesKeys(data, bindings.close)) {
       this.close();
       return;
     }
-    if (matchesBinding(data, bindings.previousOption)) {
+    if (matchesKeys(data, bindings.previousOption)) {
       this.moveFocus(-1);
       return;
     }
-    if (matchesBinding(data, bindings.nextOption)) {
+    if (matchesKeys(data, bindings.nextOption)) {
       this.moveFocus(1);
       return;
     }
-    if (matchesBinding(data, bindings.toggle)) {
+    if (matchesKeys(data, bindings.toggle)) {
       this.activateSelectedSetting();
     }
   }
 
   render(width: number): string[] {
     const innerWidth = Math.max(24, width - 2);
+    const border = this.theme.fg("muted", "│");
+    const horizontal = "─".repeat(innerWidth);
+    const frameLine = (content: string) =>
+      `${border}${truncateToWidth(content, innerWidth, "…", true)}${border}`;
+    const emptyLine = `${border}${" ".repeat(innerWidth)}${border}`;
+    const appendWrapped = (content: string, centered = false) => {
+      for (const wrapped of wrapTextWithAnsi(content, innerWidth - 2)) {
+        lines.push(frameLine(centered ? center(wrapped, innerWidth) : ` ${wrapped}`));
+      }
+    };
+
     const lines = [
-      this.topBorder(innerWidth),
-      this.line(center(this.theme.fg("accent", "@indexyz/pi-ask"), innerWidth), innerWidth),
-      this.line("", innerWidth),
+      this.theme.fg("muted", `╭${horizontal}╮`),
+      frameLine(center(this.theme.fg("accent", "@indexyz/pi-ask"), innerWidth)),
+      emptyLine,
     ];
 
-    this.appendWrapped(
-      lines,
+    appendWrapped(
       this.theme.fg(
         "muted",
         "Edit this config file to customize keymaps, notifications, and extraction settings:",
       ),
-      innerWidth,
     );
-    this.appendWrapped(lines, this.theme.fg("accent", this.configPath), innerWidth, {
-      center: true,
-    });
+    appendWrapped(this.theme.fg("accent", this.configPath), true);
+    lines.push(emptyLine);
 
-    lines.push(this.line("", innerWidth));
     let previousSection: string | undefined;
-    for (const [index, setting] of SETTINGS.entries()) {
+    for (let index = 0; index < SETTINGS.length; index++) {
+      const setting = SETTINGS[index];
       if (setting.section !== previousSection) {
         if (previousSection) {
-          lines.push(this.line("", innerWidth));
+          lines.push(emptyLine);
         }
-        lines.push(this.line(this.theme.fg("accent", ` ${setting.section}`), innerWidth));
+        lines.push(frameLine(this.theme.fg("accent", ` ${setting.section}`)));
         previousSection = setting.section;
       }
       for (const settingLine of this.renderSetting(setting, index, innerWidth)) {
-        lines.push(this.line(settingLine, innerWidth));
+        lines.push(frameLine(settingLine));
       }
       if (innerWidth < COMPACT_WIDTH && index < SETTINGS.length - 1) {
-        lines.push(this.line("", innerWidth));
+        lines.push(emptyLine);
       }
     }
 
-    this.appendSelectedDescription(lines, innerWidth);
-    this.appendNotice(lines, innerWidth);
+    const selectedSetting = SETTINGS[this.focusIndex];
+    if (selectedSetting) {
+      lines.push(emptyLine);
+      const descriptionLines = wrapTextWithAnsi(
+        this.theme.fg("muted", selectedSetting.description),
+        innerWidth - 2,
+      ).slice(0, DESCRIPTION_LINE_COUNT);
+      for (const line of descriptionLines) {
+        lines.push(frameLine(` ${line}`));
+      }
+      for (let index = descriptionLines.length; index < DESCRIPTION_LINE_COUNT; index++) {
+        lines.push(emptyLine);
+      }
+    }
 
-    lines.push(this.line("", innerWidth));
-    this.appendFooter(lines, innerWidth);
-    lines.push(this.bottomBorder(innerWidth));
+    if (this.notice) {
+      lines.push(emptyLine);
+      appendWrapped(
+        this.theme.fg(this.notice.kind === "success" ? "accent" : "warning", this.notice.text),
+      );
+    }
+    if (this.error) {
+      lines.push(emptyLine);
+      appendWrapped(this.theme.fg("error", this.error));
+    }
+
+    lines.push(emptyLine);
+    const footer = renderSettingsFooterKeymaps(this.config);
+    if (innerWidth < COMPACT_WIDTH) {
+      for (const line of wrapTextWithAnsi(footer, innerWidth - 2)) {
+        lines.push(frameLine(this.theme.fg("dim", ` ${line}`)));
+      }
+    } else {
+      appendWrapped(this.theme.fg("dim", footer));
+    }
+
+    lines.push(this.theme.fg("muted", `╰${horizontal}╯`));
     return lines.map((line) => truncateToWidth(line, width));
   }
 
@@ -206,103 +269,38 @@ export class AskSettingsList {
     this.close();
   }
 
-  private appendFooter(lines: string[], innerWidth: number): void {
-    if (innerWidth < COMPACT_WIDTH) {
-      const footer = renderSettingsFooterKeymaps(this.config);
-      for (const line of wrapTextWithAnsi(footer, innerWidth - 2)) {
-        lines.push(this.line(this.theme.fg("dim", ` ${line}`), innerWidth));
-      }
-      return;
-    }
-    this.appendWrapped(
-      lines,
-      this.theme.fg("dim", renderSettingsFooterKeymaps(this.config)),
-      innerWidth,
-    );
-  }
-
-  private appendSelectedDescription(lines: string[], innerWidth: number): void {
-    const selectedSetting = SETTINGS[this.focusIndex];
-    if (!selectedSetting) {
-      return;
-    }
-    lines.push(this.line("", innerWidth));
-    const descriptionLines = wrapTextWithAnsi(
-      this.theme.fg("muted", selectedSetting.description),
-      innerWidth - 2,
-    ).slice(0, DESCRIPTION_LINE_COUNT);
-    for (const line of descriptionLines) {
-      lines.push(this.line(` ${line}`, innerWidth));
-    }
-    for (let index = descriptionLines.length; index < DESCRIPTION_LINE_COUNT; index++) {
-      lines.push(this.line("", innerWidth));
-    }
-  }
-
-  private appendNotice(lines: string[], innerWidth: number): void {
-    if (this.notice) {
-      lines.push(this.line("", innerWidth));
-      this.appendWrapped(
-        lines,
-        this.theme.fg(this.notice.kind === "success" ? "accent" : "warning", this.notice.text),
-        innerWidth,
-      );
-    }
-    if (this.error) {
-      lines.push(this.line("", innerWidth));
-      this.appendWrapped(lines, this.theme.fg("error", this.error), innerWidth);
-    }
-  }
-
-  private appendWrapped(
-    lines: string[],
-    content: string,
-    innerWidth: number,
-    options: { center?: boolean } = {},
-  ): void {
-    for (const line of wrapTextWithAnsi(content, innerWidth - 2)) {
-      const contentLine = options.center ? center(line, innerWidth) : ` ${line}`;
-      lines.push(this.line(contentLine, innerWidth));
-    }
-  }
-
   private renderSetting(setting: Setting, index: number, innerWidth: number): string[] {
     const selected = index === this.focusIndex;
-    const prefix = selected ? this.theme.fg("accent", "❯ ") : "  ";
-    const continuationPrefix = "  ";
-    if (setting.type === "action") {
-      return [center(this.renderSettingValue(setting, selected), innerWidth)];
-    }
-    const value = this.renderSettingValue(setting, selected);
-    const valueWidth = visibleWidth(value);
-    const labelWidth = Math.max(1, innerWidth - visibleWidth(prefix) - valueWidth - 2);
-    const labelLines = wrapTextWithAnsi(setting.label, labelWidth);
-    const firstLabelLine = labelLines[0] ?? "";
-    const gap = " ".repeat(Math.max(1, labelWidth - visibleWidth(firstLabelLine) + 1));
-    const firstLine = `${prefix}${firstLabelLine}${gap}${value}`;
-    const continuationLines = labelLines.slice(1).map((line) => `${continuationPrefix}${line}`);
-    return [firstLine, ...continuationLines];
-  }
-
-  private renderSettingValue(setting: Setting, selected: boolean): string {
-    if (setting.type === "action") {
-      return this.renderValue(
-        this.isResetConfirmationActive() ? "confirm reset" : "reset all",
-        selected,
-      );
-    }
-    return this.renderValue(this.getSettingValue(setting.key), selected);
-  }
-
-  private renderValue(value: boolean | string, selected: boolean): string {
-    const valueText = formatSettingValue(value);
+    const valueText =
+      setting.type === "action"
+        ? Date.now() <= this.resetConfirmUntil
+          ? "confirm reset"
+          : "reset all"
+        : this.getSettingValue(setting.key)
+          ? "on"
+          : "off";
     const styledValue = selected
       ? this.theme.bg("selectedBg", this.theme.fg("accent", valueText))
       : this.theme.fg("muted", valueText);
-    return `${this.theme.fg("dim", "[")}${styledValue}${this.theme.fg("dim", "]")}`;
+    const value = `${this.theme.fg("dim", "[")}${styledValue}${this.theme.fg("dim", "]")}`;
+
+    if (setting.type === "action") {
+      return [center(value, innerWidth)];
+    }
+
+    const prefix = selected ? this.theme.fg("accent", "❯ ") : "  ";
+    const labelWidth = Math.max(1, innerWidth - SETTING_PREFIX_WIDTH - visibleWidth(value) - 2);
+    const labelLines = wrapTextWithAnsi(setting.label, labelWidth);
+    const firstLabelLine = labelLines[0] ?? "";
+    const gap = " ".repeat(Math.max(1, labelWidth - visibleWidth(firstLabelLine) + 1));
+    const rendered = [`${prefix}${firstLabelLine}${gap}${value}`];
+    for (let lineIndex = 1; lineIndex < labelLines.length; lineIndex++) {
+      rendered.push(`  ${labelLines[lineIndex]}`);
+    }
+    return rendered;
   }
 
-  private getSettingValue(key: SettingKey): boolean {
+  private getSettingValue(key: ToggleSettingKey): boolean {
     return key === "notifications.enabled"
       ? this.config.notifications.enabled
       : this.config.behaviour[key];
@@ -320,46 +318,23 @@ export class AskSettingsList {
       return;
     }
     if (setting.type === "action") {
-      this.resetConfigWithConfirmation();
+      if (Date.now() > this.resetConfirmUntil) {
+        this.resetConfirmUntil = Date.now() + RESET_CONFIRMATION_MS;
+        this.tui.requestRender();
+        return;
+      }
+      this.resetConfirmUntil = 0;
+      this.saveConfig(normalizeAskConfig(DEFAULT_ASK_CONFIG));
       return;
     }
     this.resetConfirmUntil = 0;
-    this.saveSetting(setting.key, !this.getSettingValue(setting.key));
-    this.tui.requestRender();
-  }
-
-  private resetConfigWithConfirmation(): void {
-    if (!this.isResetConfirmationActive()) {
-      this.resetConfirmUntil = Date.now() + RESET_CONFIRMATION_MS;
-      this.tui.requestRender();
-      return;
-    }
-    this.resetConfirmUntil = 0;
-    this.saveConfig(normalizeAskConfig(DEFAULT_ASK_CONFIG));
-  }
-
-  private isResetConfirmationActive(): boolean {
-    return Date.now() <= this.resetConfirmUntil;
-  }
-
-  private saveSetting(key: SettingKey, enabled: boolean): void {
-    const nextConfig =
-      key === "notifications.enabled"
-        ? {
-            ...this.config,
-            notifications: {
-              ...this.config.notifications,
-              enabled,
-            },
-          }
-        : {
-            ...this.config,
-            behaviour: {
-              ...this.config.behaviour,
-              [key]: enabled,
-            },
-          };
+    const enabled = !this.getSettingValue(setting.key);
+    const nextConfig: AskConfig =
+      setting.key === "notifications.enabled"
+        ? { ...this.config, notifications: { ...this.config.notifications, enabled } }
+        : { ...this.config, behaviour: { ...this.config.behaviour, [setting.key]: enabled } };
     this.saveConfig(nextConfig);
+    this.tui.requestRender();
   }
 
   private saveConfig(nextConfig: AskConfig): void {
@@ -379,19 +354,6 @@ export class AskSettingsList {
       });
   }
 
-  private topBorder(innerWidth: number): string {
-    return this.theme.fg("muted", `╭${"─".repeat(innerWidth)}╮`);
-  }
-
-  private bottomBorder(innerWidth: number): string {
-    return this.theme.fg("muted", `╰${"─".repeat(innerWidth)}╯`);
-  }
-
-  private line(content: string, innerWidth: number): string {
-    const clipped = truncateToWidth(content, innerWidth, "…");
-    return `${this.theme.fg("muted", "│")}${padToWidth(clipped, innerWidth)}${this.theme.fg("muted", "│")}`;
-  }
-
   private close(): void {
     if (this.closed) {
       return;
@@ -401,20 +363,8 @@ export class AskSettingsList {
   }
 }
 
-function formatSettingValue(value: boolean | string): string {
-  if (typeof value === "string") {
-    return value;
-  }
-  return value ? "on" : "off";
-}
-
 function center(text: string, width: number): string {
   const padding = Math.max(0, width - visibleWidth(text));
   const left = Math.floor(padding / 2);
-  const right = padding - left;
-  return `${" ".repeat(left)}${text}${" ".repeat(right)}`;
-}
-
-function padToWidth(text: string, width: number): string {
-  return `${text}${" ".repeat(Math.max(0, width - visibleWidth(text)))}`;
+  return `${" ".repeat(left)}${text}${" ".repeat(padding - left)}`;
 }

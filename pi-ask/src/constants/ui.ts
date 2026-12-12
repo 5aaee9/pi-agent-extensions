@@ -1,3 +1,5 @@
+export const SUBMIT_CHOICES = ["Submit", "Elaborate", "Cancel"] as const;
+
 export const UI_DIMENSIONS = {
   boxMinWidth: 10,
   callLabelTruncateWidth: 50,

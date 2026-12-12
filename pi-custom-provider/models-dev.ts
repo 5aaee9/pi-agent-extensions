@@ -1,55 +1,46 @@
 import { trimModelsDevCatalog } from "./cache.ts";
-import { pickCost } from "./model-metadata.ts";
+import { inputTypesFromModalities, pickCost } from "./model-metadata.ts";
 import {
   extractThinkingValues,
   mapThinkingLevels,
   thinkingFromSuffix,
   variantKey,
 } from "./thinking.ts";
-import { MAX_MODELS_DEV_RESPONSE_BYTES } from "./types.ts";
 import type {
   CacheDocument,
+  CostFields,
   DiscoveredModel,
   JsonRecord,
   ModelsDevCatalog,
   ModelsDevOptions,
   ProviderDefinition,
-  SupportedApi,
 } from "./types.ts";
-import { asRecord, fetchJson, firstPositiveInteger, sanitizeDisplayString } from "./util.ts";
+import { asRecord, fetchJson, hasKeys, sanitizeDisplayString, toPositiveInteger } from "./util.ts";
 
-interface ModelsDevLookupCandidate {
+const MAX_MODELS_DEV_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MERGE_RECORD_KEYS = ["cost", "limit", "modalities"] as const;
+const COST_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+
+interface LookupCandidate {
   fullId: string;
   modelId: string;
   providerHint?: string;
-  suffix: string | null;
 }
 
-function modelsDevLookupCandidates(id: string): ModelsDevLookupCandidate[] {
-  const candidates: ModelsDevLookupCandidate[] = [];
-  const seen = new Set<string>();
-  const add = (fullId: string, providerHint?: string) => {
-    const suffix = variantKey(fullId);
-    const normalized = suffix ? fullId.slice(0, -suffix.length - 1) : fullId;
-    const values = [normalized, fullId];
-    for (const value of values) {
-      const slash = value.indexOf("/");
-      const modelId = slash >= 0 ? value.slice(slash + 1) : value;
-      const hint = slash >= 0 ? value.slice(0, slash) : providerHint;
-      const key = `${hint ?? ""}:${value}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      candidates.push({ fullId: value, modelId, providerHint: hint, suffix });
-    }
-  };
-  add(id);
-  return candidates;
+interface CatalogEntry {
+  record: JsonRecord;
+  order: number;
 }
 
 /** Lowercased key -> value of the first key with that spelling, built once per record. */
 const lowercaseIndexes = new WeakMap<JsonRecord, Map<string, unknown>>();
+/** Flat lookup across every provider's `models` in catalog order, built lazily on first miss. */
+const globalProviderIndexes = new WeakMap<
+  JsonRecord,
+  { exact: Map<string, CatalogEntry>; lower: Map<string, CatalogEntry> }
+>();
 
-function lookupRecord(record: JsonRecord | undefined, id: string) {
+function lookupRecord(record: JsonRecord | undefined, id: string): JsonRecord | undefined {
   if (!record) return undefined;
   const exact = asRecord(record[id]);
   if (exact) return exact;
@@ -65,26 +56,54 @@ function lookupRecord(record: JsonRecord | undefined, id: string) {
   return asRecord(index.get(id.toLowerCase()));
 }
 
-const providerModelRecords = new WeakMap<JsonRecord, JsonRecord[]>();
-
-/** Every provider's `models` record in catalog order, computed once per catalog. */
-function allProviderModelRecords(providers: JsonRecord): JsonRecord[] {
-  let records = providerModelRecords.get(providers);
-  if (!records) {
-    records = Object.values(providers).flatMap((value) => {
-      const models = asRecord(asRecord(value)?.models);
-      return models ? [models] : [];
-    });
-    providerModelRecords.set(providers, records);
-  }
-  return records;
+function lookupCandidate(record: JsonRecord, candidate: LookupCandidate): JsonRecord | undefined {
+  return (
+    lookupRecord(record, candidate.fullId) ??
+    (candidate.modelId !== candidate.fullId ? lookupRecord(record, candidate.modelId) : undefined)
+  );
 }
 
-function mergeModelsDevRecords(base: JsonRecord | undefined, override: JsonRecord | undefined) {
+const earlierEntry = (current: CatalogEntry | undefined, next: CatalogEntry | undefined) =>
+  next && (!current || next.order < current.order) ? next : current;
+
+function lookupGlobalProvider(
+  providers: JsonRecord,
+  fullId: string,
+  modelId: string,
+): JsonRecord | undefined {
+  let index = globalProviderIndexes.get(providers);
+  if (!index) {
+    const exact = new Map<string, CatalogEntry>();
+    const lower = new Map<string, CatalogEntry>();
+    let order = 0;
+    for (const value of Object.values(providers)) {
+      const models = asRecord(asRecord(value)?.models);
+      if (!models) continue;
+      for (const [key, entry] of Object.entries(models)) {
+        const record = asRecord(entry);
+        if (!record) continue;
+        if (!exact.has(key)) exact.set(key, { record, order });
+        const lowerKey = key.toLowerCase();
+        if (!lower.has(lowerKey)) lower.set(lowerKey, { record, order });
+      }
+      order++;
+    }
+    index = { exact, lower };
+    globalProviderIndexes.set(providers, index);
+  }
+  // Tie-break precedence within the same provider matches `lookupCandidate`.
+  let best = earlierEntry(index.exact.get(fullId), index.lower.get(fullId.toLowerCase()));
+  if (modelId !== fullId) {
+    best = earlierEntry(best, index.exact.get(modelId));
+    best = earlierEntry(best, index.lower.get(modelId.toLowerCase()));
+  }
+  return best?.record;
+}
+
+function mergeModelsDevRecords(base: JsonRecord | undefined, override: JsonRecord): JsonRecord {
   if (!base) return override;
-  if (!override) return base;
   const result = { ...base, ...override };
-  for (const key of ["cost", "limit", "modalities"]) {
+  for (const key of MERGE_RECORD_KEYS) {
     const baseValue = asRecord(base[key]);
     const overrideValue = asRecord(override[key]);
     if (baseValue || overrideValue) result[key] = { ...baseValue, ...overrideValue };
@@ -96,94 +115,39 @@ function findModelsDevModel(
   provider: ProviderDefinition,
   catalog: ModelsDevCatalog,
   id: string,
+  suffix: string | null,
 ): JsonRecord | undefined {
-  const candidates = modelsDevLookupCandidates(id);
-  const providerIds = [
+  const candidates: LookupCandidate[] = (suffix ? [id.slice(0, -suffix.length - 1), id] : [id]).map(
+    (value) => {
+      const slash = value.indexOf("/");
+      return slash >= 0
+        ? { fullId: value, modelId: value.slice(slash + 1), providerHint: value.slice(0, slash) }
+        : { fullId: value, modelId: value };
+    },
+  );
+  const preferredRecords: JsonRecord[] = [];
+  for (const providerId of [
     provider.modelsDevProvider,
     provider.name,
     ...candidates.map((candidate) => candidate.providerHint),
-  ].filter(
-    (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
-  );
-  const providerRecords = providerIds.flatMap((providerId) => {
+  ]) {
+    if (!providerId) continue;
     const models = asRecord(lookupRecord(catalog.providers, providerId)?.models);
-    return models ? [models] : [];
-  });
-  const searchOrder = [...providerRecords, ...allProviderModelRecords(catalog.providers)];
+    if (models && !preferredRecords.includes(models)) preferredRecords.push(models);
+  }
+
   for (const candidate of candidates) {
-    for (const models of searchOrder) {
-      const found =
-        lookupRecord(models, candidate.fullId) ?? lookupRecord(models, candidate.modelId);
-      if (found) {
-        const modelOnly =
-          lookupRecord(catalog.models, candidate.fullId) ??
-          lookupRecord(catalog.models, candidate.modelId);
-        return mergeModelsDevRecords(modelOnly, found);
-      }
+    const modelOnly = lookupCandidate(catalog.models, candidate);
+    let found: JsonRecord | undefined;
+    for (const models of preferredRecords) {
+      found = lookupCandidate(models, candidate);
+      if (found) break;
     }
-    const modelOnly =
-      lookupRecord(catalog.models, candidate.fullId) ??
-      lookupRecord(catalog.models, candidate.modelId);
+    found ??= lookupGlobalProvider(catalog.providers, candidate.fullId, candidate.modelId);
+    if (found) return mergeModelsDevRecords(modelOnly, found);
     if (modelOnly) return modelOnly;
   }
   return undefined;
-}
-
-function modelsDevMetadata(
-  record: JsonRecord,
-  api: SupportedApi,
-  suffix: string | null,
-): Partial<DiscoveredModel> {
-  const limit = asRecord(record.limit);
-  const modalities = asRecord(record.modalities);
-  const reasoningOptions = Array.isArray(record.reasoning_options)
-    ? record.reasoning_options
-    : undefined;
-  const effortValues = reasoningOptions?.flatMap((option) => {
-    const entry = asRecord(option);
-    return entry?.type === "effort" ? extractThinkingValues(entry.values) : [];
-  });
-  const suffixThinking = thinkingFromSuffix(suffix);
-  const reasoningProvided =
-    typeof record.reasoning === "boolean" || reasoningOptions !== undefined || suffix !== null;
-  const reasoning =
-    typeof record.reasoning === "boolean"
-      ? record.reasoning
-      : reasoningOptions !== undefined || suffixThinking !== null;
-  const effectiveEffortValues =
-    effortValues && effortValues.length > 0
-      ? effortValues
-      : suffixThinking && suffixThinking !== "off"
-        ? [suffixThinking]
-        : undefined;
-  const thinkingLevelMap = mapThinkingLevels(api, reasoning, effectiveEffortValues);
-  const pickedCost = pickCost(record);
-  const inputModalities = Array.isArray(modalities?.input) ? modalities.input : undefined;
-  const input = inputModalities
-    ? inputModalities.some(
-        (value) =>
-          typeof value === "string" &&
-          ["image", "vision", "multimodal", "image_url"].some((name) => value.includes(name)),
-      )
-      ? (["text", "image"] as ("text" | "image")[])
-      : (["text"] as ("text" | "image")[])
-    : undefined;
-  const name = typeof record.name === "string" ? sanitizeDisplayString(record.name) : "";
-  return {
-    name: name || undefined,
-    nameProvided: Boolean(name),
-    reasoning,
-    reasoningProvided,
-    thinkingLevelMap,
-    thinkingLevelMapProvided: reasoningOptions !== undefined || suffix !== null,
-    input,
-    inputProvided: input !== undefined,
-    contextWindow: firstPositiveInteger(limit?.context),
-    maxTokens: firstPositiveInteger(limit?.output),
-    cost: pickedCost.cost,
-    costProvided: pickedCost.provided,
-    costFields: pickedCost.fields,
-  };
 }
 
 export function enrichWithModelsDev(
@@ -192,63 +156,101 @@ export function enrichWithModelsDev(
   catalog: ModelsDevCatalog,
 ): DiscoveredModel {
   if (!provider.useModelsDev) return model;
-  const record = findModelsDevModel(provider, catalog, model.id);
+  const suffix = variantKey(model.id);
+  const record = findModelsDevModel(provider, catalog, model.id, suffix);
   if (!record) return model;
-  const external = modelsDevMetadata(record, provider.api, variantKey(model.id));
+
+  const limit = asRecord(record.limit);
   const nameProvided = model.nameProvided ?? model.name !== model.id;
-  const upstreamCostFields = model.costFields ?? {
-    input: model.cost.input !== 0,
-    output: model.cost.output !== 0,
-    cacheRead: model.cost.cacheRead !== 0,
-    cacheWrite: model.cost.cacheWrite !== 0,
+  const externalName =
+    !nameProvided && typeof record.name === "string" ? sanitizeDisplayString(record.name) : "";
+
+  let { cost, costProvided } = model;
+  let costFields: CostFields = model.costFields ?? {
+    input: cost.input !== 0,
+    output: cost.output !== 0,
+    cacheRead: cost.cacheRead !== 0,
+    cacheWrite: cost.cacheWrite !== 0,
   };
-  const costFields = {
-    input: upstreamCostFields.input || external.costFields?.input === true,
-    output: upstreamCostFields.output || external.costFields?.output === true,
-    cacheRead: upstreamCostFields.cacheRead || external.costFields?.cacheRead === true,
-    cacheWrite: upstreamCostFields.cacheWrite || external.costFields?.cacheWrite === true,
-  };
+  if (COST_KEYS.some((key) => !costFields[key])) {
+    const externalCost = pickCost(record);
+    cost = { ...cost };
+    costFields = { ...costFields };
+    for (const key of COST_KEYS) {
+      if (!costFields[key]) {
+        cost[key] = externalCost.cost[key];
+        costFields[key] = externalCost.fields[key];
+      }
+    }
+    costProvided =
+      costFields.input || costFields.output || costFields.cacheRead || costFields.cacheWrite;
+  } else {
+    costProvided = true;
+  }
+
+  let { reasoning, reasoningProvided, thinkingLevelMap, thinkingLevelMapProvided } = model;
+  if (!reasoningProvided || !thinkingLevelMapProvided) {
+    const reasoningOptions = Array.isArray(record.reasoning_options)
+      ? record.reasoning_options
+      : undefined;
+    const suffixThinking = thinkingFromSuffix(suffix);
+    const externalReasoning =
+      typeof record.reasoning === "boolean"
+        ? record.reasoning
+        : reasoningOptions !== undefined || suffixThinking !== null;
+    if (!reasoningProvided) {
+      reasoning = externalReasoning;
+      reasoningProvided =
+        typeof record.reasoning === "boolean" || reasoningOptions !== undefined || suffix !== null;
+    }
+    if (!thinkingLevelMapProvided) {
+      const effortValues =
+        reasoningOptions?.flatMap((option) => {
+          const entry = asRecord(option);
+          return entry?.type === "effort" ? extractThinkingValues(entry.values) : [];
+        }) ?? [];
+      const effectiveEfforts =
+        effortValues.length > 0
+          ? effortValues
+          : suffixThinking && suffixThinking !== "off"
+            ? [suffixThinking]
+            : undefined;
+      thinkingLevelMap = mapThinkingLevels(externalReasoning, effectiveEfforts) ?? thinkingLevelMap;
+      thinkingLevelMapProvided = reasoningOptions !== undefined || suffix !== null;
+    }
+  }
+
+  let { input, inputProvided } = model;
+  if (!inputProvided) {
+    const modalities = asRecord(record.modalities)?.input;
+    if (Array.isArray(modalities)) {
+      input = inputTypesFromModalities(modalities);
+      inputProvided = true;
+    }
+  }
+
   return {
     ...model,
-    name: nameProvided ? model.name : (external.name ?? model.name),
-    nameProvided: nameProvided || external.nameProvided === true,
-    contextWindow: model.contextWindow ?? external.contextWindow,
-    maxTokens: model.maxTokens ?? external.maxTokens,
-    cost: {
-      input: upstreamCostFields.input
-        ? model.cost.input
-        : (external.cost?.input ?? model.cost.input),
-      output: upstreamCostFields.output
-        ? model.cost.output
-        : (external.cost?.output ?? model.cost.output),
-      cacheRead: upstreamCostFields.cacheRead
-        ? model.cost.cacheRead
-        : (external.cost?.cacheRead ?? model.cost.cacheRead),
-      cacheWrite: upstreamCostFields.cacheWrite
-        ? model.cost.cacheWrite
-        : (external.cost?.cacheWrite ?? model.cost.cacheWrite),
-    },
-    costProvided: Object.values(costFields).some(Boolean),
+    name: externalName || model.name,
+    nameProvided: nameProvided || externalName.length > 0,
+    contextWindow: model.contextWindow ?? toPositiveInteger(limit?.context),
+    maxTokens: model.maxTokens ?? toPositiveInteger(limit?.output),
+    cost,
+    costProvided,
     costFields,
-    reasoning: model.reasoningProvided ? model.reasoning : (external.reasoning ?? model.reasoning),
-    reasoningProvided: model.reasoningProvided || external.reasoningProvided === true,
-    thinkingLevelMap: model.thinkingLevelMapProvided
-      ? model.thinkingLevelMap
-      : (external.thinkingLevelMap ?? model.thinkingLevelMap),
-    thinkingLevelMapProvided:
-      model.thinkingLevelMapProvided || external.thinkingLevelMapProvided === true,
-    input: model.inputProvided ? model.input : (external.input ?? model.input),
-    inputProvided: model.inputProvided || external.inputProvided === true,
+    reasoning,
+    reasoningProvided,
+    thinkingLevelMap,
+    thinkingLevelMapProvided,
+    input,
+    inputProvided,
   };
 }
 
-export function emptyModelsDevCatalog(): ModelsDevCatalog {
-  return { providers: {}, models: {} };
-}
+export const emptyModelsDevCatalog = (): ModelsDevCatalog => ({ providers: {}, models: {} });
 
-function modelsDevCacheKey(options: ModelsDevOptions) {
-  return JSON.stringify({ apiURL: options.apiURL, modelsURL: options.modelsURL });
-}
+const modelsDevCacheKey = (options: ModelsDevOptions) =>
+  JSON.stringify({ apiURL: options.apiURL, modelsURL: options.modelsURL });
 
 /**
  * The cached catalog, if it is usable for these options, and whether it is past
@@ -264,7 +266,7 @@ export function cachedModelsDevCatalog(
     cached === undefined ||
     (cached.cacheKey !== undefined && cached.cacheKey !== modelsDevCacheKey(options)) ||
     !Number.isFinite(cached.fetchedAt) ||
-    (Object.keys(cached.providers).length === 0 && Object.keys(cached.models).length === 0)
+    (!hasKeys(cached.providers) && !hasKeys(cached.models))
   ) {
     return undefined;
   }
@@ -284,19 +286,10 @@ export async function loadModelsDevCatalog(
   if (!options.enabled) return emptyModelsDevCatalog();
   const usableCached = cachedModelsDevCatalog(options, cache);
   if (!forceRefresh && usableCached && !usableCached.expired) return usableCached.catalog;
+  const headers = { Accept: "application/json" };
   const [apiResult, modelsResult] = await Promise.allSettled([
-    fetchJson(
-      options.apiURL,
-      signal,
-      { Accept: "application/json" },
-      MAX_MODELS_DEV_RESPONSE_BYTES,
-    ),
-    fetchJson(
-      options.modelsURL,
-      signal,
-      { Accept: "application/json" },
-      MAX_MODELS_DEV_RESPONSE_BYTES,
-    ),
+    fetchJson(options.apiURL, signal, headers, MAX_MODELS_DEV_RESPONSE_BYTES),
+    fetchJson(options.modelsURL, signal, headers, MAX_MODELS_DEV_RESPONSE_BYTES),
   ]);
   const providers =
     apiResult.status === "fulfilled" ? asRecord(apiResult.value) : usableCached?.catalog.providers;
@@ -305,12 +298,12 @@ export async function loadModelsDevCatalog(
       ? asRecord(modelsResult.value)
       : usableCached?.catalog.models;
   if (!providers && !models) {
-    if (usableCached) {
-      console.warn("[custom-provider] models.dev refresh failed; using cached metadata");
-      return usableCached.catalog;
-    }
-    console.warn("[custom-provider] failed to fetch models.dev metadata");
-    return emptyModelsDevCatalog();
+    console.warn(
+      usableCached
+        ? "[custom-provider] models.dev refresh failed; using cached metadata"
+        : "[custom-provider] failed to fetch models.dev metadata",
+    );
+    return usableCached?.catalog ?? emptyModelsDevCatalog();
   }
 
   const catalog = trimModelsDevCatalog({ providers: providers ?? {}, models: models ?? {} });

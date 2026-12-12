@@ -21,7 +21,6 @@
     "directory": "pi-provider-sub2api"
   },
   "files": [
-    "codex-api.ts",
     "codex-compaction.ts",
     "codex-developer-role.ts",
     "config.ts",
@@ -41,7 +40,6 @@
     "types.ts",
     "util.ts",
     "xai.ts",
-    "xai-stream.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

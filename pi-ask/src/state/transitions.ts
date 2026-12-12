@@ -1,92 +1,96 @@
-import type { AskAction, AskState } from "../types.ts";
+import { clamp } from "../text.ts";
+import type {
+  AskDisplayOption,
+  AskParams,
+  AskQuestion,
+  AskQuestionType,
+  AskState,
+  AskStateAnswer,
+} from "../types.ts";
+import { normalizeQuestions, type ValidationOptions } from "./normalize.ts";
 import {
-  emptyAnswer,
-  isAnswerAnswered,
-  isAnswerEmpty,
-  saveCustomText,
-  saveOptionNote,
-  saveQuestionNote,
-  setCustomSelected,
-  setSingleSelection,
-  toggleSelection,
-} from "./answers.ts";
-import {
-  cancelFlow as cancelFlowBase,
-  createInitialState as createInitialStateBase,
-  dismissFlow as dismissFlowBase,
-  moveOption as moveOptionBase,
-  moveTab as moveTabBase,
-} from "./navigation.ts";
-import {
-  getAnswer,
   getCurrentOption,
   getCurrentQuestion,
   getQuestionById,
-  getRenderableOptions,
+  getRenderableOptionAt,
+  getRenderableOptionCount,
+  isAnswerAnswered,
+  isEditingView,
   isSubmitTab,
 } from "./selectors.ts";
-import { inputView, navigateView, optionNoteView, questionNoteView, submitView } from "./view.ts";
 
 const SUBMIT_ACTION_COUNT = 3;
 
-export function createInitialState(params: {
-  title?: string;
-  questions: AskState["questions"];
-}): AskState {
-  return createInitialStateBase(params);
+export function createStateFromQuestions(
+  title: string | undefined,
+  questions: AskQuestion[],
+): AskState {
+  return {
+    title,
+    questions,
+    activeTabIndex: 0,
+    activeOptionIndex: 0,
+    activeSubmitActionIndex: 0,
+    view: { kind: "navigate" },
+    answers: {},
+    completed: false,
+    cancelled: false,
+    mode: "submit",
+  };
+}
+
+export function createInitialState(params: AskParams, options: ValidationOptions = {}): AskState {
+  return createStateFromQuestions(
+    params.title?.trim() || undefined,
+    normalizeQuestions(params, options),
+  );
 }
 
 export function moveTab(state: AskState, delta: number): AskState {
-  return moveTabBase(state, delta);
+  const normalizedDelta = delta < 0 ? -1 : 1;
+  const totalTabs = state.questions.length + 1;
+  const activeTabIndex = (state.activeTabIndex + normalizedDelta + totalTabs) % totalTabs;
+  return {
+    ...state,
+    activeTabIndex,
+    activeOptionIndex: 0,
+    activeSubmitActionIndex: 0,
+    view: activeTabIndex >= state.questions.length ? { kind: "submit" } : { kind: "navigate" },
+  };
 }
 
 export function moveOption(state: AskState, delta: number): AskState {
-  return moveOptionBase(state, delta);
+  const normalizedDelta = delta < 0 ? -1 : 1;
+  if (isSubmitTab(state)) {
+    return {
+      ...state,
+      activeSubmitActionIndex: clamp(
+        state.activeSubmitActionIndex + normalizedDelta,
+        0,
+        SUBMIT_ACTION_COUNT - 1,
+      ),
+    };
+  }
+
+  const count = getRenderableOptionCount(getCurrentQuestion(state));
+  return {
+    ...state,
+    activeOptionIndex: clamp(state.activeOptionIndex + normalizedDelta, 0, Math.max(0, count - 1)),
+  };
 }
 
 export function cancelFlow(state: AskState): AskState {
-  return cancelFlowBase(state);
+  return isEditingView(state)
+    ? exitEditingView(state)
+    : { ...state, cancelled: true, completed: true };
 }
 
 export function dismissFlow(state: AskState): AskState {
-  return dismissFlowBase(state);
-}
-
-function reduceAskState(state: AskState, action: AskAction): AskState {
-  switch (action.type) {
-    case "MOVE_TAB":
-      return moveTabBase(state, action.delta);
-    case "MOVE_OPTION":
-      return moveOptionBase(state, action.delta);
-    case "OPEN_INPUT":
-      return setView(state, inputView(action.questionId));
-    case "OPEN_QUESTION_NOTE":
-      return setView(state, questionNoteView(action.questionId));
-    case "OPEN_OPTION_NOTE":
-      return setView(state, optionNoteView(action.questionId, action.optionValue));
-    case "CONFIRM":
-      return confirmCurrentSelection(state);
-    case "TOGGLE_MULTI":
-      return toggleCurrentMultiOption(state);
-    case "NUMBER_SHORTCUT":
-      return applyNumberShortcut(state, action.digit);
-    case "SAVE_INPUT":
-      return saveInputValue(state, action.value, action.submit ?? false);
-    case "SAVE_NOTE":
-      return saveNoteValue(state, action.value);
-    case "CANCEL":
-      return cancelFlowBase(state);
-    default:
-      return state;
-  }
-}
-
-export function enterInputMode(state: AskState, questionId: string): AskState {
-  return reduceAskState(state, { type: "OPEN_INPUT", questionId });
+  return { ...state, cancelled: true, completed: true };
 }
 
 export function enterQuestionNoteMode(state: AskState, questionId: string): AskState {
-  return reduceAskState(state, { type: "OPEN_QUESTION_NOTE", questionId });
+  return { ...state, view: { kind: "note", questionId } };
 }
 
 export function enterOptionNoteMode(
@@ -94,24 +98,23 @@ export function enterOptionNoteMode(
   questionId: string,
   optionValue: string,
 ): AskState {
-  return reduceAskState(state, {
-    type: "OPEN_OPTION_NOTE",
-    questionId,
-    optionValue,
-  });
-}
-
-function toggleCurrentOption(state: AskState): AskState {
-  return activateCurrentOption(state, "toggle");
+  return { ...state, view: { kind: "note", questionId, optionValue } };
 }
 
 export function toggleCurrentMultiOption(state: AskState): AskState {
-  return toggleCurrentOption(state);
+  return activateCurrentOption(state, "toggle");
 }
 
 export function confirmCurrentSelection(state: AskState): AskState {
   if (isSubmitTab(state)) {
-    return completeSubmitAction(state);
+    if (state.activeSubmitActionIndex === 2) {
+      return { ...state, cancelled: true, completed: true };
+    }
+    return {
+      ...state,
+      mode: state.activeSubmitActionIndex === 1 ? "elaborate" : "submit",
+      completed: true,
+    };
   }
   return activateCurrentOption(state, "confirm");
 }
@@ -120,24 +123,16 @@ export function applyNumberShortcut(state: AskState, digit: number): AskState {
   if (digit <= 0) {
     return state;
   }
-
   if (isSubmitTab(state)) {
-    if (digit > SUBMIT_ACTION_COUNT) {
-      return state;
-    }
-    return confirmCurrentSelection({
-      ...state,
-      activeSubmitActionIndex: digit - 1,
-    });
+    return digit > SUBMIT_ACTION_COUNT
+      ? state
+      : confirmCurrentSelection({ ...state, activeSubmitActionIndex: digit - 1 });
   }
 
-  const question = getCurrentQuestion(state);
   const index = digit - 1;
-  const option = question ? getRenderableOptions(question)[index] : undefined;
-  if (!(question && option)) {
+  if (!getRenderableOptionAt(getCurrentQuestion(state), index)) {
     return state;
   }
-
   return activateCurrentOption({ ...state, activeOptionIndex: index }, "digit");
 }
 
@@ -150,17 +145,128 @@ export function submitCustomAnswer(state: AskState, rawValue: string): AskState 
 }
 
 export function saveNote(state: AskState, rawValue: string): AskState {
-  return saveNoteValue(state, rawValue);
+  if (state.view.kind !== "note") {
+    return exitEditingView(state);
+  }
+  const { questionId, optionValue } = state.view;
+  const hasNote = rawValue.trim().length > 0;
+  return updateAnswer(exitEditingView(state), questionId, (answer) => {
+    if (!optionValue) {
+      return { ...answer, note: hasNote ? rawValue : undefined };
+    }
+    const optionNotes = { ...answer.optionNotes };
+    if (hasNote) {
+      optionNotes[optionValue] = rawValue;
+    } else {
+      delete optionNotes[optionValue];
+    }
+    return {
+      ...answer,
+      optionNotes: Object.keys(optionNotes).length > 0 ? optionNotes : undefined,
+    };
+  });
 }
 
-function completeSubmitAction(state: AskState): AskState {
-  if (state.activeSubmitActionIndex === 2) {
-    return { ...state, cancelled: true, completed: true };
+export function getEditorDraft(state: AskState): string {
+  if (state.view.kind === "input") {
+    return state.answers[state.view.questionId]?.customText ?? "";
   }
-  if (state.activeSubmitActionIndex === 1) {
-    return { ...state, mode: "elaborate", completed: true };
+  if (state.view.kind === "note") {
+    const answer = state.answers[state.view.questionId];
+    return state.view.optionValue
+      ? (answer?.optionNotes?.[state.view.optionValue] ?? "")
+      : (answer?.note ?? "");
   }
-  return { ...state, mode: "submit", completed: true };
+  return "";
+}
+
+export function saveEditorDraft(state: AskState, text: string): AskState {
+  if (state.view.kind === "input") {
+    return saveCustomAnswer(state, text);
+  }
+  return state.view.kind === "note" ? saveNote(state, text) : state;
+}
+
+export function submitEditorDraft(state: AskState, text: string): AskState {
+  if (state.view.kind === "input") {
+    return submitCustomAnswer(state, text);
+  }
+  return state.view.kind === "note" ? saveNote(state, text) : state;
+}
+
+export function syncStateToSelection(state: AskState): AskState {
+  if (isEditingView(state) || isSubmitTab(state)) {
+    return state;
+  }
+  const question = getCurrentQuestion(state);
+  const option = getCurrentOption(state);
+  if (!(question && option?.isCustomOption) || state.answers[question.id]?.customText?.trim()) {
+    return state;
+  }
+  return { ...state, view: { kind: "input", questionId: question.id } };
+}
+
+export function cycleCurrentQuestionType(
+  state: AskState,
+  options: { confirmed?: boolean } = {},
+): { needsConfirmation: boolean; notice?: string; state: AskState } {
+  const question = isSubmitTab(state) ? undefined : getCurrentQuestion(state);
+  if (!question) {
+    return { needsConfirmation: false, state };
+  }
+
+  const requestedType = question.requestedType ?? question.type;
+  const nextType: AskQuestionType =
+    requestedType === "preview"
+      ? question.type === "preview"
+        ? "multi"
+        : "preview"
+      : question.type === "multi"
+        ? "single"
+        : "multi";
+  if (nextType === question.type) {
+    return { needsConfirmation: false, state };
+  }
+
+  const answer = state.answers[question.id];
+  const committedCount = answer
+    ? answer.selected.length + (answer.customSelected && answer.customText?.trim() ? 1 : 0)
+    : 0;
+  const requiresConfirmation = nextType === "single" && committedCount > 1;
+  if (requiresConfirmation && !options.confirmed) {
+    return {
+      needsConfirmation: true,
+      notice:
+        "Switching to single-select will clear selected options for this question. Press the type key again to confirm.",
+      state,
+    };
+  }
+
+  const questions = state.questions.map((candidate) =>
+    candidate.id === question.id
+      ? {
+          ...candidate,
+          type: nextType,
+          requestedType,
+          presentedType: nextType === requestedType ? undefined : nextType,
+        }
+      : candidate,
+  );
+
+  let nextState: AskState = { ...state, questions };
+  if (requiresConfirmation && answer) {
+    nextState = updateAnswer(nextState, question.id, (current) => ({
+      ...current,
+      customSelected: current.customText?.trim() ? true : undefined,
+      selected: [],
+    }));
+  }
+
+  return {
+    needsConfirmation: false,
+    notice: `Question type changed from ${question.type} to ${nextType}.`,
+    state: nextState,
+  };
 }
 
 function activateCurrentOption(state: AskState, trigger: "toggle" | "confirm" | "digit"): AskState {
@@ -170,7 +276,16 @@ function activateCurrentOption(state: AskState, trigger: "toggle" | "confirm" | 
     return state;
   }
   if (option.isCustomOption) {
-    return activateCustomOption(state, question.id, question.type, trigger);
+    if (question.type === "multi" && trigger !== "confirm") {
+      const answer = state.answers[question.id];
+      if (answer?.customText?.trim()) {
+        return updateAnswer(state, question.id, (current) => ({
+          ...current,
+          customSelected: !answer.customSelected || undefined,
+        }));
+      }
+    }
+    return { ...state, view: { kind: "input", questionId: question.id } };
   }
   if (question.type === "multi") {
     if (trigger === "confirm") {
@@ -182,82 +297,58 @@ function activateCurrentOption(state: AskState, trigger: "toggle" | "confirm" | 
   }
 
   const nextState = updateAnswer(state, question.id, (answer) => {
-    if (trigger === "toggle") {
-      const isSelected = answer.selected.some((selection) => selection.value === option.value);
-      if (isSelected) {
-        return {
-          ...answer,
-          selected: [],
-        };
-      }
+    if (
+      trigger === "toggle" &&
+      answer.selected.some((selection) => selection.value === option.value)
+    ) {
+      return { ...answer, selected: [] };
     }
-    return setSingleSelection(answer, option, state.activeOptionIndex);
+    return {
+      selected: [{ value: option.value, label: option.label, index: state.activeOptionIndex + 1 }],
+      note: answer.note,
+      optionNotes: answer.optionNotes,
+    };
   });
   return trigger === "toggle" ? nextState : advanceToNextTab(nextState);
 }
 
-function activateCustomOption(
-  state: AskState,
-  questionId: string,
-  questionType: AskState["questions"][number]["type"],
-  trigger: "toggle" | "confirm" | "digit",
-): AskState {
-  if (questionType === "multi" && trigger !== "confirm") {
-    const answer = getAnswer(state, questionId);
-    if (answer?.customText?.trim()) {
-      return updateAnswer(state, questionId, (currentAnswer) =>
-        setCustomSelected(currentAnswer, !answer.customSelected),
-      );
-    }
-  }
-  return setView(state, inputView(questionId));
+function toggleSelection(
+  answer: AskStateAnswer,
+  option: AskDisplayOption,
+  index: number,
+): AskStateAnswer {
+  const selectedIndex = answer.selected.findIndex((selection) => selection.value === option.value);
+  const selected =
+    selectedIndex >= 0
+      ? answer.selected.toSpliced(selectedIndex, 1)
+      : [...answer.selected, { value: option.value, label: option.label, index: index + 1 }];
+  return { ...answer, selected };
 }
 
 function saveInputValue(state: AskState, rawValue: string, submit: boolean): AskState {
   if (state.view.kind !== "input") {
     return state;
   }
-
   const question = getQuestionById(state, state.view.questionId);
   if (!question) {
     return exitEditingView(state);
   }
 
-  const nextState = updateAnswer(exitEditingView(state), question.id, (answer) =>
-    saveCustomText(answer, rawValue, question.type === "multi" ? "multi" : "single"),
-  );
+  const hasText = rawValue.trim().length > 0;
+  const nextState = updateAnswer(exitEditingView(state), question.id, (answer) => ({
+    ...answer,
+    selected: question.type === "multi" ? answer.selected : [],
+    customSelected: hasText ? true : undefined,
+    customText: hasText ? rawValue : undefined,
+  }));
   if (question.type === "multi" || !(submit && isAnswerAnswered(nextState.answers[question.id]))) {
     return nextState;
   }
   return advanceToNextTab(nextState);
 }
 
-function saveNoteValue(state: AskState, rawValue: string): AskState {
-  if (state.view.kind !== "note") {
-    return exitEditingView(state);
-  }
-
-  const { questionId, optionValue } = state.view;
-  const nextState = updateAnswer(exitEditingView(state), questionId, (answer) =>
-    optionValue
-      ? saveOptionNote(answer, optionValue, rawValue)
-      : saveQuestionNote(answer, rawValue),
-  );
-  return nextState;
-}
-
-function setView(state: AskState, view: AskState["view"]): AskState {
-  return {
-    ...state,
-    view,
-  };
-}
-
 function exitEditingView(state: AskState): AskState {
-  return {
-    ...state,
-    view: isSubmitTab(state) ? submitView() : navigateView(),
-  };
+  return { ...state, view: isSubmitTab(state) ? { kind: "submit" } : { kind: "navigate" } };
 }
 
 function advanceToNextTab(state: AskState): AskState {
@@ -267,25 +358,26 @@ function advanceToNextTab(state: AskState): AskState {
     activeTabIndex: nextTab,
     activeOptionIndex: 0,
     activeSubmitActionIndex: 0,
-    view: nextTab === state.questions.length ? submitView() : navigateView(),
+    view: nextTab === state.questions.length ? { kind: "submit" } : { kind: "navigate" },
   };
 }
 
 function updateAnswer(
   state: AskState,
   questionId: string,
-  mutate: (answer: ReturnType<typeof emptyAnswer>) => ReturnType<typeof emptyAnswer>,
+  mutate: (answer: AskStateAnswer) => AskStateAnswer,
 ): AskState {
-  const existing = getAnswer(state, questionId) ?? emptyAnswer();
-  const nextAnswer = mutate(existing);
+  const nextAnswer = mutate(state.answers[questionId] ?? { selected: [] });
   const answers = { ...state.answers };
-  if (isAnswerEmpty(nextAnswer)) {
+  const isEmpty =
+    nextAnswer.selected.length === 0 &&
+    !nextAnswer.customText &&
+    !nextAnswer.note &&
+    (!nextAnswer.optionNotes || Object.keys(nextAnswer.optionNotes).length === 0);
+  if (isEmpty) {
     delete answers[questionId];
   } else {
     answers[questionId] = nextAnswer;
   }
-  return {
-    ...state,
-    answers,
-  };
+  return { ...state, answers };
 }

@@ -1,17 +1,56 @@
 import { join } from "node:path";
 
-import type { AnthropicMessagesCompat, Api, Model, ModelCost } from "@earendil-works/pi-ai";
+import type {
+  AnthropicMessagesCompat,
+  Api,
+  Model,
+  ModelCost,
+  ProviderStreams,
+} from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 
 import { getAgentDir } from "./config.ts";
-import { CODEX_API } from "./codex-api.ts";
-import { ADAPTIVE_CLAUDE, CLAUDE, OPENAI, REQUEST_TIMEOUT_MS } from "./types.ts";
+import { OPENAI, REQUEST_TIMEOUT_MS } from "./types.ts";
 import type {
   BuiltinModelMetadata,
   ModelMetadataCatalogs,
   RelayConfig,
   SupportedApi,
 } from "./types.ts";
+
+type CompatModule = typeof import("@earendil-works/pi-ai/compat");
+
+const CLAUDE = /^claude-/i;
+// Claude 4.6+ uses adaptive thinking instead of token-budget thinking.
+const ADAPTIVE_CLAUDE = /^claude-(?:fable-5|(?:haiku|opus|sonnet)-(?:4-[6-9]|[5-9]))(?:-|$)/i;
+const CLAUDE_HAIKU_4_5 = /^claude-haiku-4-5(?:-|$)/i;
+
+function safeCompatApi(loader: unknown): ProviderStreams | undefined {
+  if (typeof loader !== "function") return undefined;
+  try {
+    return (loader as () => ProviderStreams)();
+  } catch {
+    return undefined;
+  }
+}
+
+// OMP's pi-compat shim omits pi's Codex and Responses adapters; load both once
+// dynamically so availability follows the host runtime.
+async function loadCompatApis() {
+  try {
+    const compat = (await import("@earendil-works/pi-ai/compat")) as CompatModule;
+    return {
+      codex: safeCompatApi(compat.openAICodexResponsesApi),
+      responses: safeCompatApi(compat.openAIResponsesApi),
+    };
+  } catch {
+    return {};
+  }
+}
+
+const compatApis = await loadCompatApis();
+export const CODEX_API = compatApis.codex;
+export const XAI_RESPONSES_API = compatApis.responses;
 
 const METADATA_PROVIDERS = ["anthropic", "openai", "openai-codex", "xai"] as const;
 export const BUILTIN_MODEL_METADATA: ModelMetadataCatalogs = new Map(
@@ -55,29 +94,20 @@ export function getThinkingLevelMap(
   if (api === "anthropic-messages") return { xhigh: "max", ...builtinThinkingLevelMap };
   // Codex sends "none" for off, which models such as Astra reject.
   // Keep off unavailable when Pi's catalog explicitly disables it.
-  const map = {
-    off: api === "openai-codex-responses" && builtinThinkingLevelMap?.off !== null ? "none" : null,
-    minimal: "low",
-    xhigh: "xhigh",
-  };
-  if (!supportedThinkingLevels) return map;
+  const off =
+    api === "openai-codex-responses" && builtinThinkingLevelMap?.off !== null ? "none" : null;
+  if (!supportedThinkingLevels) return { off, minimal: "low", xhigh: "xhigh" };
 
   const supported = new Set(supportedThinkingLevels);
+  const pick = (level: string) => (supported.has(level) ? level : null);
   return {
-    ...map,
-    minimal: supported.has("low") ? "low" : null,
-    low: supported.has("low") ? "low" : null,
-    medium: supported.has("medium") ? "medium" : null,
-    high: supported.has("high") ? "high" : null,
-    xhigh: supported.has("xhigh") ? "xhigh" : null,
-    max:
-      ultraEnabled && supported.has("ultra")
-        ? "ultra"
-        : supported.has("max")
-          ? "max"
-          : supported.has("ultra")
-            ? "ultra"
-            : null,
+    off,
+    minimal: pick("low"),
+    low: pick("low"),
+    medium: pick("medium"),
+    high: pick("high"),
+    xhigh: pick("xhigh"),
+    max: ultraEnabled && supported.has("ultra") ? "ultra" : (pick("max") ?? pick("ultra")),
   };
 }
 
@@ -96,7 +126,7 @@ export function getModelCompat(
 }
 
 export function getDefaultMaxTokens(modelId: string) {
-  return /^claude-haiku-4-5(?:-|$)/i.test(modelId) ? 8192 : 16384;
+  return CLAUDE_HAIKU_4_5.test(modelId) ? 8192 : 16384;
 }
 
 export function getModelMetadataIds(modelId: string) {
@@ -106,7 +136,6 @@ export function getModelMetadataIds(modelId: string) {
 export async function loadCachedModelMetadata(): Promise<ModelMetadataCatalogs | undefined> {
   try {
     const agentDir = getAgentDir();
-    const modelsStorePath = join(agentDir, "models-store.json");
     const [{ ModelRuntime }, { InMemoryCredentialStore }] = await Promise.all([
       import("@earendil-works/pi-coding-agent"),
       import("@earendil-works/pi-ai"),
@@ -122,26 +151,15 @@ export async function loadCachedModelMetadata(): Promise<ModelMetadataCatalogs |
     const runtime = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
       modelsPath: join(agentDir, "models.json"),
-      modelsStorePath,
+      modelsStorePath: join(agentDir, "models-store.json"),
       allowModelNetwork: false,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     return new Map(
       METADATA_PROVIDERS.map((provider) => [
         provider,
-        new Map(
-          runtime.getModels(provider).map((model) => [
-            model.id,
-            {
-              contextWindow: model.contextWindow,
-              maxTokens: model.maxTokens,
-              cost: model.cost,
-              input: model.input,
-              reasoning: model.reasoning,
-              thinkingLevelMap: model.thinkingLevelMap,
-              compat: model.compat,
-            },
-          ]),
+        new Map<string, BuiltinModelMetadata>(
+          runtime.getModels(provider).map((model) => [model.id, model]),
         ),
       ]),
     );
@@ -170,15 +188,12 @@ export function getBuiltinModelMetadata(
 
 export function scaleModelCost(cost: ModelCost | undefined, multiplier: number): ModelCost {
   if (!cost) return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  const scaleRates = <T extends ModelCost>(rates: T): T => ({
+  const scale = <T extends ModelCost>(rates: T): T => ({
     ...rates,
     input: rates.input * multiplier,
     output: rates.output * multiplier,
     cacheRead: rates.cacheRead * multiplier,
     cacheWrite: rates.cacheWrite * multiplier,
   });
-  return {
-    ...scaleRates(cost),
-    tiers: cost.tiers?.map((tier) => scaleRates(tier)),
-  };
+  return cost.tiers ? { ...scale(cost), tiers: cost.tiers.map(scale) } : scale(cost);
 }

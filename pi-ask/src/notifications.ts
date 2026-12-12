@@ -8,6 +8,8 @@ const DEFAULT_TITLE = "pi ask";
 const EVENT = "question.waiting";
 const MAX_MESSAGE_LENGTH = 120;
 const COMMAND_TIMEOUT_MS = 5000;
+const WHITESPACE_PATTERN = /\s+/gu;
+const OSC_CONTROL_PATTERN = /\p{Control}/gu;
 
 interface AskNotificationPayload {
   event: typeof EVENT;
@@ -15,22 +17,23 @@ interface AskNotificationPayload {
   title: string;
 }
 
-type NotificationAttemptStatus = "attempted" | "failed" | "skipped";
-
 interface NotificationAttempt {
   channel: string;
   error?: string;
-  status: NotificationAttemptStatus;
+  status: "attempted" | "failed" | "skipped";
 }
 
 export function createQuestionWaitingNotification(
   question: Pick<AskQuestion, "label" | "prompt">,
 ): AskNotificationPayload {
-  const subject = question.label || question.prompt;
+  const message = `Question waiting: ${singleLine(question.label || question.prompt)}`;
   return {
     event: EVENT,
     title: DEFAULT_TITLE,
-    message: truncate(`Question waiting: ${singleLine(subject)}`, MAX_MESSAGE_LENGTH),
+    message:
+      message.length <= MAX_MESSAGE_LENGTH
+        ? message
+        : `${message.slice(0, MAX_MESSAGE_LENGTH - 1)}…`,
   };
 }
 
@@ -68,19 +71,20 @@ async function notifyChannel(
         return { channel: type, status: "attempted" };
       case "osc777":
         process.stdout.write(
-          `\x1b]777;notify;${sanitizeOscField(payload.title)};${sanitizeOscField(payload.message)}\x07`,
+          `\x1b]777;notify;${sanitizeOsc(payload.title).replaceAll(";", ":")};${sanitizeOsc(payload.message).replaceAll(";", ":")}\x07`,
         );
         return { channel: type, status: "attempted" };
       case "command": {
         if (typeof channel === "string") {
           return { channel: type, status: "failed", error: "Missing command" };
         }
-        const env = { ...process.env };
-        env.ASK_NOTIFY_EVENT = payload.event;
-        env.ASK_NOTIFY_MESSAGE = payload.message;
-        env.ASK_NOTIFY_TITLE = payload.title;
         await execAsync(channel.command, {
-          env,
+          env: {
+            ...process.env,
+            ASK_NOTIFY_EVENT: payload.event,
+            ASK_NOTIFY_MESSAGE: payload.message,
+            ASK_NOTIFY_TITLE: payload.title,
+          },
           timeout: COMMAND_TIMEOUT_MS,
         });
         return { channel: type, status: "attempted" };
@@ -98,22 +102,9 @@ async function notifyChannel(
 }
 
 function singleLine(value: string): string {
-  return value.replace(/\s+/gu, " ").trim();
-}
-
-function truncate(value: string, maxLength: number): string {
-  return value.length <= maxLength ? value : `${value.slice(0, maxLength - 1)}…`;
+  return value.replace(WHITESPACE_PATTERN, " ").trim();
 }
 
 function sanitizeOsc(value: string): string {
-  return [...singleLine(value)]
-    .filter((character) => {
-      const code = character.codePointAt(0) ?? 0;
-      return code > 31 && (code < 127 || code > 159);
-    })
-    .join("");
-}
-
-function sanitizeOscField(value: string): string {
-  return sanitizeOsc(value).replaceAll(";", ":");
+  return singleLine(value).replace(OSC_CONTROL_PATTERN, "");
 }

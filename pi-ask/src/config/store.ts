@@ -1,6 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_ASK_CONFIG, normalizeAskConfig, toAskConfigFileV5 } from "./defaults.ts";
 import { AskConfigMigrationError, migrateAskConfig } from "./migrate.ts";
@@ -43,9 +42,7 @@ export class AskConfigStore {
     if (this.config) {
       return { config: this.config, notice: this.notice };
     }
-    if (!this.loadPromise) {
-      this.loadPromise = this.loadFromDisk();
-    }
+    this.loadPromise ??= this.loadFromDisk();
     const result = await this.loadPromise;
     this.config = result.config;
     this.notice = result.notice;
@@ -59,66 +56,54 @@ export class AskConfigStore {
 
   async save(config: AskConfig | Partial<AskConfig>): Promise<AskConfig> {
     const normalized = normalizeAskConfig(config);
-    const content = JSON.stringify(toAskConfigFileV5(normalized), null, 2).concat("\n");
+    const content = `${JSON.stringify(toAskConfigFileV5(normalized), null, 2)}\n`;
     try {
       await mkdir(dirname(this.configPath), { recursive: true });
       await writeFile(this.configPath, content, "utf-8");
     } catch (error) {
-      throw createConfigSaveError(this.configPath, error);
+      throw new Error(
+        `Unable to save ask config at ${this.configPath}. The file may be read-only or managed outside pi-ask; edit it manually and run /reload. ${formatError(error)}`,
+      );
     }
-    this.setConfig(normalized);
+    this.applyNormalizedConfig(normalized);
     return normalized;
   }
 
   setConfig(config: AskConfig): void {
-    this.config = normalizeAskConfig(config);
+    this.applyNormalizedConfig(normalizeAskConfig(config));
+  }
+
+  private applyNormalizedConfig(config: AskConfig): void {
+    this.config = config;
     this.notice = undefined;
     for (const listener of this.listeners) {
-      listener(this.config);
+      listener(config);
     }
   }
 
   private async loadFromDisk(): Promise<AskConfigLoadResult> {
-    const content = await readConfigFileIfPresent(this.configPath);
-    if (content === undefined) {
-      return this.loadMissingConfig();
+    let content: string;
+    try {
+      content = await readFile(this.configPath, "utf-8");
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return this.loadMissingConfig();
+      }
+      throw error;
     }
 
-    const parsed = parseJson(content);
-    if (!parsed.ok) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
       return this.loadDefaultsWithNotice(INVALID_CONFIG_NOTICE);
     }
 
-    return this.loadParsedConfig(parsed.value);
-  }
-
-  private async loadMissingConfig(): Promise<AskConfigLoadResult> {
-    const config = normalizeAskConfig(DEFAULT_ASK_CONFIG);
-    try {
-      await this.save(config);
-      return { config };
-    } catch (saveError) {
-      return {
-        config,
-        notice: {
-          kind: "warning",
-          text: getErrorMessage(saveError),
-        },
-      };
-    }
-  }
-
-  private loadParsedConfig(parsed: unknown): AskConfigLoadResult {
     try {
       const migrated = migrateAskConfig(parsed);
       return {
         config: migrated.config,
-        notice: migrated.notice
-          ? {
-              kind: "error",
-              text: migrated.notice,
-            }
-          : undefined,
+        notice: migrated.notice ? { kind: "error", text: migrated.notice } : undefined,
       };
     } catch (error) {
       if (error instanceof AskConfigMigrationError) {
@@ -130,13 +115,23 @@ export class AskConfigStore {
     }
   }
 
+  private async loadMissingConfig(): Promise<AskConfigLoadResult> {
+    const config = normalizeAskConfig(DEFAULT_ASK_CONFIG);
+    try {
+      await this.save(config);
+      return { config };
+    } catch (saveError) {
+      return {
+        config,
+        notice: { kind: "warning", text: formatError(saveError) },
+      };
+    }
+  }
+
   private loadDefaultsWithNotice(text: string): AskConfigLoadResult {
     return {
       config: normalizeAskConfig(DEFAULT_ASK_CONFIG),
-      notice: {
-        kind: "error",
-        text,
-      },
+      notice: { kind: "error", text },
     };
   }
 }
@@ -156,33 +151,7 @@ export function getAskConfigPath(): string {
   return join(getAgentDir(), "pi-ask.json");
 }
 
-function createConfigSaveError(path: string, error: unknown): Error {
-  const detail = getErrorMessage(error);
-  return new Error(
-    `Unable to save ask config at ${path}. The file may be read-only or managed outside pi-ask; edit it manually and run /reload. ${detail}`,
-  );
-}
-
-function parseJson(content: string): { ok: true; value: unknown } | { ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(content) };
-  } catch {
-    return { ok: false };
-  }
-}
-
-async function readConfigFileIfPresent(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(path, "utf-8");
-  } catch (error) {
-    if (isMissingFileError(error)) {
-      return;
-    }
-    throw error;
-  }
-}
-
-function getErrorMessage(error: unknown): string {
+function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 

@@ -15,12 +15,12 @@ export function preserveCodexDeveloperPrompt(
   const request = asRecord(payload);
   if (!request || request.model !== model.id || !Array.isArray(request.input)) return undefined;
 
-  let changed = false;
-  const input = request.input.map((item) => {
-    const message = asRecord(item);
-    if (!message || message.role !== "system") return item;
-    changed = true;
-    return { ...message, role: "developer" };
-  });
-  return changed ? { ...request, input } : undefined;
+  let input: unknown[] | undefined;
+  for (let i = 0; i < request.input.length; i += 1) {
+    const message = asRecord(request.input[i]);
+    if (!message || message.role !== "system") continue;
+    input ??= request.input.slice();
+    input[i] = { ...message, role: "developer" };
+  }
+  return input ? { ...request, input } : undefined;
 }

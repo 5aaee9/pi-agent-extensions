@@ -3,348 +3,346 @@
  *
  * TypeScript port of `fingerprint-core.mjs` / `fingerprint.py` from
  * https://github.com/xqy2006/ModelTrace (MIT License, Copyright (c) 2026 xqy2006).
- *
- * All models share one global feature space:
- *   0.75 * nuisance-projected Hellinger centroid similarity
- * + 0.25 * ordered-block digit-sequence feature
- * Scores from each valid answer are averaged and converted to closed-set
- * probabilities through a per-query-count calibration temperature.
  */
 
 const VALUE_MIN = 1;
 const VALUE_MAX = 355;
 const DIMENSION = VALUE_MAX - VALUE_MIN + 1;
 const ALPHA = 0.5;
+const TWO_LN2 = 2 * Math.LN2;
+const LETTER_RE = /\p{L}/u;
 
-interface BankModel {
-  id: string;
-  display_name: string;
-  family?: string;
-  family_name?: string;
-  counts: number[];
+interface SpaceArtifact {
+  feature_mean: number[];
+  feature_scale: number[];
+  nuisance_basis: number[][];
+  centroids: number[][];
 }
 
 export interface FingerprintBank {
-  models: BankModel[];
-  robust: {
-    model_order: string[];
-    hellinger: {
-      feature_mean: number[];
-      feature_scale: number[];
-      nuisance_basis: number[][];
-      centroids: number[][];
-    };
-    ordered_blocks?: {
-      weight: number;
-      feature_mean: number[];
-      feature_scale: number[];
-      nuisance_basis: number[][];
-      centroids: number[][];
-      environment_centroids: number[][][];
-    };
-  };
-  calibration: Record<
-    string,
-    {
-      beta: number;
-      cv_accuracy: number;
-      cv_correct?: number;
-      cv_samples?: number;
-      fallback?: boolean;
-    }
-  >;
-  method?: { name?: string };
-}
-
-interface ModelTraceOutput {
-  text: string;
-  expected_count?: number;
-}
-
-interface ModelScore {
-  model: string;
-  display_name: string;
-  probability: number;
-  profile_similarity: number;
-  score: number;
-  family: string;
-  family_name: string;
-  conditional_probability: number;
-}
-
-export interface AnalysisResult {
-  prediction: string;
-  prediction_name: string;
-  probability: number;
-  used_outputs: number;
-  results: ModelScore[];
-  diagnostics: Array<{
-    index: number;
-    parsed_numbers: number;
-    minimum_numbers: number;
-    accepted: boolean;
+  models: Array<{
+    id: string;
+    display_name: string;
+    family?: string;
+    family_name?: string;
+    counts: number[];
   }>;
-  calibration: { queries: string; beta: number; cv_accuracy: number };
-  family_prediction: string;
-  family_prediction_name: string;
-  family_probability: number;
-  family_probabilities: Array<{ family: string; display_name: string; probability: number }>;
-  method: string;
+  robust: {
+    model_order?: string[];
+    hellinger: SpaceArtifact;
+    ordered_blocks?: SpaceArtifact & { weight: number; environment_centroids: number[][][] };
+  };
+  calibration: Record<string, { beta: number; cv_accuracy: number }>;
 }
 
-/**
- * Extract the longest run of in-range integers from free text.
- * A letter in the separator between two digits starts a new run, which keeps
- * prose numbers ("generate 300 integers") out of the sampled sequence.
- */
-export function parseNumbers(text: string): number[] {
-  const runs: number[][] = [];
-  let current: number[] = [];
-  let previousEnd = 0;
-  for (const match of String(text).matchAll(/\d+/g)) {
-    const separator = String(text).slice(previousEnd, match.index);
-    const value = Number(match[0]);
-    if (current.length && /\p{L}/u.test(separator)) {
-      runs.push(current);
-      current = [];
+export type AnalysisResult = ReturnType<typeof analyzeGlobalOutputs>;
+
+function flatten(rows: readonly (readonly number[])[], dim: number): Float64Array {
+  const flat = new Float64Array(rows.length * dim);
+  for (let r = 0; r < rows.length; r++) flat.set(rows[r], r * dim);
+  return flat;
+}
+
+function prepareSpace(raw: SpaceArtifact) {
+  const dim = raw.feature_mean.length;
+  return {
+    dim,
+    mean: Float64Array.from(raw.feature_mean),
+    invScale: Float64Array.from(raw.feature_scale, (s) => 1 / s),
+    basis: (raw.nuisance_basis ?? []).map((v) => Float64Array.from(v)),
+    centroids: flatten(raw.centroids, dim),
+  };
+}
+
+function prepareBank(bank: FingerprintBank) {
+  const modelCount = bank.models.length;
+  const rawOb = bank.robust.ordered_blocks;
+  const weight = Number(rawOb?.weight || 0);
+  const ob =
+    rawOb && weight
+      ? {
+          ...prepareSpace(rawOb),
+          weight,
+          envCount: rawOb.environment_centroids.length,
+          envCentroids: flatten(rawOb.environment_centroids.flat(), rawOb.feature_mean.length),
+        }
+      : undefined;
+
+  const modelQ = new Float64Array(modelCount * DIMENSION);
+  const modelQLogQ = new Float64Array(modelCount);
+  const families: Array<{ family: string; name: string }> = [];
+  const familyIds = new Map<string, number>();
+  const modelFamilyIndex = new Uint16Array(modelCount);
+
+  for (let m = 0; m < modelCount; m++) {
+    const { counts, family, family_name } = bank.models[m];
+    const famKey = family || "models";
+    let famIdx = familyIds.get(famKey);
+    if (famIdx === undefined) {
+      famIdx = families.length;
+      familyIds.set(famKey, famIdx);
+      families.push({ family: famKey, name: family_name || famKey });
     }
-    if (value >= VALUE_MIN && value <= VALUE_MAX) current.push(value);
-    previousEnd = match.index! + match[0].length;
+    modelFamilyIndex[m] = famIdx;
+
+    let total = ALPHA * DIMENSION;
+    for (let i = 0; i < DIMENSION; i++) total += counts[i];
+    const base = m * DIMENSION;
+    let qLogQ = 0;
+    for (let i = 0; i < DIMENSION; i++) {
+      const qi = (counts[i] + ALPHA) / total;
+      modelQ[base + i] = qi;
+      qLogQ += qi * Math.log(qi);
+    }
+    modelQLogQ[m] = qLogQ;
   }
-  if (current.length) runs.push(current);
-  return runs.reduce((best, run) => (run.length > best.length ? run : best), []);
+
+  return {
+    hellinger: prepareSpace(bank.robust.hellinger),
+    ob,
+    modelQ,
+    modelQLogQ,
+    families,
+    modelFamilyIndex,
+  };
 }
 
-function countNumbers(numbers: readonly number[]): number[] {
-  const counts = Array(DIMENSION).fill(0) as number[];
-  for (const number of numbers) counts[number - VALUE_MIN] += 1;
-  return counts;
-}
+const preparedBanks = new WeakMap<FingerprintBank, ReturnType<typeof prepareBank>>();
 
-function mean(values: readonly number[]): number {
-  return values.reduce((total, value) => total + value, 0) / values.length;
-}
-
-function standardize(values: readonly number[]): number[] {
-  const center = mean(values);
-  const variance = mean(values.map((value) => (value - center) ** 2));
-  const scale = Math.max(Math.sqrt(variance), 1e-12);
-  return values.map((value) => (value - center) / scale);
-}
-
-function dot(left: readonly number[], right: readonly number[]): number {
-  let value = 0;
-  for (let index = 0; index < left.length; index += 1) value += left[index] * right[index];
-  return value;
-}
-
-function norm(values: readonly number[]): number {
-  return Math.sqrt(dot(values, values));
-}
-
-function normalized(values: readonly number[]): number[] {
-  const scale = Math.max(norm(values), 1e-12);
-  return values.map((value) => value / scale);
-}
-
-function subtractBasis(
-  values: readonly number[],
-  basis: readonly number[][] | undefined,
-): number[] {
-  const output = values.slice();
-  for (const vector of basis ?? []) {
-    const projection = dot(output, vector);
-    for (let index = 0; index < output.length; index += 1)
-      output[index] -= projection * vector[index];
+/** Extract the longest run of in-range integers, splitting runs when letters intervene. */
+export function parseNumbers(text: string): number[] {
+  const src = String(text);
+  let best: number[] = [];
+  let cur: number[] = [];
+  let split = false;
+  for (let i = 0; i < src.length;) {
+    const c = src.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      if (split && cur.length) {
+        if (cur.length > best.length) best = cur;
+        cur = [];
+      }
+      split = false;
+      let v = 0;
+      for (; i < src.length && src.charCodeAt(i) >= 48 && src.charCodeAt(i) <= 57; i++) {
+        if (v <= VALUE_MAX) v = v * 10 + src.charCodeAt(i) - 48;
+      }
+      if (v >= VALUE_MIN && v <= VALUE_MAX) cur.push(v);
+      continue;
+    }
+    if (!split && cur.length) {
+      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) split = true;
+      else if (c >= 128) {
+        const cp = src.codePointAt(i)!;
+        if (LETTER_RE.test(String.fromCodePoint(cp))) split = true;
+        if (cp > 0xffff) i++;
+      }
+    }
+    i++;
   }
-  return output;
+  return cur.length > best.length ? cur : best;
 }
 
-function hellingerFeature(counts: readonly number[]): number[] {
-  const total = counts.reduce((sum, value) => sum + value, 0) + ALPHA * DIMENSION;
-  return counts.map((value) => Math.sqrt((value + ALPHA) / total));
+function standardizeInPlace(values: Float64Array): void {
+  const n = values.length;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += values[i];
+  mean /= n;
+  let variance = 0;
+  for (let i = 0; i < n; i++) {
+    const diff = values[i] - mean;
+    variance += diff * diff;
+  }
+  const invScale = 1 / Math.max(Math.sqrt(variance / n), 1e-12);
+  for (let i = 0; i < n; i++) values[i] = (values[i] - mean) * invScale;
 }
 
-function splitIntoFour(values: readonly number[]): number[][] {
-  const base = Math.floor(values.length / 4);
-  const remainder = values.length % 4;
-  const chunks: number[][] = [];
+function projectAndScore(
+  vec: Float64Array,
+  space: ReturnType<typeof prepareSpace>,
+  modelCount: number,
+  out: Float64Array,
+): void {
+  const { dim, basis, centroids } = space;
+  for (let b = 0; b < basis.length; b++) {
+    const bv = basis[b];
+    let proj = 0;
+    for (let i = 0; i < dim; i++) proj += vec[i] * bv[i];
+    for (let i = 0; i < dim; i++) vec[i] -= proj * bv[i];
+  }
+  let sqNorm = 0;
+  for (let i = 0; i < dim; i++) sqNorm += vec[i] * vec[i];
+  const invNorm = 1 / Math.max(Math.sqrt(sqNorm), 1e-12);
+  for (let i = 0; i < dim; i++) vec[i] *= invNorm;
+  for (let m = 0; m < modelCount; m++) {
+    const base = m * dim;
+    let sum = 0;
+    for (let i = 0; i < dim; i++) sum += vec[i] * centroids[base + i];
+    out[m] = sum;
+  }
+  standardizeInPlace(out);
+}
+
+function fillOrderedBlockFeature(numbers: readonly number[], out: Float64Array): void {
+  out.fill(0.5);
+  const n = numbers.length;
   let start = 0;
-  for (let index = 0; index < 4; index += 1) {
-    const size = base + (index < remainder ? 1 : 0);
-    chunks.push(values.slice(start, start + size));
+  for (let block = 0; block < 4; block++) {
+    const size = (n >> 2) + (block < (n & 3) ? 1 : 0);
+    const offset = block * 16;
+    for (let i = start; i < start + size; i++) {
+      const value = numbers[i];
+      out[offset + Math.min(15, Math.floor(((value - 1) / DIMENSION) * 16))] += 1;
+      out[64 + (value % 10)] += 1;
+    }
+    for (let b = 0; b < 16; b++) out[offset + b] = Math.sqrt(out[offset + b] / (size + 8));
     start += size;
   }
-  return chunks;
+  for (let d = 0; d < 10; d++) out[64 + d] = Math.sqrt(out[64 + d] / (n + 5));
 }
 
-function orderedBlockFeature(numbers: readonly number[]): number[] {
-  const pieces: number[] = [];
-  for (const chunk of splitIntoFour(numbers)) {
-    const bins = Array(16).fill(0.5) as number[];
-    for (const value of chunk) {
-      const index = Math.min(15, Math.floor(((value - 1) / 355) * 16));
-      bins[index] += 1;
-    }
-    const total = bins.reduce((sum, value) => sum + value, 0);
-    pieces.push(...bins.map((value) => Math.sqrt(value / total)));
-  }
-  const lastDigits = Array(10).fill(0.5) as number[];
-  for (const value of numbers) lastDigits[value % 10] += 1;
-  const lastTotal = lastDigits.reduce((sum, value) => sum + value, 0);
-  pieces.push(...lastDigits.map((value) => Math.sqrt(value / lastTotal)));
-  return pieces;
-}
-
-function robustScoreCounts(counts: readonly number[], bank: FingerprintBank): number[] {
-  const artifact = bank.robust.hellinger;
-  const feature = hellingerFeature(counts);
-  let projected = feature.map(
-    (value, index) => (value - artifact.feature_mean[index]) / artifact.feature_scale[index],
-  );
-  projected = subtractBasis(projected, artifact.nuisance_basis);
-  projected = normalized(projected);
-  const scores = artifact.centroids.map((centroid) => dot(projected, centroid));
-  return standardize(scores);
-}
-
-function orderedBlockScores(numbers: readonly number[], bank: FingerprintBank): number[] {
-  const artifact = bank.robust.ordered_blocks!;
-  const feature = orderedBlockFeature(numbers);
-  const standardizedFeature = feature.map(
-    (value, index) => (value - artifact.feature_mean[index]) / artifact.feature_scale[index],
-  );
-  const unit = normalized(standardizedFeature);
-  const environmentScores = artifact.environment_centroids.map((centroids) =>
-    centroids.map((centroid) => dot(unit, centroid)),
-  );
-  const template = standardize(
-    artifact.centroids.map((_, modelIndex) =>
-      Math.max(...environmentScores.map((scores) => scores[modelIndex])),
-    ),
-  );
-  const projected = normalized(subtractBasis(standardizedFeature, artifact.nuisance_basis));
-  const nuisance = standardize(artifact.centroids.map((centroid) => dot(projected, centroid)));
-  return standardize(template.map((value, index) => 0.5 * value + 0.5 * nuisance[index]));
-}
-
-function robustScoreNumbers(numbers: readonly number[], bank: FingerprintBank): number[] {
-  const marginal = robustScoreCounts(countNumbers(numbers), bank);
-  const artifact = bank.robust.ordered_blocks;
-  const weight = artifact ? Number(artifact.weight || 0) : 0;
-  if (!artifact || weight === 0) return marginal;
-  const ordered = orderedBlockScores(numbers, bank);
-  return marginal.map((value, index) => (1 - weight) * value + weight * ordered[index]);
-}
-
-function softmax(values: readonly number[]): number[] {
-  const maximum = Math.max(...values);
-  const weights = values.map((value) => Math.exp(value - maximum));
-  const total = weights.reduce((sum, value) => sum + value, 0);
-  return weights.map((value) => value / total);
-}
-
-function jsSimilarity(left: readonly number[], right: readonly number[]): number {
-  const leftTotal = left.reduce((sum, value) => sum + value, 0);
-  const rightTotal = right.reduce((sum, value) => sum + value, 0) + ALPHA * DIMENSION;
-  const p = left.map((value) => value / leftTotal);
-  const q = right.map((value) => (value + ALPHA) / rightTotal);
-  const midpoint = p.map((value, index) => (value + q[index]) / 2);
-  const divergence = (values: readonly number[]) =>
-    values.reduce(
-      (total, value, index) => total + (value ? value * Math.log(value / midpoint[index]) : 0),
-      0,
-    );
-  const js = (divergence(p) + divergence(q)) / 2;
-  return 1 - Math.sqrt(js / Math.log(2));
-}
-
-/**
- * Score a list of raw probe outputs against the unified bank.
- * Throws when no output contains enough parseable numbers.
- */
+/** Score raw probe outputs against the unified bank; throws when no output is valid. */
 export function analyzeGlobalOutputs(
-  outputs: ModelTraceOutput[],
+  outputs: ReadonlyArray<{ text?: string; expected_count?: number; numbers?: readonly number[] }>,
   bank: FingerprintBank,
-): AnalysisResult {
-  const modelIds = bank.models.map((model) => model.id);
-  const valid: Array<{ counts: number[]; scores: number[] }> = [];
-  const diagnostics: AnalysisResult["diagnostics"] = [];
-  outputs.forEach((item, index) => {
-    const expected = Number(item.expected_count || 0);
-    const numbers = parseNumbers(item.text || "");
+) {
+  let prep = preparedBanks.get(bank);
+  if (!prep) preparedBanks.set(bank, (prep = prepareBank(bank)));
+  const modelCount = bank.models.length;
+  const { hellinger, ob, modelQ, modelQLogQ, families, modelFamilyIndex } = prep;
+  const combined = new Float64Array(modelCount);
+  const marginal = new Float64Array(modelCount);
+  const counts = new Int32Array(DIMENSION);
+  const pooled = new Int32Array(DIMENSION);
+  const hBuf = new Float64Array(DIMENSION);
+  const obBuf = ob && new Float64Array(ob.dim);
+  const template = ob && new Float64Array(modelCount);
+  const nuisance = ob && new Float64Array(modelCount);
+  let validCount = 0;
+  let pooledTotal = 0;
+
+  const diagnostics = outputs.map(({ expected_count, text, numbers: preParsed }, index) => {
+    const expected = Number(expected_count || 0);
+    const numbers = preParsed ?? parseNumbers(text || "");
     const minimum = expected ? Math.max(80, Math.ceil(expected * 0.55)) : 80;
     const accepted = numbers.length >= minimum;
-    diagnostics.push({ index, parsed_numbers: numbers.length, minimum_numbers: minimum, accepted });
-    if (accepted)
-      valid.push({ counts: countNumbers(numbers), scores: robustScoreNumbers(numbers, bank) });
-  });
-  if (!valid.length)
-    throw new Error("没有可用回答：请粘贴完整数字序列；拒答或严重截断的回答不会计入。");
+    if (accepted) {
+      validCount += 1;
+      pooledTotal += numbers.length;
+      counts.fill(0);
+      for (let i = 0; i < numbers.length; i++) {
+        const idx = numbers[i] - VALUE_MIN;
+        counts[idx] += 1;
+        pooled[idx] += 1;
+      }
 
-  const combinedScores = modelIds.map((_, modelIndex) =>
-    mean(valid.map((item) => item.scores[modelIndex])),
-  );
-  const calibrationKey = String(Math.min(valid.length, 3));
-  const beta = Number(bank.calibration[calibrationKey].beta);
-  const probabilities = softmax(combinedScores.map((value) => beta * value));
-  const pooledCounts = Array.from({ length: DIMENSION }, (_, index) =>
-    valid.reduce((sum, item) => sum + item.counts[index], 0),
-  );
-  const modelEntries = Object.fromEntries(bank.models.map((model) => [model.id, model]));
-  const familyOrder = [...new Set(bank.models.map((model) => model.family || "models"))];
-  const familyNames = Object.fromEntries(
-    familyOrder.map((family) => [
-      family,
-      bank.models.find((model) => (model.family || "models") === family)?.family_name || family,
-    ]),
-  );
-  const results: ModelScore[] = modelIds
-    .map((model, index) => ({
-      model,
-      display_name: modelEntries[model].display_name,
-      probability: probabilities[index],
-      profile_similarity: jsSimilarity(pooledCounts, modelEntries[model].counts),
-      score: combinedScores[index],
-      family: modelEntries[model].family || "models",
-      family_name: familyNames[modelEntries[model].family || "models"],
-      conditional_probability: 0,
-    }))
-    .sort((left, right) => right.probability - left.probability);
-  const familyProbabilities = Object.fromEntries(
-    familyOrder.map((family) => [
-      family,
-      results
-        .filter((item) => item.family === family)
-        .reduce((sum, item) => sum + item.probability, 0),
-    ]),
-  );
-  for (const item of results) {
-    item.conditional_probability = item.probability / familyProbabilities[item.family];
+      const total = numbers.length + ALPHA * DIMENSION;
+      for (let i = 0; i < DIMENSION; i++) {
+        hBuf[i] =
+          (Math.sqrt((counts[i] + ALPHA) / total) - hellinger.mean[i]) * hellinger.invScale[i];
+      }
+      projectAndScore(hBuf, hellinger, modelCount, marginal);
+
+      if (ob && obBuf && template && nuisance) {
+        const { dim, mean, invScale, envCount, envCentroids, weight } = ob;
+        fillOrderedBlockFeature(numbers, obBuf);
+        for (let i = 0; i < dim; i++) obBuf[i] = (obBuf[i] - mean[i]) * invScale[i];
+        template.fill(-Infinity);
+        const stride = modelCount * dim;
+        for (let e = 0; e < envCount; e++) {
+          const envBase = e * stride;
+          for (let m = 0; m < modelCount; m++) {
+            const base = envBase + m * dim;
+            let sum = 0;
+            for (let i = 0; i < dim; i++) sum += obBuf[i] * envCentroids[base + i];
+            if (sum > template[m]) template[m] = sum;
+          }
+        }
+        standardizeInPlace(template);
+        projectAndScore(obBuf, ob, modelCount, nuisance);
+        for (let m = 0; m < modelCount; m++) template[m] = 0.5 * (template[m] + nuisance[m]);
+        standardizeInPlace(template);
+        for (let m = 0; m < modelCount; m++) {
+          combined[m] += (1 - weight) * marginal[m] + weight * template[m];
+        }
+      } else {
+        for (let m = 0; m < modelCount; m++) combined[m] += marginal[m];
+      }
+    }
+    return { index, parsed_numbers: numbers.length, minimum_numbers: minimum, accepted };
+  });
+
+  if (!validCount) {
+    throw new Error("没有可用回答：请粘贴完整数字序列；拒答或严重截断的回答不会计入。");
   }
-  const winningFamily = familyOrder.reduce((best, family) =>
-    familyProbabilities[family] > familyProbabilities[best] ? family : best,
+
+  const calKey = String(Math.min(validCount, 3));
+  const { beta, cv_accuracy } = bank.calibration[calKey];
+  let maxScaled = -Infinity;
+  for (let m = 0; m < modelCount; m++) {
+    combined[m] /= validCount;
+    if (beta * combined[m] > maxScaled) maxScaled = beta * combined[m];
+  }
+  const probs = new Float64Array(modelCount);
+  let probTotal = 0;
+  for (let m = 0; m < modelCount; m++) {
+    probTotal += probs[m] = Math.exp(beta * combined[m] - maxScaled);
+  }
+  const familyTotals = new Float64Array(families.length);
+  for (let m = 0; m < modelCount; m++) {
+    familyTotals[modelFamilyIndex[m]] += probs[m] /= probTotal;
+  }
+
+  let pLogP = 0;
+  for (let i = 0; i < DIMENSION; i++) {
+    const pi = pooled[i] / pooledTotal;
+    hBuf[i] = pi;
+    if (pi) pLogP += pi * Math.log(pi);
+  }
+
+  const results = bank.models
+    .map((model, m) => {
+      const famIdx = modelFamilyIndex[m];
+      const qBase = m * DIMENSION;
+      let sumMid = 0;
+      for (let i = 0; i < DIMENSION; i++) {
+        const sum = hBuf[i] + modelQ[qBase + i];
+        sumMid += sum * Math.log(sum * 0.5);
+      }
+      return {
+        model: model.id,
+        display_name: model.display_name,
+        probability: probs[m],
+        profile_similarity: 1 - Math.sqrt(Math.max(0, pLogP + modelQLogQ[m] - sumMid) / TWO_LN2),
+        score: combined[m],
+        family: families[famIdx].family,
+        family_name: families[famIdx].name,
+        conditional_probability: probs[m] / familyTotals[famIdx],
+      };
+    })
+    .sort((left, right) => right.probability - left.probability);
+
+  const familyProbabilities = families.map(({ family, name }, idx) => ({
+    family,
+    display_name: name,
+    probability: familyTotals[idx],
+  }));
+  const winning = familyProbabilities.reduce((best, cur) =>
+    cur.probability > best.probability ? cur : best,
   );
+
   return {
     prediction: results[0].model,
     prediction_name: results[0].display_name,
     probability: results[0].probability,
-    used_outputs: valid.length,
+    used_outputs: validCount,
     results,
     diagnostics,
-    calibration: {
-      queries: calibrationKey,
-      beta,
-      cv_accuracy: bank.calibration[calibrationKey].cv_accuracy,
-    },
-    family_prediction: winningFamily,
-    family_prediction_name: familyNames[winningFamily],
-    family_probability: familyProbabilities[winningFamily],
-    family_probabilities: familyOrder.map((family) => ({
-      family,
-      display_name: familyNames[family],
-      probability: familyProbabilities[family],
-    })),
+    calibration: { queries: calKey, beta, cv_accuracy },
+    family_prediction: winning.family,
+    family_prediction_name: winning.display_name,
+    family_probability: winning.probability,
+    family_probabilities: familyProbabilities,
     method: "统一全局稳健数字指纹",
   };
 }

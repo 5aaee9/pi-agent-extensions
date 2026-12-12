@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { replayFromBranch } from "../state/replay.ts";
-import { applyTaskMutation } from "../state/state-reducer.ts";
-import { EMPTY_STATE, type TaskState } from "../state/state.ts";
-import { buildToolResult } from "../tool/response-envelope.ts";
-import type { TaskAction, TaskMutationParams } from "../tool/types.ts";
+import { buildToolResult } from "../format.ts";
+import { replayFromBranch } from "../replay.ts";
+import { applyTaskMutation } from "../state.ts";
+import { EMPTY_STATE, type TaskAction, type TaskMutationParams, type TaskState } from "../types.ts";
 
 type BranchEntry = {
   type: "custom" | "message";

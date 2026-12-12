@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+
 import { calculateCost, type Model, type Tool, type Usage } from "@earendil-works/pi-ai";
 import {
   type ExtensionAPI,
@@ -9,28 +11,24 @@ import {
   type SessionBeforeCompactEvent,
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
+
 import { preserveCodexDeveloperPrompt } from "./codex-developer-role.ts";
-import { isSafeModelId } from "./util.ts";
+import { SERVICE_TIER_WIRE } from "./request-modes.ts";
+import type { RelayConfig } from "./types.ts";
+import { asRecord, discardResponse, errorMessage, isSafeModelId } from "./util.ts";
 
 // Pi's extension loader aliases the public pi-ai package root to its compat entrypoint.
 // Resolve our pinned serializer runtime first, then import its private modules by absolute
 // URL so Jiti cannot rewrite subpaths as `compat.js/api/*`.
-//
-// OMP (oh-my-pi) aliases the same specifiers to a compat shim that neither exports
-// `buildSessionProjection` nor carries pi-ai's private module files, and Bun fails static
-// named-import validation at module link time. Load everything optionally instead and
-// skip native compaction when the host runtime cannot provide the serializers.
-type ConstrainedSamplingModule = typeof import("@earendil-works/pi-ai/api/constrained-sampling");
-type ResponsesSharedModule = typeof import("@earendil-works/pi-ai/api/openai-responses-shared");
-type TranscriptModule = typeof import("@earendil-works/pi-ai/utils/transcript");
-type CodingAgentModule = typeof import("@earendil-works/pi-coding-agent");
+// OMP aliases the same specifiers to a compat shim without these private modules, so load
+// everything optionally and skip native compaction when unavailable.
 type PrivateRuntime = {
-  createGrammarToolInputProperties: ConstrainedSamplingModule["createGrammarToolInputProperties"];
-  convertResponsesMessages: ResponsesSharedModule["convertResponsesMessages"];
-  prepareResponsesPrompt: ResponsesSharedModule["prepareResponsesPrompt"];
-  normalizeContext: TranscriptModule["normalizeContext"];
-  buildSessionProjection: CodingAgentModule["buildSessionProjection"];
-  convertToLlm: CodingAgentModule["convertToLlm"];
+  createGrammarToolInputProperties: (typeof import("@earendil-works/pi-ai/api/constrained-sampling"))["createGrammarToolInputProperties"];
+  convertResponsesMessages: (typeof import("@earendil-works/pi-ai/api/openai-responses-shared"))["convertResponsesMessages"];
+  prepareResponsesPrompt: (typeof import("@earendil-works/pi-ai/api/openai-responses-shared"))["prepareResponsesPrompt"];
+  normalizeContext: (typeof import("@earendil-works/pi-ai/utils/transcript"))["normalizeContext"];
+  buildSessionProjection: (typeof import("@earendil-works/pi-coding-agent"))["buildSessionProjection"];
+  convertToLlm: (typeof import("@earendil-works/pi-coding-agent"))["convertToLlm"];
 };
 
 async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
@@ -39,8 +37,6 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
     try {
       runtimeEntry = import.meta.resolve("@earendil-works/pi-ai");
     } catch {
-      // Bundled Pi's virtual imports have no path. Resolve the host installation
-      // using ESM lookup, since pi-ai's import-only exports reject require.resolve.
       if (!process.argv[1]) return undefined;
       const manifest = findPackageJSON(
         "@earendil-works/pi-ai",
@@ -49,38 +45,22 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
       if (!manifest) return undefined;
       runtimeEntry = new URL("./dist/index.js", pathToFileURL(manifest)).href;
     }
+    const sub = (rel: string) => import(new URL(rel, runtimeEntry).href);
     const [constrainedSampling, responsesShared, transcript, codingAgent] = await Promise.all([
-      import(
-        new URL("./api/constrained-sampling.js", runtimeEntry).href
-      ) as Promise<ConstrainedSamplingModule>,
-      import(
-        new URL("./api/openai-responses-shared.js", runtimeEntry).href
-      ) as Promise<ResponsesSharedModule>,
-      import(new URL("./utils/transcript.js", runtimeEntry).href) as Promise<TranscriptModule>,
-      import("@earendil-works/pi-coding-agent") as Promise<CodingAgentModule>,
+      sub("./api/constrained-sampling.js"),
+      sub("./api/openai-responses-shared.js"),
+      sub("./utils/transcript.js"),
+      import("@earendil-works/pi-coding-agent"),
     ]);
-    const { createGrammarToolInputProperties } = constrainedSampling;
-    const { convertResponsesMessages, prepareResponsesPrompt } = responsesShared;
-    const { normalizeContext } = transcript;
-    const { buildSessionProjection, convertToLlm } = codingAgent;
-    if (
-      typeof createGrammarToolInputProperties !== "function" ||
-      typeof convertResponsesMessages !== "function" ||
-      typeof prepareResponsesPrompt !== "function" ||
-      typeof normalizeContext !== "function" ||
-      typeof buildSessionProjection !== "function" ||
-      typeof convertToLlm !== "function"
-    ) {
-      return undefined;
-    }
-    return {
-      createGrammarToolInputProperties,
-      convertResponsesMessages,
-      prepareResponsesPrompt,
-      normalizeContext,
-      buildSessionProjection,
-      convertToLlm,
+    const runtime: PrivateRuntime = {
+      createGrammarToolInputProperties: constrainedSampling.createGrammarToolInputProperties,
+      convertResponsesMessages: responsesShared.convertResponsesMessages,
+      prepareResponsesPrompt: responsesShared.prepareResponsesPrompt,
+      normalizeContext: transcript.normalizeContext,
+      buildSessionProjection: codingAgent.buildSessionProjection,
+      convertToLlm: codingAgent.convertToLlm,
     };
+    return Object.values(runtime).every((fn) => typeof fn === "function") ? runtime : undefined;
   } catch {
     return undefined;
   }
@@ -89,47 +69,33 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
 const privateRuntime = await loadPrivateRuntime();
 
 const NATIVE_COMPACTION_KIND = "sub2api-codex-native-compaction";
-const LEGACY_NATIVE_COMPACTION_VERSION = 1;
-const NATIVE_COMPACTION_VERSION = 2;
+const LEGACY_VERSION = 1;
+const CURRENT_VERSION = 2;
 const NATIVE_COMPACTION_SUMMARY = "[OpenAI native compaction checkpoint]";
-// Large sessions (200k+ tokens) regularly need more than three minutes for a
-// remote compaction round trip, which aborted the request and forced the
-// textual fallback.
+// Large sessions (200k+ tokens) regularly need more than three minutes for remote compaction.
 const COMPACTION_TIMEOUT_MS = 300_000;
 const MAX_COMPACTION_RESPONSE_BYTES = 32 * 1024 * 1024;
 const MAX_RETAINED_COMPACTION_TOKENS = 64_000;
 const MAX_RETAINED_COMPACTION_BYTES = 16 * 1024 * 1024;
 const APPROXIMATE_CHARS_PER_TOKEN = 4;
 const ESTIMATED_IMAGE_TOKENS = 1_200;
-const UTF8_ENCODER = new TextEncoder();
+const SSE_LINE_BREAK = /\r\n|\r|\n/;
 const CODEX_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
 // OpenAI documents `compaction`; some Codex relays emit `compaction_summary`.
 // Both are opaque replay items and must be persisted without normalization.
 const COMPACTION_ITEM_TYPES = new Set(["compaction", "compaction_summary"]);
-const RETAINED_COMPACTION_MESSAGE_ROLES = new Set(["user", "developer", "system"]);
-
-interface CodexCompactionRelay {
-  provider: string;
-  responsesUrl: string;
-  apiKey: string;
-  compressServiceTier?: "fast" | "ultrafast" | null;
-  compressModel?: string | null;
-}
+const RETAINED_ROLES = new Set(["user", "developer", "system"]);
 
 type JsonObject = Record<string, unknown>;
-type ResponseItem = JsonObject;
-type NativeCodexCompactionVersion =
-  | typeof LEGACY_NATIVE_COMPACTION_VERSION
-  | typeof NATIVE_COMPACTION_VERSION;
 
 interface NativeCodexCompactionDetails {
   kind: typeof NATIVE_COMPACTION_KIND;
-  version: NativeCodexCompactionVersion;
+  version: typeof LEGACY_VERSION | typeof CURRENT_VERSION;
   provider: string;
   api: "openai-codex-responses";
   model: string;
   responsesUrl: string;
-  compactedWindow: ResponseItem[];
+  compactedWindow: JsonObject[];
   compactResponseId?: string;
   createdAt: string;
 }
@@ -140,196 +106,158 @@ type NativeCheckpoint = {
   details: NativeCodexCompactionDetails;
 };
 
-type NativeCheckpointResolution =
-  | { status: "none" }
-  | { status: "invalid"; reason: string }
-  | { status: "valid"; checkpoint: NativeCheckpoint };
+const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, "");
+const isNonNegativeNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
 
-class NativeCheckpointError extends Error {}
-
-function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function normalizeUrl(value: string) {
-  return value.trim().replace(/\/+$/, "");
-}
-
-function cloneItems(items: ResponseItem[]) {
-  return structuredClone(items);
-}
-
-function isCompactionItem(value: unknown): value is ResponseItem {
+function isCompactionItem(value: unknown): value is JsonObject {
+  const item = asRecord(value);
   return (
-    isJsonObject(value) &&
-    typeof value.type === "string" &&
-    COMPACTION_ITEM_TYPES.has(value.type) &&
-    (value.id === undefined ||
-      value.id === null ||
-      (typeof value.id === "string" && value.id.length > 0)) &&
-    typeof value.encrypted_content === "string" &&
-    value.encrypted_content.length > 0
+    item !== undefined &&
+    typeof item.type === "string" &&
+    COMPACTION_ITEM_TYPES.has(item.type) &&
+    (item.id === undefined ||
+      item.id === null ||
+      (typeof item.id === "string" && item.id.length > 0)) &&
+    typeof item.encrypted_content === "string" &&
+    item.encrypted_content.length > 0
   );
 }
 
-function isCompactedMessageContent(value: unknown) {
-  if (!isJsonObject(value) || typeof value.type !== "string") return false;
-  if (value.type === "input_text") return typeof value.text === "string";
-  if (value.type === "input_image") return typeof value.image_url === "string";
-  return false;
-}
-
-function isCompactedUserMessage(value: unknown) {
-  if (
-    !isJsonObject(value) ||
-    value.type !== "message" ||
-    value.role !== "user" ||
-    typeof value.id !== "string" ||
-    value.id.length === 0 ||
-    value.status !== "completed"
+function isRetainedMessage(value: unknown, legacy: boolean): value is JsonObject {
+  const item = asRecord(value);
+  if (!item) return false;
+  if (legacy) {
+    if (
+      item.type !== "message" ||
+      item.role !== "user" ||
+      typeof item.id !== "string" ||
+      item.id.length === 0 ||
+      item.status !== "completed"
+    ) {
+      return false;
+    }
+  } else if (
+    (item.type !== undefined && item.type !== "message") ||
+    typeof item.role !== "string" ||
+    !RETAINED_ROLES.has(item.role)
   ) {
     return false;
   }
-  return (
-    typeof value.content === "string" ||
-    (Array.isArray(value.content) && value.content.every(isCompactedMessageContent))
-  );
-}
-
-function isRetainedV2Message(value: unknown) {
-  if (
-    !isJsonObject(value) ||
-    (value.type !== undefined && value.type !== "message") ||
-    typeof value.role !== "string" ||
-    !RETAINED_COMPACTION_MESSAGE_ROLES.has(value.role)
-  ) {
-    return false;
+  if (typeof item.content === "string") return true;
+  if (!Array.isArray(item.content)) return false;
+  for (const part of item.content) {
+    const obj = asRecord(part);
+    if (
+      !obj ||
+      (obj.type === "input_text"
+        ? typeof obj.text !== "string"
+        : obj.type !== "input_image" || typeof obj.image_url !== "string")
+    ) {
+      return false;
+    }
   }
-  return (
-    typeof value.content === "string" ||
-    (Array.isArray(value.content) && value.content.every(isCompactedMessageContent))
-  );
+  return true;
 }
 
 function parseCompactedWindow(
   value: unknown,
-  version: NativeCodexCompactionVersion,
-): ResponseItem[] | undefined {
-  if (!Array.isArray(value) || value.length === 0 || !value.every(isJsonObject)) return undefined;
-  const compactionIndexes = value.flatMap((item, index) =>
-    isJsonObject(item) && typeof item.type === "string" && COMPACTION_ITEM_TYPES.has(item.type)
-      ? [index]
-      : [],
-  );
-  if (compactionIndexes.length !== 1 || compactionIndexes[0] !== value.length - 1) {
-    return undefined;
+  version: typeof LEGACY_VERSION | typeof CURRENT_VERSION,
+): JsonObject[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const last = value.length - 1;
+  if (!isCompactionItem(value[last])) return undefined;
+  const legacy = version === LEGACY_VERSION;
+  for (let i = 0; i < last; i += 1) {
+    if (!isRetainedMessage(value[i], legacy)) return undefined;
   }
-  if (!isCompactionItem(value.at(-1))) return undefined;
-  const isRetainedMessage =
-    version === LEGACY_NATIVE_COMPACTION_VERSION ? isCompactedUserMessage : isRetainedV2Message;
-  if (value.slice(0, -1).some((item) => !isRetainedMessage(item))) return undefined;
-  return structuredClone(value) as ResponseItem[];
+  return structuredClone(value) as JsonObject[];
 }
 
-function estimateRetainedMessageTokens(item: ResponseItem) {
-  const content = item.content;
+function estimateRetainedMessageTokens(item: JsonObject) {
+  const { content } = item;
   if (typeof content === "string") return Math.ceil(content.length / APPROXIMATE_CHARS_PER_TOKEN);
   if (!Array.isArray(content)) return 0;
-  return content.reduce((tokens, part) => {
-    if (!isJsonObject(part)) return tokens;
-    if (part.type === "input_text" && typeof part.text === "string") {
-      return tokens + Math.ceil(part.text.length / APPROXIMATE_CHARS_PER_TOKEN);
+  let tokens = 0;
+  for (const part of content) {
+    const obj = asRecord(part);
+    if (!obj) continue;
+    if (obj.type === "input_text" && typeof obj.text === "string") {
+      tokens += Math.ceil(obj.text.length / APPROXIMATE_CHARS_PER_TOKEN);
+    } else if (obj.type === "input_image") {
+      tokens += ESTIMATED_IMAGE_TOKENS;
     }
-    return part.type === "input_image" ? tokens + ESTIMATED_IMAGE_TOKENS : tokens;
-  }, 0);
+  }
+  return tokens;
 }
 
-function retainedMessageBytes(item: ResponseItem) {
-  return UTF8_ENCODER.encode(JSON.stringify(item)).byteLength;
-}
-
-function selectRetainedV2Messages(input: ResponseItem[]) {
+function selectRetainedV2Messages(input: JsonObject[]) {
   let remainingTokens = MAX_RETAINED_COMPACTION_TOKENS;
   let remainingBytes = MAX_RETAINED_COMPACTION_BYTES;
-  const retainedReversed: ResponseItem[] = [];
-  const candidates = input.filter(isRetainedV2Message);
-  for (let index = candidates.length - 1; index >= 0; index -= 1) {
-    const item = candidates[index]!;
+  const retained: JsonObject[] = [];
+  for (let i = input.length - 1; i >= 0; i -= 1) {
+    const item = input[i]!;
+    if (!isRetainedMessage(item, false)) continue;
     const tokens = estimateRetainedMessageTokens(item);
-    const bytes = retainedMessageBytes(item);
-    if (tokens > remainingTokens || bytes > remainingBytes) break;
-    retainedReversed.push(item);
+    if (tokens > remainingTokens) break;
+    const bytes = Buffer.byteLength(JSON.stringify(item), "utf8");
+    if (bytes > remainingBytes) break;
+    retained.push(item);
     remainingTokens -= tokens;
     remainingBytes -= bytes;
   }
-  retainedReversed.reverse();
-  return retainedReversed;
-}
-
-function buildV2CompactedWindow(input: ResponseItem[], compactionItem: ResponseItem) {
-  return parseCompactedWindow(
-    [...selectRetainedV2Messages(input), compactionItem],
-    NATIVE_COMPACTION_VERSION,
-  );
+  retained.reverse();
+  return retained;
 }
 
 function parseNativeCompactionDetails(value: unknown): NativeCodexCompactionDetails | undefined {
-  if (!isJsonObject(value)) return undefined;
+  const record = asRecord(value);
   if (
-    value.kind !== NATIVE_COMPACTION_KIND ||
-    (value.version !== LEGACY_NATIVE_COMPACTION_VERSION &&
-      value.version !== NATIVE_COMPACTION_VERSION)
+    !record ||
+    record.kind !== NATIVE_COMPACTION_KIND ||
+    (record.version !== LEGACY_VERSION && record.version !== CURRENT_VERSION) ||
+    typeof record.provider !== "string" ||
+    record.api !== "openai-codex-responses" ||
+    typeof record.model !== "string" ||
+    typeof record.responsesUrl !== "string" ||
+    typeof record.createdAt !== "string" ||
+    (record.compactResponseId !== undefined && typeof record.compactResponseId !== "string")
   ) {
     return undefined;
   }
-  if (
-    typeof value.provider !== "string" ||
-    value.api !== "openai-codex-responses" ||
-    typeof value.model !== "string" ||
-    typeof value.responsesUrl !== "string" ||
-    typeof value.createdAt !== "string" ||
-    (value.compactResponseId !== undefined && typeof value.compactResponseId !== "string")
-  ) {
-    return undefined;
-  }
-  const compactedWindow = parseCompactedWindow(value.compactedWindow, value.version);
+  const compactedWindow = parseCompactedWindow(record.compactedWindow, record.version);
   if (!compactedWindow) return undefined;
   return {
     kind: NATIVE_COMPACTION_KIND,
-    version: value.version,
-    provider: value.provider,
+    version: record.version,
+    provider: record.provider,
     api: "openai-codex-responses",
-    model: value.model,
-    responsesUrl: normalizeUrl(value.responsesUrl),
+    model: record.model,
+    responsesUrl: normalizeUrl(record.responsesUrl),
     compactedWindow,
-    compactResponseId: value.compactResponseId,
-    createdAt: value.createdAt,
+    compactResponseId: record.compactResponseId,
+    createdAt: record.createdAt,
   };
-}
-
-function findLatestCompaction(branch: readonly SessionEntry[]) {
-  for (let index = branch.length - 1; index >= 0; index -= 1) {
-    const entry = branch[index];
-    if (entry?.type === "compaction") return { index, entry };
-  }
-  return undefined;
 }
 
 function resolveNativeCheckpoint(
   branch: readonly SessionEntry[],
-  relay: CodexCompactionRelay,
+  relay: RelayConfig,
   model: Model<any>,
-): NativeCheckpointResolution {
-  const latest = findLatestCompaction(branch);
-  if (!latest) return { status: "none" };
+):
+  | { status: "none" }
+  | { status: "invalid"; reason: string }
+  | { status: "valid"; checkpoint: NativeCheckpoint } {
+  let index = branch.length - 1;
+  while (index >= 0 && branch[index]?.type !== "compaction") index -= 1;
+  if (index < 0) return { status: "none" };
+  const entry = branch[index] as Extract<SessionEntry, { type: "compaction" }>;
+  const claimsNative =
+    entry.summary === NATIVE_COMPACTION_SUMMARY ||
+    asRecord(entry.details)?.kind === NATIVE_COMPACTION_KIND;
+  if (!claimsNative) return { status: "none" };
 
-  const rawDetails = latest.entry.details;
-  const claimsNativeState =
-    latest.entry.summary === NATIVE_COMPACTION_SUMMARY ||
-    (isJsonObject(rawDetails) && rawDetails.kind === NATIVE_COMPACTION_KIND);
-  if (!claimsNativeState) return { status: "none" };
-
-  const details = parseNativeCompactionDetails(rawDetails);
+  const details = parseNativeCompactionDetails(entry.details);
   if (!details) return { status: "invalid", reason: "checkpoint details are malformed" };
   if (
     details.provider !== relay.provider ||
@@ -339,43 +267,30 @@ function resolveNativeCheckpoint(
   ) {
     return { status: "invalid", reason: "checkpoint belongs to a different model or relay" };
   }
-  return {
-    status: "valid",
-    checkpoint: { index: latest.index, entry: latest.entry, details },
-  };
-}
-
-function toTools(pi: ExtensionAPI): Tool[] {
-  return pi.getAllTools().map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.parameters,
-  }));
+  return { status: "valid", checkpoint: { index, entry, details } };
 }
 
 function serializeMessages(
   rt: PrivateRuntime,
   pi: ExtensionAPI,
   model: Model<any>,
-  messages: ReturnType<CodingAgentModule["buildSessionProjection"]>["messages"],
+  messages: ReturnType<PrivateRuntime["buildSessionProjection"]>["messages"],
   replay?: { initialEffort?: string },
 ) {
-  const allTools = toTools(pi);
   const activeNames = new Set(pi.getActiveTools());
-  const activeTools = allTools.filter((tool) => activeNames.has(tool.name));
-  const compat = model.compat as
-    | {
-        supportsOpenAIGrammarTools?: boolean;
-        supportsStrictMode?: boolean;
-        supportsMidConvoSystemMessages?: boolean;
-        supportsMidConvoEffort?: boolean;
-        supportsAdditionalTools?: boolean;
-        supportsToolSearch?: boolean;
-      }
-    | undefined;
-  const supportsGrammarTools = compat?.supportsOpenAIGrammarTools ?? false;
-  // Mirror the host Codex adapter's serializer options so the replay prefix matches
-  // the input items it sends.
+  const activeTools: Tool[] = [];
+  for (const tool of pi.getAllTools()) {
+    if (activeNames.has(tool.name)) {
+      activeTools.push({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      });
+    }
+  }
+  const compat = asRecord(model.compat);
+  const supportsGrammarTools = compat?.supportsOpenAIGrammarTools === true;
+  // Mirror the host Codex adapter's serializer options so the replay prefix matches.
   const llmMessages = rt.convertToLlm(messages);
   // A compact request has its own current prompt; fold transcript updates
   // there even if live turns keep them in place. Replay must match the turn.
@@ -390,15 +305,16 @@ function serializeMessages(
       supportsGrammarTools,
     ),
     supportsMidConvoSystemMessages: midConvo,
-    supportsAdditionalTools: compat?.supportsAdditionalTools ?? false,
-    supportsToolSearch: compat?.supportsToolSearch ?? false,
+    supportsAdditionalTools: compat?.supportsAdditionalTools === true,
+    supportsToolSearch: compat?.supportsToolSearch === true,
     toolOptions: {
       strict: null,
-      supportsStrictMode: compat?.supportsStrictMode ?? true,
+      supportsStrictMode:
+        typeof compat?.supportsStrictMode === "boolean" ? compat.supportsStrictMode : true,
       supportsOpenAIGrammarTools: supportsGrammarTools,
     },
   };
-  const input = replay
+  const items = (replay
     ? rt.prepareResponsesPrompt(model, context, CODEX_TOOL_CALL_PROVIDERS, {
         ...options,
         configurationUpdateEffort: compat?.supportsMidConvoEffort
@@ -406,14 +322,18 @@ function serializeMessages(
           : undefined,
         effortBaseline: "initial",
       }).input
-    : rt.convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, options);
-  const items = structuredClone(input) as unknown as ResponseItem[];
+    : rt.convertResponsesMessages(
+        model,
+        context,
+        CODEX_TOOL_CALL_PROVIDERS,
+        options,
+      )) as unknown as JsonObject[];
+
   if (replay) {
     // Historical changes precede assistant output. Only the synthetic effort
     // for a forthcoming turn can appear at the end, and Pi may coalesce it.
     if (isEffortUpdate(items.at(-1))) items.pop();
-    // The compaction entry emits its summary as the first user message. Keep
-    // Pi's entire live prologue (prompt and any tool declarations) before it.
+    // Keep Pi's entire live prologue (prompt and any tool declarations) before the summary.
     const summaryIndex = items.findIndex((item) => item.role === "user");
     return summaryIndex < 0 ? [] : items.slice(summaryIndex);
   }
@@ -432,103 +352,50 @@ function buildCompactionInput(
   rt: PrivateRuntime,
   pi: ExtensionAPI,
   model: Model<any>,
-  relay: CodexCompactionRelay,
   branch: SessionEntry[],
+  checkpoint: NativeCheckpoint | undefined,
 ) {
-  const checkpoint = resolveNativeCheckpoint(branch, relay, model);
-  if (checkpoint.status === "invalid") throw new NativeCheckpointError(checkpoint.reason);
   const projection = rt.buildSessionProjection(branch, branch.at(-1)?.id ?? null);
-  if (checkpoint.status === "valid") {
-    const postIds = new Set(branch.slice(checkpoint.checkpoint.index + 1).map((entry) => entry.id));
-    return {
-      input: [
-        ...cloneItems(checkpoint.checkpoint.details.compactedWindow),
-        ...serializeMessages(
-          rt,
-          pi,
-          model,
-          projection.entries
-            .filter((entry) => postIds.has(entry.sourceEntry.id))
-            .flatMap((entry) => entry.messages),
-        ),
-      ],
-    };
+  if (!checkpoint) return serializeMessages(rt, pi, model, projection.messages);
+
+  const postIds = new Set<string>();
+  for (let i = checkpoint.index + 1; i < branch.length; i += 1) postIds.add(branch[i]!.id);
+  const postMessages: typeof projection.messages = [];
+  for (const entry of projection.entries) {
+    if (postIds.has(entry.sourceEntry.id)) postMessages.push(...entry.messages);
   }
-
-  return {
-    input: serializeMessages(rt, pi, model, projection.messages),
-  };
-}
-
-async function readBoundedResponse(response: Response) {
-  const declaredLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_COMPACTION_RESPONSE_BYTES) {
-    void response.body?.cancel().catch(() => undefined);
-    throw new Error(`response exceeds ${MAX_COMPACTION_RESPONSE_BYTES} bytes`);
-  }
-  if (!response.body) return "";
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let bytesRead = 0;
-  let text = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytesRead += value.byteLength;
-    if (bytesRead > MAX_COMPACTION_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error(`response exceeds ${MAX_COMPACTION_RESPONSE_BYTES} bytes`);
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return text + decoder.decode();
-}
-
-function parseNonNegativeNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-function isNonNegativeNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-function isCompactionUsage(value: unknown) {
-  if (!isJsonObject(value)) return false;
-  const inputDetails = value.input_tokens_details;
-  const outputDetails = value.output_tokens_details;
-  return (
-    isNonNegativeNumber(value.input_tokens) &&
-    isJsonObject(inputDetails) &&
-    isNonNegativeNumber(inputDetails.cached_tokens) &&
-    (inputDetails.cache_write_tokens === undefined ||
-      isNonNegativeNumber(inputDetails.cache_write_tokens)) &&
-    isNonNegativeNumber(value.output_tokens) &&
-    isJsonObject(outputDetails) &&
-    isNonNegativeNumber(outputDetails.reasoning_tokens) &&
-    isNonNegativeNumber(value.total_tokens)
-  );
+  return [...checkpoint.details.compactedWindow, ...serializeMessages(rt, pi, model, postMessages)];
 }
 
 function parseCompactionUsage(model: Model<any>, value: unknown): Usage | undefined {
-  if (!isJsonObject(value)) return undefined;
-  const inputDetails = isJsonObject(value.input_tokens_details)
-    ? value.input_tokens_details
-    : undefined;
-  const outputDetails = isJsonObject(value.output_tokens_details)
-    ? value.output_tokens_details
-    : undefined;
-  const totalInput = parseNonNegativeNumber(value.input_tokens);
-  const cacheRead = parseNonNegativeNumber(inputDetails?.cached_tokens);
-  const cacheWrite = parseNonNegativeNumber(inputDetails?.cache_write_tokens);
-  const output = parseNonNegativeNumber(value.output_tokens);
+  if (value === undefined) return undefined;
+  const record = asRecord(value);
+  const inputDetails = record ? asRecord(record.input_tokens_details) : undefined;
+  const outputDetails = record ? asRecord(record.output_tokens_details) : undefined;
+  const totalInput = record?.input_tokens;
+  const cacheRead = inputDetails?.cached_tokens;
+  const rawCacheWrite = inputDetails?.cache_write_tokens;
+  const output = record?.output_tokens;
+  const reasoning = outputDetails?.reasoning_tokens;
+  const totalTokens = record?.total_tokens;
+  if (
+    !isNonNegativeNumber(totalInput) ||
+    !isNonNegativeNumber(cacheRead) ||
+    (rawCacheWrite !== undefined && !isNonNegativeNumber(rawCacheWrite)) ||
+    !isNonNegativeNumber(output) ||
+    !isNonNegativeNumber(reasoning) ||
+    !isNonNegativeNumber(totalTokens)
+  ) {
+    throw new Error("remote compaction completed with invalid usage");
+  }
+  const cacheWrite = rawCacheWrite ?? 0;
   const usage: Usage = {
     input: Math.max(0, totalInput - cacheRead - cacheWrite),
     output,
     cacheRead,
     cacheWrite,
-    reasoning: parseNonNegativeNumber(outputDetails?.reasoning_tokens),
-    totalTokens: parseNonNegativeNumber(value.total_tokens) || totalInput + output,
+    reasoning,
+    totalTokens: totalTokens || totalInput + output,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
   calculateCost(model, usage);
@@ -546,56 +413,43 @@ function normalizeCreatedAt(value: unknown) {
   return new Date().toISOString();
 }
 
-function parseSseEvents(text: string) {
-  const events: JsonObject[] = [];
+function remoteCompactionFailureMessage(event: JsonObject) {
+  const error = asRecord(event.response)?.error ?? event.error;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  const message = asRecord(error)?.message ?? event.message;
+  return typeof message === "string" && message.trim()
+    ? message.trim()
+    : "upstream response failed";
+}
+
+// Stream-parses the SSE response per chunk without buffering the full 32 MiB
+// payload or accumulating intermediate event arrays in memory.
+async function parseRemoteCompactionResponse(response: Response, model: Model<any>) {
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_COMPACTION_RESPONSE_BYTES) {
+    discardResponse(response);
+    throw new Error(`response exceeds ${MAX_COMPACTION_RESPONSE_BYTES} bytes`);
+  }
+
+  let completedResponse: JsonObject | undefined;
+  let outputItemCount = 0;
+  const compactionItems: JsonObject[] = [];
   let dataLines: string[] = [];
-  const flush = () => {
+
+  const flushEvent = () => {
     if (dataLines.length === 0) return;
-    const data = dataLines.join("\n").trim();
+    const data = (dataLines.length === 1 ? dataLines[0]! : dataLines.join("\n")).trim();
     dataLines = [];
     if (!data || data === "[DONE]") return;
-    let event: unknown;
+
+    let parsed: unknown;
     try {
-      event = JSON.parse(data);
+      parsed = JSON.parse(data);
     } catch {
       throw new Error("remote compaction stream returned invalid JSON");
     }
-    if (!isJsonObject(event)) {
-      throw new Error("remote compaction stream returned an invalid event");
-    }
-    events.push(event);
-  };
-
-  for (const line of text.split(/\r\n|\r|\n/)) {
-    if (line === "") {
-      flush();
-      continue;
-    }
-    if (!line.startsWith("data:")) continue;
-    const data = line.slice("data:".length);
-    dataLines.push(data.startsWith(" ") ? data.slice(1) : data);
-  }
-  flush();
-  return events;
-}
-
-function remoteCompactionFailureMessage(event: JsonObject) {
-  const response = isJsonObject(event.response) ? event.response : undefined;
-  const error = response?.error ?? event.error;
-  if (typeof error === "string" && error.trim()) return error.trim();
-  if (isJsonObject(error) && typeof error.message === "string" && error.message.trim()) {
-    return error.message.trim();
-  }
-  if (typeof event.message === "string" && event.message.trim()) return event.message.trim();
-  return "upstream response failed";
-}
-
-function parseRemoteCompactionStream(text: string) {
-  let completedResponse: JsonObject | undefined;
-  let outputItemCount = 0;
-  const compactionItems: ResponseItem[] = [];
-
-  for (const event of parseSseEvents(text)) {
+    const event = asRecord(parsed);
+    if (!event) throw new Error("remote compaction stream returned an invalid event");
     if (completedResponse) {
       throw new Error("remote compaction stream returned an event after response.completed");
     }
@@ -604,14 +458,59 @@ function parseRemoteCompactionStream(text: string) {
     }
     if (event.type === "response.output_item.done") {
       outputItemCount += 1;
-      if (isCompactionItem(event.item)) compactionItems.push(structuredClone(event.item));
-      continue;
-    }
-    if (event.type === "response.completed") {
-      if (completedResponse || !isJsonObject(event.response)) {
+      if (isCompactionItem(event.item)) compactionItems.push(event.item);
+    } else if (event.type === "response.completed") {
+      const completed = asRecord(event.response);
+      if (!completed)
         throw new Error("remote compaction stream returned an invalid completed event");
+      completedResponse = completed;
+    }
+  };
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let bytesRead = 0;
+    let remainder = "";
+    let pendingCR = false;
+    let streamDone = false;
+
+    const consume = (chunk: string, final: boolean) => {
+      if (!chunk && !final) return;
+      if (pendingCR) {
+        pendingCR = false;
+        if (chunk.startsWith("\n")) chunk = chunk.slice(1);
       }
-      completedResponse = event.response;
+      const text = remainder + chunk;
+      const lines = text.split(SSE_LINE_BREAK);
+      remainder = final ? "" : (lines.pop() ?? "");
+      if (!final && text.endsWith("\r")) pendingCR = true;
+      for (const line of lines) {
+        if (line === "") flushEvent();
+        else if (line.startsWith("data:")) {
+          dataLines.push(line.charCodeAt(5) === 32 ? line.slice(6) : line.slice(5));
+        }
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          streamDone = true;
+          break;
+        }
+        bytesRead += value.byteLength;
+        if (bytesRead > MAX_COMPACTION_RESPONSE_BYTES) {
+          throw new Error(`response exceeds ${MAX_COMPACTION_RESPONSE_BYTES} bytes`);
+        }
+        consume(decoder.decode(value, { stream: true }), false);
+      }
+      const tail = decoder.decode();
+      if (tail || remainder) consume(tail, true);
+      flushEvent();
+    } finally {
+      if (!streamDone) await reader.cancel().catch(() => undefined);
     }
   }
 
@@ -626,22 +525,19 @@ function parseRemoteCompactionStream(text: string) {
   if (typeof completedResponse.id !== "string" || completedResponse.id.length === 0) {
     throw new Error("remote compaction completed without a response id");
   }
-  if (completedResponse.usage !== undefined && !isCompactionUsage(completedResponse.usage)) {
-    throw new Error("remote compaction completed with invalid usage");
-  }
 
   return {
     compactionItem: compactionItems[0]!,
     responseId: completedResponse.id,
     createdAt: normalizeCreatedAt(completedResponse.created_at),
-    usage: completedResponse.usage,
+    usage: parseCompactionUsage(model, completedResponse.usage),
   };
 }
 
 async function compactRemotely(params: {
-  relay: CodexCompactionRelay;
+  relay: RelayConfig;
   model: Model<any>;
-  input: ResponseItem[];
+  input: JsonObject[];
   lead?: ReturnType<PrivateRuntime["convertResponsesMessages"]>[number];
   serviceTier?: string;
   signal: AbortSignal;
@@ -654,10 +550,11 @@ async function compactRemotely(params: {
     stream: true,
     store: false,
   };
-  const cachedCompaction = preserveCodexDeveloperPrompt(compactionRequest, {
-    id: params.model.id,
-    api: "openai-codex-responses",
-  });
+  const body =
+    preserveCodexDeveloperPrompt(compactionRequest, {
+      id: params.model.id,
+      api: "openai-codex-responses",
+    }) ?? compactionRequest;
   const response = await fetch(normalizeUrl(params.relay.responsesUrl), {
     method: "POST",
     headers: {
@@ -666,56 +563,42 @@ async function compactRemotely(params: {
       "Content-Type": "application/json",
       "x-codex-beta-features": "remote_compaction_v2",
     },
-    body: JSON.stringify(cachedCompaction ?? compactionRequest),
+    body: JSON.stringify(body),
     redirect: "error",
     signal,
   });
-  const text = await readBoundedResponse(response);
   if (!response.ok) {
+    discardResponse(response);
     throw new Error(`remote compaction returned HTTP ${response.status}`);
   }
   const contentType = response.headers.get("content-type")?.toLowerCase();
   if (contentType && !contentType.includes("text/event-stream")) {
+    discardResponse(response);
     throw new Error("remote compaction returned a non-SSE response");
   }
 
-  const parsed = parseRemoteCompactionStream(text);
-  const compactedWindow = buildV2CompactedWindow(params.input, parsed.compactionItem);
-  if (!compactedWindow) throw new Error("remote compaction produced an invalid replay window");
-
+  const parsed = await parseRemoteCompactionResponse(response, params.model);
   return {
-    compactedWindow,
+    compactedWindow: [
+      ...structuredClone(selectRetainedV2Messages(params.input)),
+      parsed.compactionItem,
+    ],
     compactResponseId: parsed.responseId,
     createdAt: parsed.createdAt,
-    usage: parseCompactionUsage(params.model, parsed.usage),
+    usage: parsed.usage,
   };
-}
-
-function valuesEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
-      return false;
-    }
-    return left.every((value, index) => valuesEqual(value, right[index]));
-  }
-  if (isJsonObject(left) || isJsonObject(right)) {
-    if (!isJsonObject(left) || !isJsonObject(right)) return false;
-    const leftKeys = Object.keys(left).sort();
-    const rightKeys = Object.keys(right).sort();
-    return (
-      valuesEqual(leftKeys, rightKeys) &&
-      leftKeys.every((key) => valuesEqual(left[key], right[key]))
-    );
-  }
-  return false;
 }
 
 function findUniqueSequence(items: unknown[], sequence: unknown[]) {
   if (sequence.length === 0 || sequence.length > items.length) return undefined;
   let matchIndex: number | undefined;
-  for (let index = 0; index <= items.length - sequence.length; index += 1) {
-    if (!sequence.every((item, offset) => valuesEqual(item, items[index + offset]))) continue;
+  const limit = items.length - sequence.length;
+  for (let index = 0; index <= limit; index += 1) {
+    let offset = 0;
+    while (offset < sequence.length && isDeepStrictEqual(items[index + offset], sequence[offset])) {
+      offset += 1;
+    }
+    if (offset < sequence.length) continue;
     if (matchIndex !== undefined) return undefined;
     matchIndex = index;
   }
@@ -725,11 +608,9 @@ function findUniqueSequence(items: unknown[], sequence: unknown[]) {
 function isEffortUpdate(
   item: unknown,
 ): item is { type: "configuration_update"; reasoning: { effort: string } } {
+  const obj = asRecord(item);
   return (
-    isJsonObject(item) &&
-    item.type === "configuration_update" &&
-    isJsonObject(item.reasoning) &&
-    typeof item.reasoning.effort === "string"
+    obj?.type === "configuration_update" && typeof asRecord(obj.reasoning)?.effort === "string"
   );
 }
 
@@ -737,36 +618,43 @@ function rewriteProviderPayload(
   rt: PrivateRuntime,
   pi: ExtensionAPI,
   ctx: ExtensionContext,
-  relay: CodexCompactionRelay,
+  relay: RelayConfig,
   payload: unknown,
 ) {
   const model = ctx.model;
-  if (!model || model.api !== "openai-codex-responses" || !isJsonObject(payload)) {
+  const request = asRecord(payload);
+  if (
+    !model ||
+    model.api !== "openai-codex-responses" ||
+    !request ||
+    request.model !== model.id ||
+    !Array.isArray(request.input)
+  ) {
     return undefined;
   }
-  if (payload.model !== model.id || !Array.isArray(payload.input)) return undefined;
 
   const branch = ctx.sessionManager.getBranch() as SessionEntry[];
   const checkpoint = resolveNativeCheckpoint(branch, relay, model);
   if (checkpoint.status !== "valid") return undefined;
 
   const { entry, index, details } = checkpoint.checkpoint;
-  const firstKeptIndex = branch.findIndex(
-    (candidate, candidateIndex) =>
-      candidateIndex < index && candidate.id === entry.firstKeptEntryId,
-  );
-  if (firstKeptIndex < 0) return undefined;
+  let hasFirstKept = false;
+  for (let i = 0; i < index; i += 1) {
+    if (branch[i]?.id === entry.firstKeptEntryId) {
+      hasFirstKept = true;
+      break;
+    }
+  }
+  if (!hasFirstKept) return undefined;
 
   const prefixMessages = rt.buildSessionProjection(branch.slice(0, index + 1), entry.id).messages;
-  const initialEffort =
-    isJsonObject(payload.reasoning) && typeof payload.reasoning.effort === "string"
-      ? payload.reasoning.effort
-      : undefined;
+  const rawEffort = asRecord(request.reasoning)?.effort;
+  const initialEffort = typeof rawEffort === "string" ? rawEffort : undefined;
   const expectedPrefix = serializeMessages(rt, pi, model, prefixMessages, { initialEffort });
-  const prefixIndex = findUniqueSequence(payload.input, expectedPrefix);
+  const prefixIndex = findUniqueSequence(request.input, expectedPrefix);
   if (prefixIndex === undefined) return undefined;
-  const tailIndex = prefixIndex + expectedPrefix.length;
-  const prologue = payload.input.slice(0, prefixIndex);
+
+  const prologue = request.input.slice(0, prefixIndex);
   const precedingEffort = prologue.findLast(isEffortUpdate)?.reasoning.effort ?? initialEffort;
   // Pi omits repeated efforts. The tail can still depend on the last change
   // in the history we replace with the opaque checkpoint.
@@ -775,12 +663,12 @@ function rewriteProviderPayload(
     lastChange && lastChange.reasoning.effort !== precedingEffort ? [lastChange] : [];
 
   const rewritten: JsonObject = {
-    ...payload,
+    ...request,
     input: [
-      ...structuredClone(prologue),
-      ...cloneItems(details.compactedWindow),
+      ...prologue,
+      ...details.compactedWindow,
       ...retainedChange,
-      ...structuredClone(payload.input.slice(tailIndex)),
+      ...request.input.slice(prefixIndex + expectedPrefix.length),
     ],
   };
   delete rewritten.previous_response_id;
@@ -788,61 +676,54 @@ function rewriteProviderPayload(
   return rewritten;
 }
 
-function supportedRelay(
-  ctx: ExtensionContext,
-  getRelay: (provider: string) => CodexCompactionRelay | undefined,
-) {
-  if (ctx.model?.api !== "openai-codex-responses") return undefined;
-  return getRelay(ctx.model.provider);
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-type CommandCompactionOptions = {
-  model?: string;
-  serviceTier?: "default" | "priority" | "ultrafast";
-};
-
-function parseCompressArguments(args: string): CommandCompactionOptions | undefined {
-  const parts = args.trim() ? args.trim().split(/\s+/) : [];
-  const tiers = { default: "default", fast: "priority", ultrafast: "ultrafast" } as const;
-  const isTier = (value: string): value is keyof typeof tiers => Object.hasOwn(tiers, value);
-  if (!parts.length) return {};
-  if (parts.length === 1 && isTier(parts[0]!)) return { serviceTier: tiers[parts[0]!] };
+function parseCompressArguments(args: string) {
+  const trimmed = args.trim();
+  if (!trimmed) return {};
+  const parts = trimmed.split(/\s+/);
+  const tierOf = (value: string) =>
+    Object.hasOwn(SERVICE_TIER_WIRE, value)
+      ? SERVICE_TIER_WIRE[value as keyof typeof SERVICE_TIER_WIRE]
+      : undefined;
+  if (parts.length === 1) {
+    const tier = tierOf(parts[0]!);
+    if (tier) return { serviceTier: tier };
+  }
   if (parts.length > 2 || !isSafeModelId(parts[0])) return undefined;
-  const tier = parts[1];
-  if (tier !== undefined && !isTier(tier)) return undefined;
-  return { model: parts[0], serviceTier: tier === undefined ? undefined : tiers[tier] };
+  const serviceTier = parts[1] === undefined ? undefined : tierOf(parts[1]);
+  if (parts[1] !== undefined && !serviceTier) return undefined;
+  return { model: parts[0], serviceTier };
 }
 
 export function registerCodexCompaction(
   pi: ExtensionAPI,
-  getRelay: (provider: string) => CodexCompactionRelay | undefined,
+  getRelay: (provider: string) => RelayConfig | undefined,
   // Resolves the conversation model's tier, never the compress_model override.
   getConversationServiceTier: (model: Model<any>) => string | undefined = () => undefined,
   enableCommand = false,
 ) {
   const rt = privateRuntime;
-  // Hosts without pi's private serializer modules (OMP's compat shim) keep their own
-  // compaction path; native Codex compaction is a pi-only enhancement.
+  // Hosts without pi's private serializer modules (OMP's compat shim) keep their own compaction.
   if (!rt) return;
 
+  const supportedRelay = (ctx: ExtensionContext) =>
+    ctx.model?.api === "openai-codex-responses" ? getRelay(ctx.model.provider) : undefined;
+
   let pending:
-    | (CommandCompactionOptions & {
+    | {
+        model?: string;
+        serviceTier?: (typeof SERVICE_TIER_WIRE)[keyof typeof SERVICE_TIER_WIRE];
         marker: string;
         sessionId: string;
         provider: string;
         conversationModel: string;
-      })
+      }
     | undefined;
 
   if (enableCommand) {
     pi.registerCommand("openai-compress", {
       description: "Compact with OpenAI: [model] [default|fast|ultrafast] (one request only)",
       handler: async (args, ctx) => {
-        const relay = supportedRelay(ctx, getRelay);
+        const relay = supportedRelay(ctx);
         if (!relay || !ctx.model) {
           ctx.ui.notify("/openai-compress requires a Sub2API OpenAI Codex model.", "warning");
           return;
@@ -873,8 +754,7 @@ export function registerCodexCompaction(
         };
         try {
           ctx.compact({
-            // Correlate the asynchronous hook with this command, not an unrelated
-            // automatic/manual compaction. Never send the marker to the provider.
+            // Correlate the asynchronous hook with this command; never sent to the provider.
             customInstructions: request.marker,
             onComplete: () => {
               clear();
@@ -891,40 +771,29 @@ export function registerCodexCompaction(
 
   pi.on("session_before_compact", async (event: SessionBeforeCompactEvent, ctx) => {
     const command = pending?.marker === event.customInstructions ? pending : undefined;
-    const relay = supportedRelay(ctx, getRelay);
+    const relay = supportedRelay(ctx);
     const model = ctx.model;
     if (
       command &&
       (command.sessionId !== ctx.sessionManager.getSessionId() ||
         command.provider !== relay?.provider ||
         command.conversationModel !== model?.id)
-    )
-      return { cancel: true };
-    if (!relay || !model) return undefined;
-
-    const priorCheckpoint = resolveNativeCheckpoint(
-      event.branchEntries as SessionEntry[],
-      relay,
-      model,
-    );
-    if (priorCheckpoint.status === "invalid") {
-      if (ctx.hasUI) {
-        ctx.ui.notify(`Codex native compaction stopped: ${priorCheckpoint.reason}`, "error");
-      }
+    ) {
       return { cancel: true };
     }
-    const hasNativeCheckpoint = priorCheckpoint.status === "valid";
+    if (!relay || !model) return undefined;
+
+    const branch = event.branchEntries as SessionEntry[];
+    const prior = resolveNativeCheckpoint(branch, relay, model);
+    if (prior.status === "invalid") {
+      if (ctx.hasUI) ctx.ui.notify(`Codex native compaction stopped: ${prior.reason}`, "error");
+      return { cancel: true };
+    }
+    const activeCheckpoint = prior.status === "valid" ? prior.checkpoint : undefined;
     try {
-      const built = buildCompactionInput(
-        rt,
-        pi,
-        model,
-        relay,
-        event.branchEntries as SessionEntry[],
-      );
+      const input = buildCompactionInput(rt, pi, model, branch, activeCheckpoint);
       const compressModelId = command?.model ?? relay.compressModel ?? model.id;
-      // Keep serialization and checkpoint identity tied to the conversation model.
-      // Unknown relay model IDs are valid overrides, but must not use its prices.
+      // Unknown relay model IDs are valid overrides, but must not inherit conversation prices.
       const compressModel =
         compressModelId === model.id
           ? model
@@ -933,8 +802,7 @@ export function registerCodexCompaction(
               id: compressModelId,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             });
-      // Use the conversation model's role and Pi's Unicode normalization,
-      // even if the compaction itself is billed to a different model.
+      // Use the conversation model's role and Pi's Unicode normalization.
       const [lead] = rt.convertResponsesMessages(
         model,
         rt.normalizeContext({ systemPrompt: ctx.getSystemPrompt(), messages: [] }),
@@ -943,13 +811,13 @@ export function registerCodexCompaction(
       const compacted = await compactRemotely({
         relay,
         model: compressModel,
-        input: built.input,
+        input,
         lead,
         serviceTier:
           command?.serviceTier ??
-          (relay.compressServiceTier === "fast"
-            ? "priority"
-            : (relay.compressServiceTier ?? getConversationServiceTier(model))),
+          (relay.compressServiceTier
+            ? SERVICE_TIER_WIRE[relay.compressServiceTier]
+            : getConversationServiceTier(model)),
         signal: event.signal,
       });
       if (ctx.hasUI && !command && event.customInstructions?.trim()) {
@@ -963,7 +831,7 @@ export function registerCodexCompaction(
           usage: compacted.usage,
           details: {
             kind: NATIVE_COMPACTION_KIND,
-            version: NATIVE_COMPACTION_VERSION,
+            version: CURRENT_VERSION,
             provider: relay.provider,
             api: "openai-codex-responses",
             model: model.id,
@@ -975,12 +843,7 @@ export function registerCodexCompaction(
         },
       };
     } catch (error) {
-      if (
-        command ||
-        event.signal.aborted ||
-        error instanceof NativeCheckpointError ||
-        hasNativeCheckpoint
-      ) {
+      if (command || event.signal.aborted || activeCheckpoint) {
         if (!event.signal.aborted && ctx.hasUI) {
           ctx.ui.notify(`Codex native compaction stopped: ${errorMessage(error)}`, "error");
         }
@@ -997,8 +860,7 @@ export function registerCodexCompaction(
   });
 
   pi.on("before_provider_request", (event, ctx) => {
-    const relay = supportedRelay(ctx, getRelay);
-    if (!relay) return undefined;
-    return rewriteProviderPayload(rt, pi, ctx, relay, event.payload);
+    const relay = supportedRelay(ctx);
+    return relay ? rewriteProviderPayload(rt, pi, ctx, relay, event.payload) : undefined;
   });
 }

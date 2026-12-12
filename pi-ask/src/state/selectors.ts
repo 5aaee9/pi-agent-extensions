@@ -1,14 +1,27 @@
-import { OTHER_OPTION_LABEL, OTHER_OPTION_VALUE } from "../constants/text.ts";
 import type { AskDisplayOption, AskQuestion, AskState, AskStateAnswer } from "../types.ts";
-import { isAnswerAnswered } from "./answers.ts";
 
 const CUSTOM_OPTION: AskDisplayOption = {
-  value: OTHER_OPTION_VALUE,
-  label: OTHER_OPTION_LABEL,
+  value: "__other__",
+  label: "Type your own",
   isCustomOption: true,
 };
 
 const DEFAULT_FREEFORM_LABEL = "Type your answer:";
+
+export function isAnswerAnswered(answer?: AskStateAnswer): boolean {
+  return (
+    !!answer &&
+    (answer.selected.length > 0 || !!(answer.customSelected && answer.customText?.trim()))
+  );
+}
+
+export function hasAnswerNotes(answer?: AskStateAnswer): boolean {
+  return !!(answer?.note || answer?.optionNotes);
+}
+
+export function isEditingView(state: AskState): boolean {
+  return state.view.kind === "input" || state.view.kind === "note";
+}
 
 export function getCurrentQuestion(state: AskState): AskQuestion | undefined {
   return state.questions[state.activeTabIndex];
@@ -22,58 +35,61 @@ export function isSubmitTab(state: AskState): boolean {
   return state.activeTabIndex >= state.questions.length;
 }
 
+function getFreeformOption(question: AskQuestion): AskDisplayOption | undefined {
+  return question.options.length === 1 && question.options[0].freeform
+    ? question.options[0]
+    : undefined;
+}
+
+function toFreeformDisplayOption(option: AskDisplayOption): AskDisplayOption {
+  return {
+    ...option,
+    label: DEFAULT_FREEFORM_LABEL,
+    isCustomOption: true,
+    isFreeformOnlyOption: true,
+  };
+}
+
+export function getRenderableOptionCount(question?: AskQuestion): number {
+  if (!question) {
+    return 0;
+  }
+  return getFreeformOption(question) ? 1 : question.options.length + 1;
+}
+
+export function getRenderableOptionAt(
+  question: AskQuestion | undefined,
+  index: number,
+): AskDisplayOption | undefined {
+  if (!question || index < 0) {
+    return;
+  }
+  const freeformOption = getFreeformOption(question);
+  if (freeformOption) {
+    return index === 0 ? toFreeformDisplayOption(freeformOption) : undefined;
+  }
+  if (index < question.options.length) {
+    return question.options[index];
+  }
+  return index === question.options.length ? CUSTOM_OPTION : undefined;
+}
+
 export function getRenderableOptions(question?: AskQuestion): AskDisplayOption[] {
   if (!question) {
     return [];
   }
   const freeformOption = getFreeformOption(question);
-  if (freeformOption) {
-    return [
-      {
-        ...freeformOption,
-        label: DEFAULT_FREEFORM_LABEL,
-        isCustomOption: true,
-        isFreeformOnlyOption: true,
-      },
-    ];
-  }
-  return [...question.options, CUSTOM_OPTION];
-}
-
-function getFreeformOption(question: AskQuestion): AskDisplayOption | undefined {
-  if (question.options.length !== 1) {
-    return;
-  }
-  const option = question.options[0];
-  return option.freeform ? option : undefined;
+  return freeformOption
+    ? [toFreeformDisplayOption(freeformOption)]
+    : [...question.options, CUSTOM_OPTION];
 }
 
 export function getCurrentOption(state: AskState): AskDisplayOption | undefined {
-  return getRenderableOptions(getCurrentQuestion(state))[state.activeOptionIndex];
-}
-
-export function getQuestionOptionByValue(question: AskQuestion, optionValue: string) {
-  return question.options.find((option) => option.value === optionValue);
-}
-
-export function getAnswer(state: AskState, questionId: string): AskStateAnswer | undefined {
-  return state.answers[questionId];
-}
-
-export function getQuestionNote(state: AskState, questionId: string): string | undefined {
-  return getAnswer(state, questionId)?.note;
-}
-
-export function getOptionNote(
-  state: AskState,
-  questionId: string,
-  optionValue: string,
-): string | undefined {
-  return getAnswer(state, questionId)?.optionNotes?.[optionValue];
+  return getRenderableOptionAt(getCurrentQuestion(state), state.activeOptionIndex);
 }
 
 export function isQuestionAnswered(state: AskState, questionId: string): boolean {
-  return isAnswerAnswered(getAnswer(state, questionId));
+  return isAnswerAnswered(state.answers[questionId]);
 }
 
 export function isQuestionNoteOpen(state: AskState, questionId: string): boolean {

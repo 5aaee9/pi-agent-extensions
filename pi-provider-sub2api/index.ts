@@ -5,14 +5,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { registerCodexCompaction } from "./codex-compaction.ts";
+import { preserveCodexDeveloperPrompt } from "./codex-developer-role.ts";
 import { escapeConfigLiteral, getAgentDir, getConfigPath, loadRelayConfigs } from "./config.ts";
 import { fetchModels } from "./discovery.ts";
+import { createUsageFooter } from "./footer.ts";
 import { loadDiscoveryCache } from "./model-cache.ts";
-import { refreshActiveQuota, renderUsageFooter } from "./footer.ts";
-import type { UsageFooterColor, UsageFooterLine } from "./footer.ts";
 import {
-  getApiBaseUrl,
   BUILTIN_MODEL_METADATA,
+  getApiBaseUrl,
   getBuiltinModelMetadata,
   getDefaultMaxTokens,
   getModelApi,
@@ -20,7 +20,9 @@ import {
   getThinkingLevelMap,
   loadCachedModelMetadata,
   scaleModelCost,
+  XAI_RESPONSES_API,
 } from "./model-metadata.ts";
+import { applyPromptReplacements } from "./prompt-replacements.ts";
 import {
   attachRegistrationClaim,
   bindProviderClaim,
@@ -28,11 +30,8 @@ import {
   modelRuntimeOf,
   releaseProviderClaim,
 } from "./provider-ownership.ts";
-import { getBillingUrl, refreshBilling, refreshQuota } from "./quota.ts";
+import { refreshBilling, refreshQuota } from "./quota.ts";
 import { addDaybreakProgram, addServerTools, addServiceTier, streamCodex } from "./relay-stream.ts";
-import { preserveCodexDeveloperPrompt } from "./codex-developer-role.ts";
-import { applyPromptReplacements } from "./prompt-replacements.ts";
-import { addStringEnumTypes } from "./tool-schema.ts";
 import { createRequestModeStore } from "./request-mode-store.ts";
 import {
   createRequestModeState,
@@ -41,6 +40,7 @@ import {
   supportsDaybreak,
   supportsRequestModes,
 } from "./request-modes.ts";
+import { addStringEnumTypes } from "./tool-schema.ts";
 import {
   billingByProvider,
   billingRefreshes,
@@ -53,7 +53,6 @@ import {
   relaysByProvider,
 } from "./types.ts";
 import type {
-  BillingInfo,
   BillingRefreshResult,
   DiscoveredModel,
   RelayConfig,
@@ -61,33 +60,17 @@ import type {
   ServiceTierMode,
   SupportedApi,
 } from "./types.ts";
-import { firstMaxTokensWithinContext, isOffline, sanitizeDisplayString } from "./util.ts";
-import { resolveXaiMetadata } from "./xai.ts";
-import { streamXai, XAI_RESPONSES_API } from "./xai-stream.ts";
+import { createSerialQueue, errorMessage, firstMaxTokensWithinContext, isOffline } from "./util.ts";
+import { resolveXaiMetadata, streamXai } from "./xai.ts";
 
 function isXaiModel(model: { provider: string } | undefined): model is { provider: string } {
   return model !== undefined && relaysByProvider.get(model.provider)?.xai === true;
 }
 
-function billingFromMultiplier(relay: RelayConfig, priceMultiplier: number): BillingInfo {
-  return {
-    billingUrl: getBillingUrl(relay),
-    schemaVersion: 1,
-    billingScope: "token",
-    groupRateMultiplier: priceMultiplier,
-    resolvedRateMultiplier: priceMultiplier,
-    peakRateEnabled: false,
-    effectiveRateMultiplier: priceMultiplier,
-    lastUpdated: Date.now(),
-  };
-}
-
 // A completed lookup is the effective rate, or 1 when the relay has no token-billing
 // contract. Transport, auth, and invalid responses keep the previous rate.
 function confirmedPriceMultiplier(result: BillingRefreshResult) {
-  if (result.kind === "ok") return result.info.effectiveRateMultiplier;
-  if (result.kind === "not-found") return 1;
-  return undefined;
+  return result.kind === "ok" ? result.info : result.kind === "not-found" ? 1 : undefined;
 }
 
 function describeBillingFailure(provider: string, result: BillingRefreshResult) {
@@ -128,69 +111,11 @@ export default async function (pi: ExtensionAPI) {
   const generation = nextExtensionGeneration();
   const lifecycleController = new AbortController();
   let active = true;
+  let ultraEnabled = false;
   const isCurrent = () =>
     active && isExtensionGeneration(generation) && !lifecycleController.signal.aborted;
-  // Offline suppresses every automatic request. /sub2api-refresh and model requests
-  // are the user's own, so they still go out.
+  // Offline suppresses every automatic request. /sub2api-refresh and model requests still go out.
   const offline = isOffline();
-  const canRefreshUsage = () => !offline && isCurrent();
-
-  let usageFooterLine: UsageFooterLine | undefined;
-  let requestFooterRender: (() => void) | undefined;
-  let ultraEnabled = false;
-
-  const saveRequestModes = createRequestModeStore(configPath);
-  const setUsageLine = (
-    ctx: ExtensionContext,
-    provider: string,
-    text: string,
-    color: UsageFooterColor = "accent",
-  ) => {
-    if (!ctx.hasUI || ctx.model?.provider !== provider) return;
-    usageFooterLine = { text: sanitizeDisplayString(text, 200), color };
-    requestFooterRender?.();
-  };
-  const clearUsageLine = (_ctx: ExtensionContext) => {
-    usageFooterLine = undefined;
-    requestFooterRender?.();
-  };
-  const installUsageFooter = (ctx: ExtensionContext) => {
-    // OMP's UI context may lack pi's footer API; skip the quota footer there.
-    if (!ctx.hasUI || typeof ctx.ui.setFooter !== "function") return;
-    ctx.ui.setFooter((tui, theme, footerData) => {
-      if (
-        typeof footerData.onBranchChange !== "function" ||
-        typeof footerData.getGitBranch !== "function" ||
-        typeof footerData.getExtensionStatuses !== "function"
-      ) {
-        return { dispose() {}, invalidate() {}, render: (_width: number) => [] };
-      }
-      const requestRender = () => tui.requestRender();
-      requestFooterRender = requestRender;
-      const unsubscribe = footerData.onBranchChange(requestRender);
-      return {
-        dispose() {
-          unsubscribe();
-          if (requestFooterRender === requestRender) requestFooterRender = undefined;
-        },
-        invalidate() {},
-        render: (width: number) => {
-          const modes = requestModes.active(ctx.model);
-          return renderUsageFooter(
-            ctx,
-            footerData,
-            theme,
-            usageFooterLine,
-            ultraEnabled && !isXaiModel(ctx.model),
-            modes.serviceTier === "fast",
-            width,
-            modes.serviceTier === "ultrafast",
-            modes.daybreak === "blue",
-          );
-        },
-      };
-    });
-  };
 
   relaysByProvider.clear();
   quotaByProvider.clear();
@@ -198,46 +123,36 @@ export default async function (pi: ExtensionAPI) {
   quotaRefreshes.clear();
   billingRefreshes.clear();
   for (const relay of relays) relaysByProvider.set(relay.provider, relay);
+
+  const canCommitRelay = (relay: RelayConfig) => () =>
+    isCurrent() && relaysByProvider.get(relay.provider) === relay;
   const refreshRelayQuota = (relay: RelayConfig) =>
-    refreshQuota(
-      relay,
-      lifecycleController.signal,
-      () => isCurrent() && relaysByProvider.get(relay.provider) === relay,
-    );
+    refreshQuota(relay, lifecycleController.signal, canCommitRelay(relay));
   const refreshRelayBilling = (relay: RelayConfig) =>
-    refreshBilling(
-      relay,
-      lifecycleController.signal,
-      () => isCurrent() && relaysByProvider.get(relay.provider) === relay,
-    );
+    refreshBilling(relay, lifecycleController.signal, canCommitRelay(relay));
 
   const discoveryCache = await loadDiscoveryCache(getAgentDir());
   const staleRelays: RelayConfig[] = [];
   const billingRelays: RelayConfig[] = [];
-  const rememberPriceMultiplier = (relay: RelayConfig, priceMultiplier: number) => {
-    const current = billingByProvider.get(relay.provider);
-    if (current?.effectiveRateMultiplier === priceMultiplier) return;
-    billingByProvider.set(relay.provider, billingFromMultiplier(relay, priceMultiplier));
-  };
+
   const applyConfirmedMultiplier = (relay: RelayConfig, result: BillingRefreshResult) => {
     const priceMultiplier = confirmedPriceMultiplier(result);
     if (priceMultiplier === undefined) {
       const cached = discoveryCache.get(relay)?.priceMultiplier;
-      if (cached !== undefined) rememberPriceMultiplier(relay, cached);
+      if (cached !== undefined) billingByProvider.set(relay.provider, cached);
       return undefined;
     }
-    if (result.kind === "not-found") rememberPriceMultiplier(relay, priceMultiplier);
+    if (result.kind === "not-found") billingByProvider.set(relay.provider, priceMultiplier);
     return priceMultiplier;
   };
+
   const [providers, cachedModelMetadata] = await Promise.all([
     Promise.all(
       relays.map(async (relay) => {
         const cached = discoveryCache.get(relay);
         if (cached) {
-          // Models and the price multiplier share one cache. Register both
-          // immediately. Refresh continues after the factory returns.
           if (cached.priceMultiplier !== undefined) {
-            rememberPriceMultiplier(relay, cached.priceMultiplier);
+            billingByProvider.set(relay.provider, cached.priceMultiplier);
           }
           if (!offline) {
             if (!cached.fresh) staleRelays.push(relay);
@@ -245,7 +160,7 @@ export default async function (pi: ExtensionAPI) {
           }
           return { relay, models: cached.models };
         }
-        if (offline) return { relay, models: [] };
+        if (offline) return { relay, models: [] as readonly DiscoveredModel[] };
         const [discovery, billing] = await Promise.all([
           fetchModels(relay),
           refreshRelayBilling(relay),
@@ -261,16 +176,20 @@ export default async function (pi: ExtensionAPI) {
             );
           }
         }
-        return { relay, models: discovery.ok ? discovery.models : [] };
+        return {
+          relay,
+          models: discovery.ok ? discovery.models : ([] as readonly DiscoveredModel[]),
+        };
       }),
     ),
     loadCachedModelMetadata(),
   ]);
 
-  const discoveredModelsByProvider = new Map(
+  const discoveredModelsByProvider = new Map<string, readonly DiscoveredModel[]>(
     providers.map(({ relay, models }) => [relay.provider, models]),
   );
   const requestModes = createRequestModeState(discoveredModelsByProvider);
+  const saveRequestModes = createRequestModeStore(configPath);
 
   registerCodexCompaction(
     pi,
@@ -288,113 +207,132 @@ export default async function (pi: ExtensionAPI) {
   );
 
   const registeredPriceMultipliers = new Map<string, number>();
-  let registrationClaim: ReturnType<typeof claimProviders> | undefined;
-  const registerXaiProvider = (relay: RelayConfig, models: DiscoveredModel[]) => {
-    const priceMultiplier = billingByProvider.get(relay.provider)?.effectiveRateMultiplier ?? 1;
-    const registeredModels: ProviderModelConfig[] = models
-      .filter((model) => !EXCLUDED.test(model.id))
-      .map((model) => {
-        const metadata = resolveXaiMetadata(
-          model,
-          cachedModelMetadata?.get("xai")?.get(model.id),
-          BUILTIN_MODEL_METADATA.get("xai")?.get(model.id),
-        );
-        return {
+  const providerClaim = claimProviders(relays.map((relay) => relay.provider));
+  const registerRelayProvider = (relay: RelayConfig, models: readonly DiscoveredModel[]) => {
+    const priceMultiplier = billingByProvider.get(relay.provider) ?? 1;
+    const registeredModels: ProviderModelConfig[] = [];
+    let usesCodex = false;
+    const codexHeader = escapeConfigLiteral(`Bearer ${relay.apiKey}`);
+    const cachedXai = relay.xai ? cachedModelMetadata?.get("xai") : undefined;
+    const bundledXai = relay.xai ? BUILTIN_MODEL_METADATA.get("xai") : undefined;
+
+    for (const model of models) {
+      if (EXCLUDED.test(model.id)) continue;
+      if (relay.xai) {
+        const meta = resolveXaiMetadata(model, cachedXai?.get(model.id), bundledXai?.get(model.id));
+        registeredModels.push({
           id: model.id,
           name: model.name,
           api: "openai-responses",
           baseUrl: relay.baseUrl,
-          reasoning: metadata.reasoning,
-          thinkingLevelMap: metadata.thinkingLevelMap,
-          input: metadata.input,
-          cost: scaleModelCost(metadata.cost, priceMultiplier),
-          contextWindow: metadata.contextWindow,
-          maxTokens: metadata.maxTokens,
+          reasoning: meta.reasoning,
+          thinkingLevelMap: meta.thinkingLevelMap,
+          input: meta.input,
+          cost: scaleModelCost(meta.cost, priceMultiplier),
+          contextWindow: meta.contextWindow,
+          maxTokens: meta.maxTokens,
           // Matches Pi's xAI Responses policy: no 24h prompt_cache_retention.
           compat: { supportsLongCacheRetention: false },
-        };
-      });
-    const registration = {
-      name: relay.provider,
-      baseUrl: relay.baseUrl,
-      apiKey: escapeConfigLiteral(relay.apiKey),
-      api: "openai-responses" as const,
-      streamSimple: streamXai,
-      models: registeredModels,
-    };
-    if (registrationClaim) attachRegistrationClaim(registration, registrationClaim);
-    pi.registerProvider(relay.provider, registration);
-    registeredPriceMultipliers.set(relay.provider, priceMultiplier);
-  };
-  const registerRelayProvider = (relay: RelayConfig, models: DiscoveredModel[]) => {
-    if (relay.xai) {
-      registerXaiProvider(relay, models);
-      return;
-    }
-    const priceMultiplier = billingByProvider.get(relay.provider)?.effectiveRateMultiplier ?? 1;
-    const registeredModels: ProviderModelConfig[] = models
-      .filter((model) => !EXCLUDED.test(model.id))
-      .map((model) => {
-        const api = getModelApi(model.id, relay.api);
-        const reasoning = model.reasoning ?? REASONING.test(model.id);
-        const builtinMetadata = getBuiltinModelMetadata(model.id, api, cachedModelMetadata);
-        const contextWindow = model.contextWindow ?? builtinMetadata?.contextWindow ?? 200000;
-        const defaultMaxTokens = Math.min(getDefaultMaxTokens(model.id), contextWindow);
-        const maxTokens =
-          firstMaxTokensWithinContext(contextWindow, model.maxTokens, builtinMetadata?.maxTokens) ??
-          defaultMaxTokens;
-        return {
-          id: model.id,
-          name: model.name,
-          api,
-          baseUrl: getApiBaseUrl(relay, api),
+        });
+        continue;
+      }
+      const api = getModelApi(model.id, relay.api);
+      if (api === "openai-codex-responses") usesCodex = true;
+      const reasoning = model.reasoning ?? REASONING.test(model.id);
+      const builtin = getBuiltinModelMetadata(model.id, api, cachedModelMetadata);
+      const contextWindow = model.contextWindow ?? builtin?.contextWindow ?? 200000;
+      const maxTokens =
+        firstMaxTokensWithinContext(contextWindow, model.maxTokens, builtin?.maxTokens) ??
+        Math.min(getDefaultMaxTokens(model.id), contextWindow);
+      registeredModels.push({
+        id: model.id,
+        name: model.name,
+        api,
+        baseUrl: getApiBaseUrl(relay, api),
+        reasoning,
+        thinkingLevelMap: getThinkingLevelMap(
           reasoning,
-          thinkingLevelMap: getThinkingLevelMap(
-            reasoning,
-            api,
-            model.supportedThinkingLevels,
-            ultraEnabled,
-            builtinMetadata?.thinkingLevelMap,
-          ),
-          input: model.input ?? ["text", "image"],
-          cost: scaleModelCost(builtinMetadata?.cost, priceMultiplier),
-          contextWindow,
-          maxTokens,
-          headers:
-            api === "openai-codex-responses"
-              ? { Authorization: escapeConfigLiteral(`Bearer ${relay.apiKey}`) }
-              : undefined,
-          compat: getModelCompat(model.id, api, builtinMetadata?.compat),
-        };
+          api,
+          model.supportedThinkingLevels,
+          ultraEnabled,
+          builtin?.thinkingLevelMap,
+        ),
+        input: model.input ?? ["text", "image"],
+        cost: scaleModelCost(builtin?.cost, priceMultiplier),
+        contextWindow,
+        maxTokens,
+        headers: api === "openai-codex-responses" ? { Authorization: codexHeader } : undefined,
+        compat: getModelCompat(model.id, api, builtin?.compat),
       });
-    const usesCodex = registeredModels.some((model) => model.api === "openai-codex-responses");
-    const defaultApi: SupportedApi =
-      relay.api ??
-      (usesCodex
-        ? "openai-codex-responses"
-        : ((registeredModels[0]?.api as SupportedApi | undefined) ?? "openai-responses"));
+    }
+
+    const defaultApi: SupportedApi = relay.xai
+      ? "openai-responses"
+      : (relay.api ??
+        (usesCodex
+          ? "openai-codex-responses"
+          : ((registeredModels[0]?.api as SupportedApi | undefined) ?? "openai-responses")));
 
     // Pi merges a re-registration over the previous one, so leaving streamSimple out
     // would keep the Codex handler of a relay whose last Codex model just disappeared.
-    if (!usesCodex) pi.unregisterProvider(relay.provider);
+    if (!relay.xai && !usesCodex) pi.unregisterProvider(relay.provider);
+    const streamSimple = relay.xai ? streamXai : usesCodex ? streamCodex : undefined;
     const registration = {
       name: relay.provider,
-      baseUrl: getApiBaseUrl(relay, defaultApi),
+      baseUrl: relay.xai ? relay.baseUrl : getApiBaseUrl(relay, defaultApi),
       apiKey: escapeConfigLiteral(relay.apiKey),
       api: defaultApi,
-      ...(usesCodex ? { streamSimple: streamCodex } : {}),
+      ...(streamSimple ? { streamSimple } : {}),
       models: registeredModels,
     };
-    if (registrationClaim) attachRegistrationClaim(registration, registrationClaim);
+    attachRegistrationClaim(registration, providerClaim);
     pi.registerProvider(relay.provider, registration);
     registeredPriceMultipliers.set(relay.provider, priceMultiplier);
   };
 
-  registrationClaim = claimProviders(relays.map((relay) => relay.provider));
-  for (const { relay, models } of providers) {
-    registerRelayProvider(relay, models);
-  }
-  const providerClaim = registrationClaim;
+  for (const { relay, models } of providers) registerRelayProvider(relay, models);
+
+  const syncRelayProviderPricing = (relay: RelayConfig) => {
+    if (!isCurrent()) return;
+    const models = discoveredModelsByProvider.get(relay.provider);
+    const priceMultiplier = billingByProvider.get(relay.provider) ?? 1;
+    if (models && registeredPriceMultipliers.get(relay.provider) !== priceMultiplier) {
+      registerRelayProvider(relay, models);
+    }
+  };
+
+  const fetchAndPersistBilling = async (relay: RelayConfig) => {
+    const result = await refreshRelayBilling(relay);
+    if (!isCurrent()) return result;
+    const priceMultiplier = applyConfirmedMultiplier(relay, result);
+    if (priceMultiplier !== undefined) {
+      try {
+        await discoveryCache.setPriceMultiplier(relay, priceMultiplier);
+      } catch (error) {
+        console.error(
+          `[sub2api:${relay.provider}] failed to write the cached price multiplier:`,
+          error,
+        );
+      }
+    }
+    syncRelayProviderPricing(relay);
+    return result;
+  };
+
+  const footer = createUsageFooter({
+    getActiveModes: (model) => requestModes.active(model),
+    isUltraVisible: (model) => ultraEnabled && !isXaiModel(model),
+    canRefreshUsage: () => !offline && isCurrent(),
+    refreshQuota: refreshRelayQuota,
+    refreshBilling: async (relay) => {
+      const cached = discoveryCache.get(relay);
+      if (cached?.fresh && cached.priceMultiplier !== undefined) {
+        billingByProvider.set(relay.provider, cached.priceMultiplier);
+        return { kind: "ok", info: cached.priceMultiplier };
+      }
+      return fetchAndPersistBilling(relay);
+    },
+  });
 
   // xAI entries do not take part in ultra reasoning or request modes.
   const rejectXaiSelection = (ctx: ExtensionContext, command: string) => {
@@ -416,7 +354,7 @@ export default async function (pi: ExtensionAPI) {
         if (models) registerRelayProvider(relay, models);
       }
       pi.setThinkingLevel("max");
-      requestFooterRender?.();
+      footer.requestRender();
       ctx.ui.notify(ultraEnabled ? "Ultra reasoning enabled" : "Ultra reasoning disabled", "info");
     },
   });
@@ -435,7 +373,7 @@ export default async function (pi: ExtensionAPI) {
     if (!model) return;
     const enabled = requestModes.resolve(model).serviceTier !== tier;
     requestModes.set(model, { serviceTier: enabled ? tier : "default" });
-    requestFooterRender?.();
+    footer.requestRender();
     ctx.ui.notify(`${label} mode ${enabled ? "enabled" : "disabled"} for ${model.id}`, "info");
   };
 
@@ -460,7 +398,7 @@ export default async function (pi: ExtensionAPI) {
       }
       const enabled = requestModes.resolve(model).daybreak !== "blue";
       requestModes.set(model, { daybreak: enabled ? "blue" : "standard" });
-      requestFooterRender?.();
+      footer.requestRender();
       ctx.ui.notify(
         enabled
           ? `Daybreak Blue enabled for ${model.id}`
@@ -494,27 +432,28 @@ export default async function (pi: ExtensionAPI) {
         return;
       }
       const modes = requestModes.resolve(model);
-      const target = scope === "provider" ? `${relay.provider} defaults` : `${model.id}`;
+      const isProvider = scope === "provider";
+      const target = isProvider ? `${relay.provider} defaults` : model.id;
       try {
         await saveRequestModes(
-          scope === "provider"
+          isProvider
             ? { provider: relay.provider }
             : { provider: relay.provider, modelId: model.id },
           modes,
         );
       } catch (error) {
         ctx.ui.notify(
-          `Failed to save request modes for ${target}: ${error instanceof Error ? error.message : String(error)}`,
+          `Failed to save request modes for ${target}: ${errorMessage(error)}`,
           "error",
         );
         return;
       }
       const saved: RequestModes = { ...modes };
-      if (scope === "provider") relay.requestModes = saved;
+      if (isProvider) relay.requestModes = saved;
       else relay.modelRequestModes.set(model.id, saved);
-      requestFooterRender?.();
+      footer.requestRender();
       ctx.ui.notify(
-        scope === "provider"
+        isProvider
           ? `Saved ${describeRequestModes(saved)} as ${target}; model-specific overrides still take precedence.`
           : `Saved ${describeRequestModes(saved)} for ${relay.provider}/${model.id}.`,
         "info",
@@ -522,15 +461,7 @@ export default async function (pi: ExtensionAPI) {
     },
   });
 
-  let refreshTask: Promise<void> = Promise.resolve();
-  const enqueueModelRefresh = (work: () => Promise<void>) => {
-    const run = refreshTask.then(work);
-    refreshTask = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
+  const enqueueModelRefresh = createSerialQueue();
   const refreshDiscoveredModels = async (targets: readonly RelayConfig[]) => {
     const failures: string[] = [];
     const billingFailures: string[] = [];
@@ -541,8 +472,7 @@ export default async function (pi: ExtensionAPI) {
         fetchModels(relay),
         refreshRelayBilling(relay),
       ]);
-      if (!isCurrent())
-        return { failures, billingFailures, cacheWriteFailures, refreshed, cancelled: true };
+      if (!isCurrent()) return undefined;
       const priceMultiplier = applyConfirmedMultiplier(relay, billing);
       const billingError = describeBillingFailure(relay.provider, billing);
       if (billingError) billingFailures.push(billingError);
@@ -551,9 +481,7 @@ export default async function (pi: ExtensionAPI) {
           try {
             await discoveryCache.setPriceMultiplier(relay, priceMultiplier);
           } catch (error) {
-            cacheWriteFailures.push(
-              `${relay.provider}: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            cacheWriteFailures.push(`${relay.provider}: ${errorMessage(error)}`);
           }
         }
         failures.push(`${relay.provider}: ${discovery.error.message}`);
@@ -562,43 +490,32 @@ export default async function (pi: ExtensionAPI) {
       try {
         await discoveryCache.store(relay, discovery.models, priceMultiplier);
       } catch (error) {
-        cacheWriteFailures.push(
-          `${relay.provider}: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        cacheWriteFailures.push(`${relay.provider}: ${errorMessage(error)}`);
       }
-      if (!isCurrent())
-        return { failures, billingFailures, cacheWriteFailures, refreshed, cancelled: true };
+      if (!isCurrent()) return undefined;
       discoveredModelsByProvider.set(relay.provider, discovery.models);
       registerRelayProvider(relay, discovery.models);
-      requestFooterRender?.();
+      footer.requestRender();
       refreshed.push(`${relay.provider} (${discovery.models.length})`);
     }
-    return { failures, billingFailures, cacheWriteFailures, refreshed, cancelled: false };
-  };
-  const describeModelRefresh = (report: Awaited<ReturnType<typeof refreshDiscoveredModels>>) => {
-    if (
-      report.failures.length === 0 &&
-      report.billingFailures.length === 0 &&
-      report.cacheWriteFailures.length === 0
-    ) {
-      return {
-        message: `Refreshed discovered models for ${report.refreshed.join(", ")}.`,
-        level: "info" as const,
-      };
-    }
     const parts = [
-      report.refreshed.length > 0 ? `Updated ${report.refreshed.join(", ")}.` : "",
-      report.failures.length > 0
-        ? `Kept the last cached models for relays that failed. ${report.failures.join("; ")}`
+      refreshed.length ? `Updated ${refreshed.join(", ")}.` : "",
+      failures.length
+        ? `Kept the last cached models for relays that failed. ${failures.join("; ")}`
         : "",
-      report.billingFailures.length > 0
-        ? `Kept the last cached price multiplier. ${report.billingFailures.join("; ")}`
+      billingFailures.length
+        ? `Kept the last cached price multiplier. ${billingFailures.join("; ")}`
         : "",
-      report.cacheWriteFailures.length > 0
-        ? `Could not write the model cache. ${report.cacheWriteFailures.join("; ")}`
+      cacheWriteFailures.length
+        ? `Could not write the model cache. ${cacheWriteFailures.join("; ")}`
         : "",
-    ].filter((part) => part.length > 0);
-    return { message: parts.join(" "), level: "error" as const };
+    ].filter(Boolean);
+    return failures.length || billingFailures.length || cacheWriteFailures.length
+      ? { message: parts.join(" "), level: "error" as const }
+      : {
+          message: `Refreshed discovered models for ${refreshed.join(", ")}.`,
+          level: "info" as const,
+        };
   };
 
   pi.registerCommand("sub2api-refresh", {
@@ -611,114 +528,54 @@ export default async function (pi: ExtensionAPI) {
           return;
         }
         // The command always fetches, including when the cache is younger than 12 hours.
-        const report = await refreshDiscoveredModels(relays);
-        if (report.cancelled || !isCurrent()) return;
-        const described = describeModelRefresh(report);
-        ctx.ui.notify(described.message, described.level);
+        const described = await refreshDiscoveredModels(relays);
+        if (described && isCurrent()) ctx.ui.notify(described.message, described.level);
       });
     },
   });
 
   if (staleRelays.length > 0) {
     void enqueueModelRefresh(async () => {
-      const report = await refreshDiscoveredModels(staleRelays);
-      if (report.cancelled || !isCurrent()) return;
-      if (
-        report.failures.length === 0 &&
-        report.billingFailures.length === 0 &&
-        report.cacheWriteFailures.length === 0
-      ) {
-        return;
+      const described = await refreshDiscoveredModels(staleRelays);
+      if (described?.level === "error" && isCurrent()) {
+        console.error(
+          `[sub2api] background model refresh kept the last cached models. ${described.message}`,
+        );
       }
-      console.error(
-        `[sub2api] background model refresh kept the last cached models. ${describeModelRefresh(report).message}`,
-      );
     });
   }
   if (billingRelays.length > 0) {
     void enqueueModelRefresh(async () => {
       for (const relay of billingRelays) {
-        const result = await refreshRelayBilling(relay);
+        const result = await fetchAndPersistBilling(relay);
         if (!isCurrent()) return;
-        const priceMultiplier = applyConfirmedMultiplier(relay, result);
         const billingError = describeBillingFailure(relay.provider, result);
-        if (priceMultiplier !== undefined) {
-          try {
-            await discoveryCache.setPriceMultiplier(relay, priceMultiplier);
-          } catch (error) {
-            console.error(
-              `[sub2api:${relay.provider}] failed to write the cached price multiplier:`,
-              error,
-            );
-          }
+        if (billingError) {
+          console.error(
+            `[sub2api:${relay.provider}] background billing refresh kept the last cached price multiplier. ${billingError}`,
+          );
         }
-        if (!isCurrent()) return;
-        syncRelayProviderPricing(relay);
-        if (!billingError) continue;
-        console.error(
-          `[sub2api:${relay.provider}] background billing refresh kept the last cached price multiplier. ${billingError}`,
-        );
       }
     });
   }
 
   pi.on("before_provider_request", (event, ctx) => {
-    return addServerTools(event.payload, ctx.model);
-  });
-
-  pi.on("before_provider_request", (event, ctx) => {
-    return addStringEnumTypes(event.payload, ctx.model);
-  });
-
-  pi.on("before_provider_request", (event, ctx) => {
-    const { serviceTier, daybreak } = requestModes.active(ctx.model);
+    const model = ctx.model;
+    if (!model) return undefined;
     let payload = event.payload;
-    if (serviceTier) payload = addServiceTier(payload, ctx.model, serviceTier) ?? payload;
-    if (daybreak) payload = addDaybreakProgram(payload, ctx.model, daybreak) ?? payload;
+    if (relaysByProvider.has(model.provider)) {
+      payload = addServerTools(payload, model) ?? payload;
+      payload = addStringEnumTypes(payload, model) ?? payload;
+      const { serviceTier, daybreak } = requestModes.active(model);
+      if (serviceTier) payload = addServiceTier(payload, model, serviceTier) ?? payload;
+      if (daybreak) payload = addDaybreakProgram(payload, model, daybreak) ?? payload;
+      payload = applyPromptReplacements(payload, model) ?? payload;
+    }
+    // After replacements, so a rule still sees the original system role. This
+    // renames that role on every Codex Responses model and does not write instructions.
+    payload = preserveCodexDeveloperPrompt(payload, model) ?? payload;
     return payload === event.payload ? undefined : payload;
   });
-
-  pi.on("before_provider_request", (event, ctx) => {
-    return applyPromptReplacements(event.payload, ctx.model);
-  });
-
-  // After replacements, so a rule still sees the original system role. This
-  // renames that role on every Codex Responses model and does not write instructions.
-  pi.on("before_provider_request", (event, ctx) => {
-    return preserveCodexDeveloperPrompt(event.payload, ctx.model);
-  });
-
-  const syncRelayProviderPricing = (relay: RelayConfig) => {
-    if (!isCurrent()) return;
-    const models = discoveredModelsByProvider.get(relay.provider);
-    if (!models) return;
-    const priceMultiplier = billingByProvider.get(relay.provider)?.effectiveRateMultiplier ?? 1;
-    if (registeredPriceMultipliers.get(relay.provider) === priceMultiplier) return;
-    registerRelayProvider(relay, models);
-  };
-  const refreshRelayBillingAndPricing = async (relay: RelayConfig) => {
-    const cached = discoveryCache.get(relay);
-    if (cached?.fresh && cached.priceMultiplier !== undefined) {
-      rememberPriceMultiplier(relay, cached.priceMultiplier);
-      const info = billingByProvider.get(relay.provider);
-      if (info) return { kind: "ok" as const, info };
-    }
-    const result = await refreshRelayBilling(relay);
-    if (!isCurrent()) return result;
-    const priceMultiplier = applyConfirmedMultiplier(relay, result);
-    if (priceMultiplier !== undefined) {
-      try {
-        await discoveryCache.setPriceMultiplier(relay, priceMultiplier);
-      } catch (error) {
-        console.error(
-          `[sub2api:${relay.provider}] failed to write the cached price multiplier:`,
-          error,
-        );
-      }
-    }
-    syncRelayProviderPricing(relay);
-    return result;
-  };
 
   const warnTier = (ctx: ExtensionContext, message: string) => {
     if (ctx.hasUI) ctx.ui.notify(message, "warning");
@@ -733,77 +590,39 @@ export default async function (pi: ExtensionAPI) {
     if (error) warnTier(ctx, error);
   };
 
-  const applyStartupTier = (ctx: ExtensionContext) => {
-    const fast = pi.getFlag?.("fast") === true;
-    const ultrafast = pi.getFlag?.("ultrafast") === true;
-    if (!fast && !ultrafast) return checkSelectedTier(ctx);
-    if (fast && ultrafast) {
-      warnTier(ctx, "--fast and --ultrafast are mutually exclusive.");
-      return;
-    }
-
-    const tier = fast ? "fast" : "ultrafast";
-    const model = ctx.model;
-    const error = requestModes.tierError(model, tier);
-    if (error) warnTier(ctx, error);
-    else if (model) requestModes.set(model, { serviceTier: tier });
-  };
-
   pi.on("session_start", (event, ctx) => {
     bindProviderClaim(providerClaim, modelRuntimeOf(ctx));
-    if (event.reason === "startup") applyStartupTier(ctx);
-    else checkSelectedTier(ctx);
-    installUsageFooter(ctx);
-    if (ctx.model) {
-      refreshActiveQuota(
-        ctx,
-        ctx.model.provider,
-        refreshRelayQuota,
-        refreshRelayBillingAndPricing,
-        canRefreshUsage,
-        setUsageLine,
-        clearUsageLine,
-      );
-    } else clearUsageLine(ctx);
+    if (event.reason === "startup") {
+      const fast = pi.getFlag?.("fast") === true;
+      const ultrafast = pi.getFlag?.("ultrafast") === true;
+      if (fast && ultrafast) warnTier(ctx, "--fast and --ultrafast are mutually exclusive.");
+      else if (fast || ultrafast) {
+        const tier = fast ? "fast" : "ultrafast";
+        const error = requestModes.tierError(ctx.model, tier);
+        if (error) warnTier(ctx, error);
+        else if (ctx.model) requestModes.set(ctx.model, { serviceTier: tier });
+      } else checkSelectedTier(ctx);
+    } else checkSelectedTier(ctx);
+    footer.install(ctx);
+    if (ctx.model) footer.refresh(ctx, ctx.model.provider);
+    else footer.clear();
   });
 
   pi.on("model_select", (event, ctx) => {
     checkSelectedTier(ctx, event.model);
-    requestFooterRender?.();
-    refreshActiveQuota(
-      ctx,
-      event.model.provider,
-      refreshRelayQuota,
-      refreshRelayBillingAndPricing,
-      canRefreshUsage,
-      setUsageLine,
-      clearUsageLine,
-    );
+    footer.requestRender();
+    footer.refresh(ctx, event.model.provider);
   });
 
   pi.on("turn_end", (_event, ctx) => {
-    if (ctx.model) {
-      refreshActiveQuota(
-        ctx,
-        ctx.model.provider,
-        refreshRelayQuota,
-        refreshRelayBillingAndPricing,
-        canRefreshUsage,
-        setUsageLine,
-        clearUsageLine,
-      );
-    }
+    if (ctx.model) footer.refresh(ctx, ctx.model.provider);
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
     active = false;
     lifecycleController.abort();
-    clearUsageLine(ctx);
-    // The generation flag is still current for this graph: a child loads later, and
-    // /reload shuts this graph down before the replacement factory runs. An
-    // unregister during that next load only filters its own pending queue, so the
-    // outgoing graph has to drop a relay — but only when no other live instance
-    // still registered it on this runtime.
+    footer.clear();
+    // Release only relays no other live instance still holds on this runtime.
     const runtime = modelRuntimeOf(ctx);
     for (const provider of releaseProviderClaim(providerClaim, runtime)) {
       pi.unregisterProvider(provider);

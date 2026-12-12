@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
-import { createInitialState } from "../src/state/create.ts";
-import { applyNumberShortcut, enterQuestionNoteMode } from "../src/state/transitions.ts";
+import {
+  applyNumberShortcut,
+  createInitialState,
+  enterQuestionNoteMode,
+} from "../src/state/transitions.ts";
 import { getInputCommand } from "../src/ui/input.ts";
 
 function inputState() {

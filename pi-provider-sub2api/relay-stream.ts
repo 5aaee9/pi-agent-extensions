@@ -8,36 +8,46 @@ import type {
   TranscriptContext,
 } from "@earendil-works/pi-ai";
 
-import { CODEX_API } from "./codex-api.ts";
+import { CODEX_API } from "./model-metadata.ts";
 import {
   DAYBREAK_WIRE,
   SERVICE_TIER_WIRE,
   supportsDaybreak,
   supportsRequestModes,
 } from "./request-modes.ts";
-import { RESPONSES_SERVER_TOOL_API, relaysByProvider } from "./types.ts";
-import type { DaybreakMode, RelayConfig, ServiceTierMode, SupportedApi } from "./types.ts";
+import { isResponsesApi, relaysByProvider } from "./types.ts";
+import type { DaybreakMode, RelayConfig, ServiceTierMode } from "./types.ts";
 import { asRecord } from "./util.ts";
+
+const STREAM_READ_ERROR = /\bstream_read_error\b/;
+
+function matchingRequest(payload: unknown, model: Model<any>) {
+  const request = asRecord(payload);
+  return request && request.model === model.id ? request : undefined;
+}
 
 function createRelayFetch(
   relay: RelayConfig,
   upstreamFetch: typeof globalThis.fetch,
 ): typeof globalThis.fetch {
+  const expectedAuth = `Bearer ${relay.codexAuthToken}`;
+  const relayAuth = `Bearer ${relay.apiKey}`;
   return (input, init) => {
-    const request = typeof Request !== "undefined" && input instanceof Request ? input : undefined;
-    const url = request?.url ?? String(input);
-    if (url !== relay.codexResponsesUrl) return upstreamFetch(input, init);
-
+    const request = input instanceof Request ? input : undefined;
+    if ((request?.url ?? String(input)) !== relay.codexResponsesUrl) {
+      return upstreamFetch(input, init);
+    }
     const headers = new Headers(init?.headers ?? request?.headers);
-    const hasRelayIdentity =
-      headers.get("Authorization") === `Bearer ${relay.codexAuthToken}` &&
-      headers.get("chatgpt-account-id") === relay.accountId;
-    if (!hasRelayIdentity) return upstreamFetch(input, init);
-
+    if (
+      headers.get("Authorization") !== expectedAuth ||
+      headers.get("chatgpt-account-id") !== relay.accountId
+    ) {
+      return upstreamFetch(input, init);
+    }
     // Sub2API relays do not expose ChatGPT's Codex passthrough route; rewrite
     // the request to the standard Responses endpoint, drop the fake account
     // identity, and replace only the fake JWT with the real relay credential.
-    headers.set("Authorization", `Bearer ${relay.apiKey}`);
+    headers.set("Authorization", relayAuth);
     headers.delete("chatgpt-account-id");
     return upstreamFetch(relay.responsesUrl, { ...init, headers, redirect: "error" });
   };
@@ -51,7 +61,7 @@ function normalizeRelayErrors(source: AssistantMessageEventStream) {
     for await (const event of source) {
       if (event.type === "error" && event.error.errorMessage) {
         event.error.errorMessage = event.error.errorMessage.replace(
-          /\bstream_read_error\b/,
+          STREAM_READ_ERROR,
           "upstream_stream_read_error",
         );
       }
@@ -70,45 +80,40 @@ export function streamCodex(
   const relay = relaysByProvider.get(model.provider);
   if (!CODEX_API) throw new Error("pi Codex adapter unavailable on this host");
   if (!relay) return CODEX_API.streamSimple(model, context, options);
-
-  // Failed requests surface as ordinary stream errors so Pi's own retry
-  // handling can retry the turn.
-  const upstreamFetch = options.fetch ?? globalThis.fetch;
+  // Failed requests surface as ordinary stream errors so Pi's own retry handling can retry.
   return normalizeRelayErrors(
     CODEX_API.streamSimple(model, context, {
       ...options,
       apiKey: relay.codexAuthToken,
       transport: "sse",
-      fetch: createRelayFetch(relay, upstreamFetch),
+      fetch: createRelayFetch(relay, options.fetch ?? globalThis.fetch),
     }),
   );
 }
 
 export function addServerTools(payload: unknown, model: Model<any> | undefined) {
   if (!model) return undefined;
-  const relay = relaysByProvider.get(model.provider);
-  if (!relay?.serverTools) return undefined;
-
-  const configuredTools =
-    RESPONSES_SERVER_TOOL_API[model.api as SupportedApi] === true
-      ? relay.serverTools.responses
+  const serverTools = relaysByProvider.get(model.provider)?.serverTools;
+  const configuredTools = serverTools
+    ? isResponsesApi(model.api)
+      ? serverTools.responses
       : model.api === "anthropic-messages"
-        ? relay.serverTools.anthropic
-        : [];
-  if (configuredTools.length === 0) return undefined;
+        ? serverTools.anthropic
+        : undefined
+    : undefined;
+  if (!configuredTools?.length) return undefined;
 
-  const request = asRecord(payload);
-  if (!request || request.model !== model.id) return undefined;
-  if (request.tools !== undefined && !Array.isArray(request.tools)) return undefined;
+  const request = matchingRequest(payload, model);
+  if (!request || (request.tools !== undefined && !Array.isArray(request.tools))) return undefined;
 
-  const tools = [...((request.tools as unknown[] | undefined) ?? [])];
-  let changed = false;
+  const existing = (request.tools as unknown[] | undefined) ?? [];
+  let tools: unknown[] | undefined;
   for (const configuredTool of configuredTools) {
-    if (tools.some((tool) => isDeepStrictEqual(tool, configuredTool))) continue;
+    if ((tools ?? existing).some((tool) => isDeepStrictEqual(tool, configuredTool))) continue;
+    tools ??= existing.slice();
     tools.push(structuredClone(configuredTool));
-    changed = true;
   }
-  return changed ? { ...request, tools } : undefined;
+  return tools ? { ...request, tools } : undefined;
 }
 
 export function addServiceTier(
@@ -119,11 +124,11 @@ export function addServiceTier(
   if (
     !supportsRequestModes(model) ||
     (tier !== "default" && model.api !== "openai-codex-responses")
-  )
+  ) {
     return undefined;
-  const request = asRecord(payload);
-  if (!request || request.model !== model.id) return undefined;
-  return { ...request, service_tier: SERVICE_TIER_WIRE[tier] };
+  }
+  const request = matchingRequest(payload, model);
+  return request ? { ...request, service_tier: SERVICE_TIER_WIRE[tier] } : undefined;
 }
 
 export function addDaybreakProgram(
@@ -132,8 +137,8 @@ export function addDaybreakProgram(
   daybreak: DaybreakMode,
 ) {
   if (!supportsDaybreak(model)) return undefined;
-  const request = asRecord(payload);
-  if (!request || request.model !== model.id) return undefined;
+  const request = matchingRequest(payload, model);
+  if (!request) return undefined;
   const programs = asRecord(request.access_programs);
   if (request.access_programs !== undefined && !programs) return undefined;
   return { ...request, access_programs: { ...programs, cyber: DAYBREAK_WIRE[daybreak] } };

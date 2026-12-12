@@ -13,3 +13,9 @@ test("wrapText preserves blank lines and indentation", () => {
 test("wrapText breaks long words", () => {
   assert.deepEqual(wrapText("supercalifragilistic", 5), ["super", "calif", "ragil", "istic"]);
 });
+
+test("wrapText keeps multi-codepoint grapheme clusters intact when breaking long words", () => {
+  assert.deepEqual(wrapText("aaaa👨‍👩‍👧bbbb", 6), ["aaaa👨‍👩‍👧", "bbbb"]);
+  assert.deepEqual(wrapText("aa🇺🇸bb", 4), ["aa🇺🇸", "bb"]);
+  assert.deepEqual(wrapText("🇺🇸🇺🇸🇺🇸", 4), ["🇺🇸🇺🇸", "🇺🇸"]);
+});

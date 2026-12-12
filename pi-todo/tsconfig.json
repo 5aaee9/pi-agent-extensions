@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["*.ts", "state/**/*.ts", "tool/**/*.ts", "view/**/*.ts", "test/**/*.ts"]
+  "include": ["*.ts", "test/**/*.ts"]
 }

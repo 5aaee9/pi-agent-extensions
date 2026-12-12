@@ -2,91 +2,103 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 
 const LEADING_WHITESPACE_PATTERN = /^\s*/;
 const WORD_SPLIT_PATTERN = /\s+/;
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function padToWidth(text: string, width: number): string {
+  const padding = width - visibleWidth(text);
+  return padding > 0 ? `${text}${" ".repeat(padding)}` : text;
+}
 
 export function wrapText(text: string, width: number): string[] {
   const effectiveWidth = Math.max(1, width);
-  const lines = text
-    .split("\n")
-    .flatMap((paragraph) => wrapParagraphWithIndentation(paragraph, effectiveWidth));
+  const lines: string[] = [];
+
+  for (const paragraph of text.split("\n")) {
+    if (paragraph.length === 0) {
+      lines.push("");
+      continue;
+    }
+
+    const leading = paragraph.match(LEADING_WHITESPACE_PATTERN)?.[0] ?? "";
+    const body = paragraph.slice(leading.length).trim();
+    if (!body) {
+      lines.push(leading);
+      continue;
+    }
+
+    const bodyWidth = Math.max(1, effectiveWidth - (leading ? visibleWidth(leading) : 0));
+    const beforeCount = lines.length;
+    wrapParagraphInto(lines, body, bodyWidth, leading);
+    if (lines.length === beforeCount) {
+      lines.push(leading);
+    }
+  }
 
   return lines.length > 0 ? lines : [""];
 }
 
-function wrapParagraphWithIndentation(paragraph: string, width: number): string[] {
-  if (paragraph.length === 0) {
-    return [""];
-  }
-
-  const leadingWhitespace = paragraph.match(LEADING_WHITESPACE_PATTERN)?.[0] ?? "";
-  const body = paragraph.slice(leadingWhitespace.length).trim();
-  if (!body) {
-    return [leadingWhitespace];
-  }
-
-  const wrapped = wrapParagraph(body, width - visibleWidth(leadingWhitespace));
-  if (wrapped.length === 0) {
-    return [leadingWhitespace];
-  }
-
-  return wrapped.map((part) => `${leadingWhitespace}${part}`);
-}
-
-function wrapParagraph(text: string, width: number): string[] {
-  const effectiveWidth = Math.max(1, width);
-  const words = text.split(WORD_SPLIT_PATTERN).filter(Boolean);
-  const lines: string[] = [];
+function wrapParagraphInto(lines: string[], text: string, width: number, leading: string): void {
   let current = "";
+  let currentWidth = 0;
 
-  for (const word of words) {
+  for (const word of text.split(WORD_SPLIT_PATTERN)) {
+    if (!word) {
+      continue;
+    }
+    const wordWidth = visibleWidth(word);
     if (!current) {
-      if (visibleWidth(word) <= effectiveWidth) {
+      if (wordWidth <= width) {
         current = word;
+        currentWidth = wordWidth;
       } else {
-        lines.push(...breakLongWord(word, effectiveWidth));
+        breakLongWordInto(lines, word, width, leading);
       }
       continue;
     }
 
-    const candidate = `${current} ${word}`;
-    if (visibleWidth(candidate) <= effectiveWidth) {
-      current = candidate;
+    if (currentWidth + 1 + wordWidth <= width) {
+      current = `${current} ${word}`;
+      currentWidth += 1 + wordWidth;
       continue;
     }
 
-    lines.push(current);
-    if (visibleWidth(word) <= effectiveWidth) {
+    lines.push(leading ? `${leading}${current}` : current);
+    if (wordWidth <= width) {
       current = word;
+      currentWidth = wordWidth;
     } else {
-      lines.push(...breakLongWord(word, effectiveWidth));
+      breakLongWordInto(lines, word, width, leading);
       current = "";
+      currentWidth = 0;
     }
   }
 
   if (current) {
-    lines.push(current);
+    lines.push(leading ? `${leading}${current}` : current);
   }
-
-  return lines;
 }
 
-function breakLongWord(word: string, width: number): string[] {
-  const effectiveWidth = Math.max(1, width);
-  const chunks: string[] = [];
+function breakLongWordInto(lines: string[], word: string, width: number, leading: string): void {
   let current = "";
+  let currentWidth = 0;
 
-  for (const char of Array.from(word)) {
-    const candidate = `${current}${char}`;
-    if (visibleWidth(candidate) > effectiveWidth && current) {
-      chunks.push(current);
-      current = char;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(word)) {
+    const segmentWidth = visibleWidth(segment);
+    if (current && currentWidth + segmentWidth > width) {
+      lines.push(leading ? `${leading}${current}` : current);
+      current = segment;
+      currentWidth = segmentWidth;
       continue;
     }
-    current = candidate;
+    current += segment;
+    currentWidth += segmentWidth;
   }
 
   if (current) {
-    chunks.push(current);
+    lines.push(leading ? `${leading}${current}` : current);
   }
-
-  return chunks;
 }

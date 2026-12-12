@@ -1,9 +1,12 @@
-import { truncateToWidth } from "@earendil-works/pi-tui";
-import { UI_TEXT } from "../constants/ui.ts";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { SUBMIT_CHOICES, UI_DIMENSIONS, UI_TEXT } from "../constants/ui.ts";
+import { isCustomOnlyAnswer, shouldRenderAnswersIndividually, toReviewAnswer } from "../result.ts";
 import type { AskState } from "../types.ts";
-import { mergeColumns, pushSavedNote, pushWrappedText } from "./render-helpers.ts";
-import type { Theme } from "./render-types.ts";
-import { buildReviewScreenModel } from "./view-models/review.ts";
+import { mergeColumns, pushSavedNote, pushWrappedText, type Theme } from "./render-helpers.ts";
+
+const SUBMIT_ACTION_COLUMN_WIDTH = Math.max(
+  ...SUBMIT_CHOICES.map((choice, index) => visibleWidth(`❯ ${index + 1}. ${choice}`)),
+);
 
 export function renderSubmitScreen(
   lines: string[],
@@ -11,94 +14,91 @@ export function renderSubmitScreen(
   theme: Theme,
   width: number,
   reviewShortcutHint?: string,
-) {
-  const model = buildReviewScreenModel(state, width);
-  if (model.layout === "wide") {
-    const rightWidth = Math.max(1, width - model.actionColumnWidth - 2);
-    const reviewLines = renderSubmitReviewLines(model, theme, rightWidth);
-    const actionLines = renderSubmitActions(model, theme, model.actionColumnWidth);
-    for (const line of mergeColumns(actionLines, reviewLines, model.actionColumnWidth, width)) {
-      lines.push(line);
-    }
-    appendReviewShortcutHint(lines, reviewShortcutHint, theme, width);
-    return;
+): void {
+  const wide =
+    width >= UI_DIMENSIONS.submitWideMinWidth &&
+    width - SUBMIT_ACTION_COLUMN_WIDTH - 2 >= UI_DIMENSIONS.submitMinReviewWidth;
+
+  if (wide) {
+    const rightWidth = Math.max(1, width - SUBMIT_ACTION_COLUMN_WIDTH - 2);
+    const reviewLines = renderSubmitReviewLines(state, theme, rightWidth);
+    const actionLines = renderSubmitActions(state, theme, SUBMIT_ACTION_COLUMN_WIDTH);
+    lines.push(...mergeColumns(actionLines, reviewLines, SUBMIT_ACTION_COLUMN_WIDTH, width));
+  } else {
+    lines.push(
+      ...renderSubmitReviewLines(state, theme, width),
+      "",
+      ...renderSubmitActions(state, theme, width),
+    );
   }
 
-  const reviewLines = renderSubmitReviewLines(model, theme, width);
-  const actionLines = renderSubmitActions(model, theme, width);
-  lines.push(...reviewLines);
-  lines.push("");
-  lines.push(...actionLines);
-  appendReviewShortcutHint(lines, reviewShortcutHint, theme, width);
+  if (reviewShortcutHint) {
+    lines.push("");
+    pushWrappedText(lines, reviewShortcutHint, width, theme, "dim", " ", " ");
+  }
 }
 
-function renderSubmitReviewLines(
-  model: ReturnType<typeof buildReviewScreenModel>,
-  theme: Theme,
-  width: number,
-): string[] {
+function renderSubmitReviewLines(state: AskState, theme: Theme, width: number): string[] {
+  const showAllNotes = state.activeSubmitActionIndex === 1;
   const lines: string[] = [];
   pushWrappedText(lines, UI_TEXT.reviewTitle, width, theme, "accent", " ", " ");
   lines.push("");
 
-  for (const [index, question] of model.questions.entries()) {
-    renderReviewQuestion(lines, question, theme, width);
-    if (index < model.questions.length - 1) {
+  for (let index = 0; index < state.questions.length; index++) {
+    const question = state.questions[index];
+    renderReviewQuestion(
+      lines,
+      question.label,
+      toReviewAnswer(question, state.answers[question.id], showAllNotes),
+      theme,
+      width,
+    );
+    if (index < state.questions.length - 1) {
       lines.push("");
     }
   }
-
   return lines;
 }
 
 function renderReviewQuestion(
   lines: string[],
-  question: ReturnType<typeof buildReviewScreenModel>["questions"][number],
+  label: string,
+  answer: ReturnType<typeof toReviewAnswer>,
   theme: Theme,
   width: number,
-) {
-  pushWrappedText(lines, question.label, width, theme, "text", " ", " ");
-  if (question.unanswered) {
+): void {
+  pushWrappedText(lines, label, width, theme, "text", " ", " ");
+  if (!answer) {
     lines.push(truncateToWidth(`   ${theme.fg("dim", UI_TEXT.unanswered)}`, width));
     return;
   }
 
-  if (question.note) {
-    pushSavedNote({
-      lines,
-      note: question.note,
-      width,
-      theme,
-      indent: "     ",
-    });
+  if (answer.note) {
+    pushSavedNote({ lines, note: answer.note, width, theme, indent: "     " });
   }
 
-  for (const selection of question.selections ?? []) {
-    pushWrappedText(lines, `→ ${selection.label}`, width, theme, "success", "   ", "     ");
-    if (selection.note) {
-      pushSavedNote({
-        lines,
-        note: selection.note,
-        width,
-        theme,
-        indent: "     ",
-      });
+  if (shouldRenderAnswersIndividually(answer)) {
+    for (let index = 0; index < answer.labels.length; index++) {
+      const selectionLabel = answer.labels[index];
+      pushWrappedText(lines, `→ ${selectionLabel}`, width, theme, "success", "   ", "     ");
+      const note = answer.optionNotes?.[answer.values[index] ?? selectionLabel];
+      if (note) {
+        pushSavedNote({ lines, note, width, theme, indent: "     " });
+      }
     }
-  }
-
-  if (question.answerText) {
+  } else if (answer.labels.length > 0) {
     pushWrappedText(
       lines,
-      `→ ${question.answerText}`,
+      `→ ${answer.labels.join(", ")}`,
       width,
       theme,
-      question.isCustomOnly ? "text" : "success",
+      isCustomOnlyAnswer(answer) ? "text" : "success",
       "   ",
       "     ",
     );
   }
 
-  for (const optionNote of question.extraOptionNotes ?? []) {
+  for (const optionNote of answer.extraOptionNotes ?? []) {
     pushSavedNote({
       lines,
       note: optionNote.note,
@@ -110,36 +110,20 @@ function renderReviewQuestion(
   }
 }
 
-function renderSubmitActions(
-  model: ReturnType<typeof buildReviewScreenModel>,
-  theme: Theme,
-  width: number,
-): string[] {
+function renderSubmitActions(state: AskState, theme: Theme, width: number): string[] {
   const lines: string[] = [];
-  for (const [index, action] of model.actions.entries()) {
-    const prefix = action.selected ? "❯ " : "  ";
+  for (let index = 0; index < SUBMIT_CHOICES.length; index++) {
+    const selected = index === state.activeSubmitActionIndex;
+    const prefix = selected ? "❯ " : "  ";
     pushWrappedText(
       lines,
-      `${index + 1}. ${action.label}`,
+      `${index + 1}. ${SUBMIT_CHOICES[index]}`,
       width,
       theme,
-      action.selected ? "accent" : "text",
+      selected ? "accent" : "text",
       prefix,
       prefix,
     );
   }
   return lines;
-}
-
-function appendReviewShortcutHint(
-  lines: string[],
-  hint: string | undefined,
-  theme: Theme,
-  width: number,
-) {
-  if (!hint) {
-    return;
-  }
-  lines.push("");
-  pushWrappedText(lines, hint, width, theme, "dim", " ", " ");
 }

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { renderResultText } from "../src/result.ts";
-import { createInitialState } from "../src/state/create.ts";
-import { summarizeResult, toAskResult } from "../src/state/result.ts";
+import { renderResultText, summarizeResult, toAskResult } from "../src/result.ts";
 import {
   applyNumberShortcut,
   confirmCurrentSelection,
+  createInitialState,
   enterOptionNoteMode,
   enterQuestionNoteMode,
   moveOption,

@@ -4,347 +4,250 @@ import {
   extractThinkingValues,
   mapThinkingLevels,
   normalizeThinkingName,
-  readExplicitThinkingMap,
+  OFF_THINKING_SET,
+  parseThinkingLevelMap,
 } from "./thinking.ts";
-import type { DiscoveredModel, JsonRecord, SupportedApi } from "./types.ts";
+import type { CostFields, DiscoveredModel, JsonRecord, SupportedApi } from "./types.ts";
 import {
   asRecord,
-  firstNonNegativeNumber,
-  firstPositiveInteger,
+  hasKeys,
   isSafeModelId,
+  pickField,
   readBoolean,
   sanitizeDisplayString,
+  toNonNegativeNumber,
+  toPositiveInteger,
 } from "./util.ts";
 
-const ZERO_COST = {
-  input: 0,
-  output: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-} satisfies ProviderModelConfig["cost"];
+const REASONING_PARAM_RE = /reasoning|thinking/i;
+const IMAGE_MODALITY_RE = /image|vision|multimodal/i;
 
-function pickContextWindow(model: JsonRecord) {
-  const limit = asRecord(model.limit);
-  const limits = asRecord(model.limits);
-  const context = asRecord(model.context);
-  return firstPositiveInteger(
-    model.context_window,
-    model.contextWindow,
-    model.context_length,
-    model.max_input_tokens,
-    model.maxInputTokens,
-    model.max_context_tokens,
-    model.maxContextTokens,
-    limit?.context,
-    limit?.input,
-    limits?.context,
-    limits?.input,
-    context?.window,
-    context?.length,
-  );
-}
+const CAPABILITY_THINKING_KEYS = [
+  "supported_reasoning_levels",
+  "supportedReasoningLevels",
+  "reasoning_levels",
+  "reasoningLevels",
+  "reasoning_effort",
+  "reasoningEffort",
+] as const;
+const MODEL_THINKING_KEYS = [
+  ...CAPABILITY_THINKING_KEYS.slice(0, 4),
+  "thinking_levels",
+  "thinkingLevels",
+  ...CAPABILITY_THINKING_KEYS.slice(4),
+] as const;
+const NESTED_THINKING_KEYS = ["levels", "efforts", "supported", "supported_levels", "effort"];
+const REASONING_KEYS = [
+  "reasoning",
+  "supports_reasoning",
+  "supportsReasoning",
+  "thinking",
+  "supports_thinking",
+  "supportsThinking",
+];
+const MODEL_CONTEXT_KEYS = [
+  "context_window",
+  "contextWindow",
+  "context_length",
+  "max_input_tokens",
+  "maxInputTokens",
+  "max_context_tokens",
+  "maxContextTokens",
+];
+const LIMIT_CONTEXT_KEYS = ["context", "input"];
+const CONTEXT_OBJ_KEYS = ["window", "length"];
+const MODEL_MAX_TOKEN_KEYS = [
+  "max_tokens",
+  "maxTokens",
+  "max_output_tokens",
+  "maxOutputTokens",
+  "max_completion_tokens",
+  "maxCompletionTokens",
+];
+const COST_KEYS = {
+  input: ["input", "input_cost", "inputCost", "input_per_million_tokens", "inputPerMillionTokens"],
+  output: [
+    "output",
+    "output_cost",
+    "outputCost",
+    "output_per_million_tokens",
+    "outputPerMillionTokens",
+    "reasoning",
+  ],
+  prompt: ["prompt", "prompt_cost", "promptCost"],
+  completion: ["completion", "completion_cost", "completionCost"],
+  cacheRead: [
+    "cacheRead",
+    "cache_read",
+    "cache_read_cost",
+    "cacheReadCost",
+    "cache_read_per_million_tokens",
+  ],
+  cacheWrite: [
+    "cacheWrite",
+    "cache_write",
+    "cache_write_cost",
+    "cacheWriteCost",
+    "cache_write_per_million_tokens",
+  ],
+} as const;
+const MODEL_INPUT_KEYS = ["input_modalities", "inputModalities", "modalities", "input"];
+const SUB_INPUT_KEYS = ["input_modalities", "inputModalities"];
 
-function pickMaxTokens(model: JsonRecord) {
-  const limit = asRecord(model.limit);
-  const limits = asRecord(model.limits);
-  return firstPositiveInteger(
-    model.max_tokens,
-    model.maxTokens,
-    model.max_output_tokens,
-    model.maxOutputTokens,
-    model.max_completion_tokens,
-    model.maxCompletionTokens,
-    limit?.output,
-    limits?.output,
-  );
-}
+// First element of each tuple is the canonical compat key name.
+const ANTHROPIC_COMPAT_BOOLEANS: readonly (readonly string[])[] = [
+  ["forceAdaptiveThinking", "adaptive_thinking", "adaptiveThinking"],
+  ["supportsStrictTools", "supports_strict_tools"],
+];
+const OTHER_COMPAT_BOOLEANS: readonly (readonly string[])[] = [
+  ["supportsReasoningEffort", "supports_reasoning_effort"],
+  ["supportsDeveloperRole", "supports_developer_role"],
+  ["supportsUsageInStreaming", "supports_usage_in_streaming"],
+  ["supportsStrictMode", "supports_strict_mode"],
+];
 
-function pickThinkingValues(model: JsonRecord) {
-  const capabilities = asRecord(model.capabilities);
-  const reasoning = asRecord(model.reasoning);
-  const thinking = asRecord(model.thinking);
-  const candidates = [
-    model.supported_reasoning_levels,
-    model.supportedReasoningLevels,
-    model.reasoning_levels,
-    model.reasoningLevels,
-    model.thinking_levels,
-    model.thinkingLevels,
-    model.reasoning_effort,
-    model.reasoningEffort,
-    capabilities?.supported_reasoning_levels,
-    capabilities?.supportedReasoningLevels,
-    capabilities?.reasoning_levels,
-    capabilities?.reasoningLevels,
-    capabilities?.reasoning_effort,
-    capabilities?.reasoningEffort,
-    reasoning?.levels,
-    reasoning?.efforts,
-    reasoning?.supported,
-    reasoning?.supported_levels,
-    reasoning?.effort,
-    thinking?.levels,
-    thinking?.efforts,
-    thinking?.supported,
-    thinking?.supported_levels,
-    thinking?.effort,
-  ];
-  for (const candidate of candidates) {
-    const values = extractThinkingValues(candidate);
-    if (values.length > 0) return values;
-  }
-  return undefined;
-}
+const nonEmptyThinking = (value: unknown) => {
+  const values = extractThinkingValues(value);
+  return values.length > 0 ? values : undefined;
+};
 
-function hasReasoningMetadata(model: JsonRecord, thinkingValues: string[] | undefined) {
-  const capabilities = asRecord(model.capabilities);
-  const supportedParameters = [model.supported_parameters, capabilities?.supported_parameters]
-    .flatMap((value) => (Array.isArray(value) ? value : []))
-    .filter((value): value is string => typeof value === "string")
-    .some((parameter) =>
-      ["reasoning", "reasoning_effort", "reasoning_content", "thinking", "enable_thinking"].some(
-        (name) => parameter.toLowerCase().includes(name),
-      ),
-    );
-  const fields = [
-    model.reasoning,
-    model.supports_reasoning,
-    model.supportsReasoning,
-    model.thinking,
-    model.supports_thinking,
-    model.supportsThinking,
-    capabilities?.reasoning,
-    capabilities?.supports_reasoning,
-    capabilities?.supportsReasoning,
-    capabilities?.thinking,
-    capabilities?.supports_thinking,
-    capabilities?.supportsThinking,
-  ];
+function hasReasoningParameter(value: unknown): boolean {
   return (
-    fields.some((value) => value !== undefined) ||
-    supportedParameters ||
-    thinkingValues !== undefined
+    Array.isArray(value) &&
+    value.some((parameter) => typeof parameter === "string" && REASONING_PARAM_RE.test(parameter))
   );
 }
 
-function pickReasoning(model: JsonRecord, thinkingValues: string[] | undefined) {
-  const capabilities = asRecord(model.capabilities);
-  const supportedParameters = [model.supported_parameters, capabilities?.supported_parameters]
-    .flatMap((value) => (Array.isArray(value) ? value : []))
-    .filter((value): value is string => typeof value === "string")
-    .map((value) => value.toLowerCase());
-
-  for (const value of [
-    model.reasoning,
-    model.supports_reasoning,
-    model.supportsReasoning,
-    model.thinking,
-    model.supports_thinking,
-    model.supportsThinking,
-    capabilities?.reasoning,
-    capabilities?.supports_reasoning,
-    capabilities?.supportsReasoning,
-    capabilities?.thinking,
-    capabilities?.supports_thinking,
-    capabilities?.supportsThinking,
-  ]) {
-    const result = readBoolean(value);
-    if (result !== undefined) return result;
+function pickReasoning(
+  model: JsonRecord,
+  capabilities: JsonRecord | undefined,
+  thinkingValues: string[] | undefined,
+): { reasoning: boolean; provided: boolean } {
+  let hasField = false;
+  for (const source of [model, capabilities]) {
+    if (!source) continue;
+    for (const key of REASONING_KEYS) {
+      const value = source[key];
+      if (value === undefined) continue;
+      hasField = true;
+      const parsed = readBoolean(value);
+      if (parsed !== undefined) return { reasoning: parsed, provided: true };
+    }
   }
-
   if (
-    supportedParameters.some((parameter) =>
-      ["reasoning", "reasoning_effort", "reasoning_content", "thinking", "enable_thinking"].some(
-        (name) => parameter.includes(name),
-      ),
-    )
+    hasReasoningParameter(model.supported_parameters) ||
+    hasReasoningParameter(capabilities?.supported_parameters)
   ) {
-    return true;
+    return { reasoning: true, provided: true };
   }
-
-  return (
-    thinkingValues?.some(
-      (value) => !["none", "off", "disabled"].includes(normalizeThinkingName(value)),
-    ) ?? false
-  );
+  return {
+    reasoning:
+      thinkingValues?.some((value) => !OFF_THINKING_SET.has(normalizeThinkingName(value))) ?? false,
+    provided: hasField || thinkingValues !== undefined,
+  };
 }
 
-function hasInputMetadata(model: JsonRecord) {
-  const architecture = asRecord(model.architecture);
-  const capabilities = asRecord(model.capabilities);
-  return [
-    model.input_modalities,
-    model.inputModalities,
-    model.modalities,
-    model.input,
-    asRecord(model.modalities)?.input,
-    architecture?.input_modalities,
-    architecture?.inputModalities,
-    capabilities?.input_modalities,
-    capabilities?.inputModalities,
-  ].some((value) => Array.isArray(value));
+export function inputTypesFromModalities(values: readonly unknown[]): ("text" | "image")[] {
+  return values.some((value) => typeof value === "string" && IMAGE_MODALITY_RE.test(value))
+    ? ["text", "image"]
+    : ["text"];
 }
 
-export function pickInputTypes(model: JsonRecord) {
-  const architecture = asRecord(model.architecture);
-  const capabilities = asRecord(model.capabilities);
-  const raw = [
-    model.input_modalities,
-    model.inputModalities,
-    model.modalities,
-    model.input,
-    asRecord(model.modalities)?.input,
-    architecture?.input_modalities,
-    architecture?.inputModalities,
-    capabilities?.input_modalities,
-    capabilities?.inputModalities,
-  ].find((value) => Array.isArray(value));
-  const modalities = Array.isArray(raw)
-    ? raw
-        .filter((value): value is string => typeof value === "string")
-        .map((value) => value.toLowerCase())
-    : [];
-  if (
-    modalities.some((modality) =>
-      ["image", "vision", "multimodal", "image_url"].some((name) => modality.includes(name)),
-    )
-  ) {
-    return ["text", "image"] as ("text" | "image")[];
-  }
-  return ["text"] as ("text" | "image")[];
+const asArray = (value: unknown) => (Array.isArray(value) ? value : undefined);
+
+function pickInput(
+  model: JsonRecord,
+  capabilities: JsonRecord | undefined,
+): { input: ("text" | "image")[]; provided: boolean } {
+  const raw =
+    pickField(model, MODEL_INPUT_KEYS, asArray) ??
+    asArray(asRecord(model.modalities)?.input) ??
+    pickField(asRecord(model.architecture), SUB_INPUT_KEYS, asArray) ??
+    pickField(capabilities, SUB_INPUT_KEYS, asArray);
+  return raw
+    ? { input: inputTypesFromModalities(raw), provided: true }
+    : { input: ["text"], provided: false };
 }
 
-export function pickCost(model: JsonRecord): {
+export function pickCostRecord(source: JsonRecord | undefined): {
   cost: ProviderModelConfig["cost"];
   provided: boolean;
-  fields: NonNullable<DiscoveredModel["costFields"]>;
+  fields: CostFields;
 } {
-  const cost = asRecord(model.cost);
-  const pricing = asRecord(model.pricing);
-  const source = cost ?? pricing;
   if (!source) {
     return {
-      cost: { ...ZERO_COST },
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       provided: false,
       fields: { input: false, output: false, cacheRead: false, cacheWrite: false },
     };
   }
-
-  const directInput = firstNonNegativeNumber(
-    source.input,
-    source.input_cost,
-    source.inputCost,
-    source.input_per_million_tokens,
-    source.inputPerMillionTokens,
-  );
-  const directOutput = firstNonNegativeNumber(
-    source.output,
-    source.output_cost,
-    source.outputCost,
-    source.output_per_million_tokens,
-    source.outputPerMillionTokens,
-    source.reasoning,
-  );
-  const prompt = firstNonNegativeNumber(source.prompt, source.prompt_cost, source.promptCost);
-  const completion = firstNonNegativeNumber(
-    source.completion,
-    source.completion_cost,
-    source.completionCost,
-  );
+  const directInput = pickField(source, COST_KEYS.input, toNonNegativeNumber);
+  const directOutput = pickField(source, COST_KEYS.output, toNonNegativeNumber);
+  const prompt = pickField(source, COST_KEYS.prompt, toNonNegativeNumber);
+  const completion = pickField(source, COST_KEYS.completion, toNonNegativeNumber);
   // OpenRouter and several gateways publish prompt/completion rates per token.
   const usesPerTokenRates = prompt !== undefined || completion !== undefined;
-  const input = directInput ?? (usesPerTokenRates ? (prompt ?? 0) * 1_000_000 : 0);
-  const output = directOutput ?? (usesPerTokenRates ? (completion ?? 0) * 1_000_000 : 0);
-  const cacheRead =
-    firstNonNegativeNumber(
-      source.cacheRead,
-      source.cache_read,
-      source.cache_read_cost,
-      source.cacheReadCost,
-      source.cache_read_per_million_tokens,
-    ) ?? 0;
-  const cacheWrite =
-    firstNonNegativeNumber(
-      source.cacheWrite,
-      source.cache_write,
-      source.cache_write_cost,
-      source.cacheWriteCost,
-      source.cache_write_per_million_tokens,
-    ) ?? 0;
-  const fields = {
+  const rawCacheRead = pickField(source, COST_KEYS.cacheRead, toNonNegativeNumber);
+  const rawCacheWrite = pickField(source, COST_KEYS.cacheWrite, toNonNegativeNumber);
+  const fields: CostFields = {
     input: directInput !== undefined || prompt !== undefined,
     output: directOutput !== undefined || completion !== undefined,
-    cacheRead:
-      firstNonNegativeNumber(
-        source.cacheRead,
-        source.cache_read,
-        source.cache_read_cost,
-        source.cacheReadCost,
-        source.cache_read_per_million_tokens,
-      ) !== undefined,
-    cacheWrite:
-      firstNonNegativeNumber(
-        source.cacheWrite,
-        source.cache_write,
-        source.cache_write_cost,
-        source.cacheWriteCost,
-        source.cache_write_per_million_tokens,
-      ) !== undefined,
+    cacheRead: rawCacheRead !== undefined,
+    cacheWrite: rawCacheWrite !== undefined,
   };
   return {
-    cost: { input, output, cacheRead, cacheWrite },
-    provided: Object.values(fields).some(Boolean),
+    cost: {
+      input: directInput ?? (usesPerTokenRates ? (prompt ?? 0) * 1_000_000 : 0),
+      output: directOutput ?? (usesPerTokenRates ? (completion ?? 0) * 1_000_000 : 0),
+      cacheRead: rawCacheRead ?? 0,
+      cacheWrite: rawCacheWrite ?? 0,
+    },
+    provided: fields.input || fields.output || fields.cacheRead || fields.cacheWrite,
     fields,
   };
 }
 
-function pickCompat(model: JsonRecord, api: SupportedApi): JsonRecord | undefined {
+export function pickCost(model: JsonRecord) {
+  return pickCostRecord(asRecord(model.cost) ?? asRecord(model.pricing));
+}
+
+function pickCompat(
+  model: JsonRecord,
+  capabilities: JsonRecord | undefined,
+  api: SupportedApi,
+): JsonRecord | undefined {
   const configured = asRecord(model.compat);
-  const capabilities = asRecord(model.capabilities);
   const result: JsonRecord = configured ? structuredClone(configured) : {};
-  const copyBoolean = (name: string, ...keys: string[]) => {
-    if (result[name] !== undefined) return;
+  const rules = api === "anthropic-messages" ? ANTHROPIC_COMPAT_BOOLEANS : OTHER_COMPAT_BOOLEANS;
+  for (const keys of rules) {
+    const target = keys[0]!;
+    if (result[target] !== undefined) continue;
     for (const key of keys) {
-      if (typeof model[key] === "boolean") {
-        result[name] = model[key];
-        return;
-      }
-      if (typeof capabilities?.[key] === "boolean") {
-        result[name] = capabilities[key];
-        return;
+      const candidate =
+        typeof model[key] === "boolean"
+          ? model[key]
+          : typeof capabilities?.[key] === "boolean"
+            ? capabilities[key]
+            : undefined;
+      if (candidate !== undefined) {
+        result[target] = candidate;
+        break;
       }
     }
-  };
-
+  }
   if (api === "anthropic-messages") {
-    copyBoolean(
-      "forceAdaptiveThinking",
-      "forceAdaptiveThinking",
-      "adaptive_thinking",
-      "adaptiveThinking",
-    );
-    const thinking = asRecord(model.thinking);
-    const reasoning = asRecord(model.reasoning);
     if (
       result.forceAdaptiveThinking === undefined &&
-      (thinking?.type === "adaptive" || reasoning?.type === "adaptive")
+      (asRecord(model.thinking)?.type === "adaptive" ||
+        asRecord(model.reasoning)?.type === "adaptive")
     ) {
       result.forceAdaptiveThinking = true;
     }
-    copyBoolean("supportsStrictTools", "supportsStrictTools", "supports_strict_tools");
   } else {
-    copyBoolean("supportsReasoningEffort", "supportsReasoningEffort", "supports_reasoning_effort");
-    copyBoolean("supportsDeveloperRole", "supportsDeveloperRole", "supports_developer_role");
-    copyBoolean(
-      "supportsUsageInStreaming",
-      "supportsUsageInStreaming",
-      "supports_usage_in_streaming",
-    );
-    copyBoolean("supportsStrictMode", "supportsStrictMode", "supports_strict_mode");
     if (typeof model.thinkingFormat === "string") result.thinkingFormat = model.thinkingFormat;
     if (typeof model.thinking_format === "string") result.thinkingFormat = model.thinking_format;
   }
-  return Object.keys(result).length > 0 ? result : undefined;
+  return hasKeys(result) ? result : undefined;
 }
 
 export function parseDiscoveredModel(
@@ -353,31 +256,67 @@ export function parseDiscoveredModel(
 ): DiscoveredModel | undefined {
   const id = model.id ?? model.slug ?? model.model_id ?? model.modelId ?? model.model;
   if (!isSafeModelId(id)) return undefined;
+  const capabilities = asRecord(model.capabilities);
+  const limit = asRecord(model.limit);
+  const limits = asRecord(model.limits);
   const nameValue = model.display_name ?? model.displayName ?? model.name;
-  const name =
-    typeof nameValue === "string" && sanitizeDisplayString(nameValue)
-      ? sanitizeDisplayString(nameValue)
-      : id;
-  const thinkingValues = pickThinkingValues(model);
-  const reasoning = pickReasoning(model, thinkingValues);
-  const explicitThinkingMap = readExplicitThinkingMap(model);
-  const thinkingLevelMap = mapThinkingLevels(api, reasoning, thinkingValues, explicitThinkingMap);
+  const sanitizedName = typeof nameValue === "string" ? sanitizeDisplayString(nameValue) : "";
+  const thinkingValues =
+    pickField(model, MODEL_THINKING_KEYS, nonEmptyThinking) ??
+    pickField(capabilities, CAPABILITY_THINKING_KEYS, nonEmptyThinking) ??
+    pickField(asRecord(model.reasoning), NESTED_THINKING_KEYS, nonEmptyThinking) ??
+    pickField(asRecord(model.thinking), NESTED_THINKING_KEYS, nonEmptyThinking);
+  const { reasoning, provided: reasoningProvided } = pickReasoning(
+    model,
+    capabilities,
+    thinkingValues,
+  );
+  const explicitThinkingMap = parseThinkingLevelMap(
+    model.thinkingLevelMap ?? model.thinking_level_map ?? model.reasoning_effort_map,
+  );
+  const { input, provided: inputProvided } = pickInput(model, capabilities);
   const pickedCost = pickCost(model);
   return {
     id,
-    name,
-    nameProvided: typeof nameValue === "string" && Boolean(sanitizeDisplayString(nameValue)),
+    name: sanitizedName || id,
+    nameProvided: sanitizedName.length > 0,
     reasoning,
-    reasoningProvided: hasReasoningMetadata(model, thinkingValues),
-    thinkingLevelMap,
+    reasoningProvided,
+    thinkingLevelMap: mapThinkingLevels(reasoning, thinkingValues, explicitThinkingMap),
     thinkingLevelMapProvided: thinkingValues !== undefined || explicitThinkingMap !== undefined,
-    input: pickInputTypes(model),
-    inputProvided: hasInputMetadata(model),
-    contextWindow: pickContextWindow(model),
-    maxTokens: pickMaxTokens(model),
+    input,
+    inputProvided,
+    contextWindow:
+      pickField(model, MODEL_CONTEXT_KEYS, toPositiveInteger) ??
+      pickField(limit, LIMIT_CONTEXT_KEYS, toPositiveInteger) ??
+      pickField(limits, LIMIT_CONTEXT_KEYS, toPositiveInteger) ??
+      pickField(asRecord(model.context), CONTEXT_OBJ_KEYS, toPositiveInteger),
+    maxTokens:
+      pickField(model, MODEL_MAX_TOKEN_KEYS, toPositiveInteger) ??
+      toPositiveInteger(limit?.output) ??
+      toPositiveInteger(limits?.output),
     cost: pickedCost.cost,
     costProvided: pickedCost.provided,
     costFields: pickedCost.fields,
-    compat: pickCompat(model, api),
+    compat: pickCompat(model, capabilities, api),
   };
+}
+
+export function parseModelList(
+  values: readonly unknown[],
+  api: SupportedApi,
+  limit = values.length,
+): DiscoveredModel[] {
+  const seen = new Set<string>();
+  const models: DiscoveredModel[] = [];
+  const count = Math.min(values.length, limit);
+  for (let i = 0; i < count; i++) {
+    const record = asRecord(values[i]);
+    if (!record) continue;
+    const model = parseDiscoveredModel(record, api);
+    if (!model || seen.has(model.id)) continue;
+    seen.add(model.id);
+    models.push(model);
+  }
+  return models;
 }

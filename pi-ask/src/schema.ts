@@ -1,4 +1,6 @@
 import { Type } from "typebox";
+import { Compile } from "typebox/compile";
+import type { AskParams } from "./types.ts";
 
 const ASK_QUESTION_TYPES = ["single", "multi", "preview"] as const;
 
@@ -102,3 +104,19 @@ export const AnswerExtractionParamsSchema = Type.Object({
     description: "Questions extracted from the assistant message",
   }),
 });
+
+let askParamsValidator: ReturnType<typeof Compile<typeof AskParamsSchema>> | undefined;
+let extractionParamsValidator:
+  | ReturnType<typeof Compile<typeof AnswerExtractionParamsSchema>>
+  | undefined;
+
+export function isAskParamsSchemaValid(value: unknown): value is AskParams {
+  askParamsValidator ??= Compile(AskParamsSchema);
+  return askParamsValidator.Check(value);
+}
+
+export function getFirstExtractionSchemaError(value: unknown) {
+  extractionParamsValidator ??= Compile(AnswerExtractionParamsSchema);
+  const [first] = extractionParamsValidator.Errors(value);
+  return first;
+}
