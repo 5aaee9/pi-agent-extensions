@@ -31,7 +31,9 @@ compaction starts, completes, or fails.
 ```
 
 The command only reports; it never writes settings or starts compaction, and
-running it does not count as input.
+running it does not count as input. If you disable idle compression or change
+the idle time during a countdown, the command shows both the unchanged
+countdown and the setting for the next idle period.
 
 ## Settings
 

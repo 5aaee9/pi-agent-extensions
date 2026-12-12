@@ -219,3 +219,9 @@ Boundary compaction SHALL NOT send a summary request for a turn whose outcome is
 
 - **WHEN** a later turn completes while usage is above the threshold
 - **THEN** one summary request is sent and the compaction is committed
+
+#### Scenario: Another extension saves metadata after a summary fails
+
+- **WHEN** a summary request fails at `turn_end` and Pi commits another extension's metadata
+- **THEN** `agent_before_settle` SHALL NOT retry the summary in that turn
+- **AND** the next completed turn can retry if usage remains above the threshold

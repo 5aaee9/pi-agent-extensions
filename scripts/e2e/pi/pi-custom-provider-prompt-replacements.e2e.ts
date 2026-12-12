@@ -49,10 +49,16 @@ function stringField(record: JsonRecord, key: string, label: string): string {
   return value;
 }
 
-function assertPromptReplaced(prompt: string, label: string): void {
+function assertPromptReplaced(prompt: string, provider: string, modelId: string): void {
+  const label = `${provider}/${modelId}`;
   assert.ok(prompt.includes(NEUTRAL), `${label}: missing replacement text`);
   assert.equal(prompt.includes(IDENTITY), false, `${label}: original identity sentence stayed`);
   assert.ok(prompt.includes(KEPT), `${label}: surrounding system prompt was lost`);
+  assert.deepEqual(
+    prompt.match(/<model>.*?<\/model>/gsu),
+    [`<model>\nYou are powered by the model ${modelId} (provider: ${provider}).\n</model>`],
+    `${label}: replacement did not preserve the current model identity`,
+  );
 }
 
 function assertPromptUnchanged(prompt: string, label: string): void {
@@ -196,7 +202,7 @@ async function runTurn(
 async function exerciseNativeApis(client: RpcClient, native: LocalServer): Promise<void> {
   await client.prompt(IDENTITY);
   const compGemini = lastNative(native, "completions");
-  assertPromptReplaced(completionsPrompt(compGemini), "completions/gemini-2.5-pro");
+  assertPromptReplaced(completionsPrompt(compGemini), "completions", "gemini-2.5-pro");
   assert.equal(userTextOf(bodyOf(compGemini), "messages"), IDENTITY);
 
   await runTurn(client, "completions", "gpt-5.4", "gpt");
@@ -211,24 +217,25 @@ async function exerciseNativeApis(client: RpcClient, native: LocalServer): Promi
   await runTurn(client, "completions-cached", "claude-sonnet-4-5", "cached");
   assertPromptReplaced(
     completionsPrompt(lastNative(native, "completions-cached")),
-    "completions-cached/claude-sonnet-4-5",
+    "completions-cached",
+    "claude-sonnet-4-5",
   );
 
   await runTurn(client, "responses", "gemini-2.5-pro", IDENTITY);
   const respGemini = lastNative(native, "responses");
-  assertPromptReplaced(responsesPrompt(respGemini), "responses/gemini-2.5-pro");
+  assertPromptReplaced(responsesPrompt(respGemini), "responses", "gemini-2.5-pro");
   assert.equal(userTextOf(bodyOf(respGemini), "input"), IDENTITY);
 
   await runTurn(client, "anthropic", "claude-sonnet-4-5", IDENTITY);
   const antClaude = lastNative(native, "anthropic");
-  assertPromptReplaced(anthropicPrompt(antClaude), "anthropic/claude-sonnet-4-5");
+  assertPromptReplaced(anthropicPrompt(antClaude), "anthropic", "claude-sonnet-4-5");
   assert.equal(userTextOf(bodyOf(antClaude), "messages"), IDENTITY);
 }
 
 async function exerciseOllama(client: RpcClient, ollama: LocalServer): Promise<void> {
   await runTurn(client, "ollama", "gemini-2.5-pro", IDENTITY);
   const ollamaGemini = lastOllama(ollama, "gemini-2.5-pro");
-  assertPromptReplaced(ollamaPrompt(ollamaGemini), "ollama/gemini-2.5-pro");
+  assertPromptReplaced(ollamaPrompt(ollamaGemini), "ollama", "gemini-2.5-pro");
   assert.equal(userTextOf(bodyOf(ollamaGemini), "messages"), IDENTITY);
 
   await runTurn(client, "ollama", "gpt-5.4", "ollama-gpt");

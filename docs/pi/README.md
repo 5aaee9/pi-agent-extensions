@@ -47,7 +47,7 @@ These follow from Pi's extension contract; `docs/pi/reference.md` says where it 
 
 These add to `docs/conventions.md`, "Tests".
 
-- A `pi-<topic>/` package has three kinds of test. Its own logic (parsers, reducers, config migration) is tested directly on plain data or with real pinned host utilities such as `SessionManager`, simulating no host behaviour: a fake model registry or a hand-built `pi.on` can disagree with the real host while the test passes. Behaviour that depends on Pi is tested through Pi: in the package's `test/` when a real host plane fits, or as a scenario in `scripts/e2e/pi/`, which installs the packed tarball and drives the published bin ("Verify" below). Logic vendored from the host because Pi does not expose it is compared with the pinned host's implementation on the same fixtures. The existing tests of `pi-ask`'s Pi 1.4.0 status fallback stay as they are until that fallback is removed; no new test takes that exception.
+- A `pi-<topic>/` package has three kinds of test. Its own logic (parsers, reducers, config migration) is tested directly on plain data or with real pinned host utilities such as `SessionManager`, simulating no host behaviour: a fake model registry or a hand-built `pi.on` can disagree with the real host while the test passes. Behaviour that depends on Pi is tested through Pi: in the package's `test/` when a real host plane fits, or as a scenario in `scripts/e2e/pi/`, which installs the packed tarball and drives the published bin ("Verify" below). Logic vendored from the host because Pi does not expose it is compared with the pinned host's implementation on the same fixtures.
 
 ## Verify
 

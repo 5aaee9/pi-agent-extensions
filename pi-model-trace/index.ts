@@ -230,6 +230,7 @@ export default function piModelTrace(pi: ExtensionAPI) {
         const bank = await loadBank();
         if (signal.aborted) return;
         const challenges = generateChallenges(PROBE_COUNT);
+        const thinkingLevel = ctx.thinkingLevel;
 
         ctx.ui.notify(
           `ModelTrace: probing ${label} with ${PROBE_COUNT} independent no-session probes…`,
@@ -241,13 +242,13 @@ export default function piModelTrace(pi: ExtensionAPI) {
         // are kept as-is since they are legitimate fingerprint evidence.
         const probes = await Promise.all(
           challenges.map(async (challenge) => {
-            const first = await runProbe(pi, challenge, model, ctx.thinkingLevel, ctx.cwd, signal);
+            const first = await runProbe(pi, challenge, model, thinkingLevel, ctx.cwd, signal);
             if (signal.aborted || !first.error || first.error === "empty response") return first;
             ctx.ui.notify(
               `ModelTrace: ${challenge.id} failed (${first.error}), retrying…`,
               "warning",
             );
-            return runProbe(pi, challenge, model, ctx.thinkingLevel, ctx.cwd, signal);
+            return runProbe(pi, challenge, model, thinkingLevel, ctx.cwd, signal);
           }),
         );
         if (signal.aborted) return;

@@ -298,16 +298,27 @@ describe("skill autocomplete provider", () => {
     }
   });
 
+  it("keeps the cursor after the slash when a $ directory matches but no skill does", async () => {
+    await mkdir(join(workDir, "$docs"));
+    const { current, provider } = await providerFor("code-review");
+    const lines = ["$do"];
+    const suggestions = await provider.getSuggestions(lines, 0, 3, forced);
+    const item = suggestions?.items.find((entry) => entry.value === "$docs/");
+    if (!suggestions || !item) throw new Error("Pi's file completion did not offer $docs/");
+
+    const result = provider.applyCompletion(lines, 0, 3, item, suggestions.prefix);
+    expect(result).toEqual(current.applyCompletion(lines, 0, 3, item, suggestions.prefix));
+  });
+
   it("replaces the $ prefix and keeps the existing following space on applyCompletion", async () => {
-    const { provider } = await providerFor();
+    const { provider } = await providerFor("code-review");
     const lines = ["请用 $cod 检查"];
-    const result = provider.applyCompletion(
-      lines,
-      0,
-      "请用 $cod".length,
-      { value: "$code-review", label: "$code-review" },
-      "$cod",
-    );
+    const cursorCol = "请用 $cod".length;
+    const suggestions = await provider.getSuggestions(lines, 0, cursorCol, { signal });
+    const item = suggestions?.items[0];
+    if (!suggestions || !item) throw new Error("No skill completion for $cod");
+
+    const result = provider.applyCompletion(lines, 0, cursorCol, item, suggestions.prefix);
     expect(result.lines[0]).toBe("请用 $code-review 检查");
     expect(result.cursorCol).toBe("请用 ".length + "$code-review".length);
   });

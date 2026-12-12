@@ -43,10 +43,7 @@ export function programStatusRecords(output: string): ProgramStatusRecord[] {
 }
 
 /** Real interactive Pi process, including its terminal protocol and extension loader. */
-export async function startAskTui(
-  options: { legacy: boolean; statusEnabled: boolean },
-  payload: unknown,
-) {
+export async function startAskTui(options: { statusEnabled: boolean }, payload: unknown) {
   const plane = await createAskPlane([payload]);
   let child: pty.IPty | undefined;
   let output = "";
@@ -73,23 +70,19 @@ export async function startAskTui(
       join(plane.agentDir, "pi-ask.json"),
       JSON.stringify({ schemaVersion: 5, notifications: { enabled: false } }),
     );
-    child = pty.spawn(
-      process.execPath,
-      [hostCli(options.legacy), ...plane.args, "Ask the questions"],
-      {
-        cwd: plane.root,
-        name: "xterm-256color",
-        cols: 100,
-        rows: 35,
-        env: {
-          ...plane.env,
-          PI_PROGRAM_STATUS: options.statusEnabled ? "1" : "0",
-          TERM_PROGRAM: "",
-          TMUX: undefined,
-          STY: undefined,
-        },
+    child = pty.spawn(process.execPath, [hostCli(), ...plane.args, "Ask the questions"], {
+      cwd: plane.root,
+      name: "xterm-256color",
+      cols: 100,
+      rows: 35,
+      env: {
+        ...plane.env,
+        PI_PROGRAM_STATUS: options.statusEnabled ? "1" : "0",
+        TERM_PROGRAM: "",
+        TMUX: undefined,
+        STY: undefined,
       },
-    );
+    });
     const terminal = child;
     const dataSubscription = terminal.onData((data) => {
       output += data;

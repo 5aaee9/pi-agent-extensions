@@ -93,6 +93,7 @@ export async function expandSkillTokens(
 }
 
 const MAX_SUGGESTIONS = 20;
+const SKILL_COMPLETION = Symbol("skillCompletion");
 
 /** Token before the cursor that opens a `$skill` completion: `$` at line start or after whitespace, never `$$`. */
 const SKILL_COMPLETION_PATTERN = /(?:^|[\s])\$([a-z0-9-]*)$/;
@@ -126,6 +127,7 @@ export function createSkillAutocompleteProvider(
       const refs = [...skills.values()];
       const candidates = query ? fuzzyFilter(refs, query, (skill) => skill.name) : refs;
       const items: AutocompleteItem[] = candidates.slice(0, MAX_SUGGESTIONS).map((skill) => ({
+        [SKILL_COMPLETION]: true,
         value: `$${skill.name}`,
         label: `$${skill.name}`,
         description: skill.description,
@@ -138,7 +140,7 @@ export function createSkillAutocompleteProvider(
     },
 
     applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
-      if (!prefix.startsWith("$")) {
+      if (!(SKILL_COMPLETION in item)) {
         return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
       }
       const line = lines[cursorLine] ?? "";

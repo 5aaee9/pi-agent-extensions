@@ -2,82 +2,33 @@
 
 ## Purpose
 
-Reports to the terminal that pi is waiting on the user while an ask form is open, using the OSC 7501 program status root record. Also defines which notification channels pi-ask still emits.
+Asks Pi to report a waiting question through native program status (OSC 7501) while an ask form is open. Also defines which notification channels pi-ask still emits.
 
 ## Requirements
 
 ### Requirement: Report an open ask form through Pi's built-in status
 
-On a Pi host that supports a `blocked` option for custom components (detected from its handling of the option, independent of its version string), the extension SHALL open the ask form with that option set to `kind=question` and a single-line message naming the waiting question. In that case it SHALL NOT write OSC 7501 sequences itself.
+The extension SHALL ask Pi to report the visible form as blocked with kind question and a single-line message naming the first question. Only Pi SHALL report and restore program status. The extension SHALL NOT emit OSC 7501 directly, even if the host ignores the native option. Program status SHALL remain independent of notification settings.
 
 #### Scenario: Question waiting on Pi 1.5.0
 
-- **WHEN** the agent calls `ask_user_question` in interactive TUI mode on a host with native support
-- **THEN** Pi reports `state=blocked` with `kind=question` and a message of the form "Question waiting: <label or prompt>" until the form closes, and pi-ask writes no OSC 7501 sequence
+- **WHEN** an interactive form opens and redraws with reporting enabled and notifications disabled
+- **THEN** Pi reports a single blocked question with the message "Question waiting: <label or prompt>" while the form is visible
 
 #### Scenario: Form closed on Pi 1.5.0
 
-- **WHEN** the user submits, cancels, or dismisses the ask form
-- **THEN** Pi reports its own status again, for example `working` while the agent continues
+- **WHEN** the user submits, cancels or dismisses the form
+- **THEN** Pi resumes control of status, including working when the agent continues
 
-### Requirement: Write the root status record on older hosts
+#### Scenario: Reporting disabled
 
-On a Pi host without the `blocked` option, the extension SHALL write an OSC 7501 root record without an `id`, in Pi's format (`app=pi`), with `state=blocked`, `kind=question`, and the base64 message when the form opens. When the form closes, it SHALL write the status Pi would report at that point.
+- **WHEN** PI_PROGRAM_STATUS=0 on the pinned host
+- **THEN** no program status records reach the terminal while opening or closing the form
 
-#### Scenario: Question waiting during an agent run on an older host
+#### Scenario: Native reporting unavailable
 
-- **WHEN** the agent calls `ask_user_question` on a host without native support
-- **THEN** stdout receives `ESC ] 7501 ; state=blocked:app=pi:kind=question:msg=<base64> ESC \` when the form opens
-
-#### Scenario: Form closed while the agent run continues
-
-- **WHEN** the form closes and the agent is not idle
-- **THEN** stdout receives a root `state=working:app=pi` record carrying the session name as `msg` when the session has a name
-
-#### Scenario: Form closed after a completed run
-
-- **WHEN** the form, opened from a command or replay, closes while the agent is idle and the last run ended normally
-- **THEN** stdout receives a root `state=done:app=pi` record carrying the session name as `msg` when the session has a name
-
-#### Scenario: Form closed after a failed run
-
-- **WHEN** the form closes while the agent is idle and the last run's final assistant message stopped with an error
-- **THEN** stdout receives a root `state=error:app=pi` record whose `msg` is the first line of that error message
-
-#### Scenario: Form closed after an aborted run or in a fresh session
-
-- **WHEN** the form closes while the agent is idle and the last run was aborted, or no run has happened since the session started
-- **THEN** stdout receives a root `state=idle:app=pi` record
-
-#### Scenario: Form closed after a manual compaction
-
-- **WHEN** the form closes while the agent is idle and the most recent status change was a successful compaction outside a run
-- **THEN** stdout receives a root `state=done:app=pi` record
-
-#### Scenario: Form closed after a failed manual compaction
-
-- **WHEN** the form closes while the agent is idle and the most recent status change was a failed manual compaction outside a run
-- **THEN** stdout receives a root `state=error:app=pi` record whose `msg` is the first line of the compaction error message
-
-#### Scenario: Form closed after an aborted manual compaction
-
-- **WHEN** the form closes while the agent is idle and the most recent status change was an aborted manual compaction outside a run
-- **THEN** stdout receives a root `state=idle:app=pi` record
-
-#### Scenario: Reporting disabled or unavailable
-
-- **WHEN** stdout is not a TTY or `PI_PROGRAM_STATUS` is `0`
-- **THEN** the extension writes no OSC 7501 sequence
-
-#### Scenario: Host version does not predict its capability
-
-- **WHEN** a host consumes the native blocked option even though its version string differs from standard Pi releases
-- **THEN** the host manages status and pi-ask emits no fallback OSC sequence
-
-#### Scenario: Form construction fails before display
-
-- **WHEN** custom UI fails before the form is rendered
-- **THEN** the extension does not emit a fallback blocked status
+- **WHEN** the host ignores the blocked option
+- **THEN** the extension provides no fallback and does not restrict installation through narrower host peer ranges
 
 ### Requirement: Retire the osc7501 notification channel
 

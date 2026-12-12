@@ -34,7 +34,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
   let defaults = emptyDefaults();
   let active: AbortController | undefined;
   let shutdown = false;
-  let attemptedLeaf: string | null | undefined;
+  let attemptedThisTurn = false;
   const supported = supportsBoundaries(VERSION);
 
   const keyOf = (ctx: ExtensionContext) => ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
@@ -79,7 +79,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     shutdown = false;
     overrides.clear();
-    attemptedLeaf = undefined;
+    attemptedThisTurn = false;
     defaults = emptyDefaults();
     try {
       const global = await readSettings(join(getAgentDir(), "settings.json"));
@@ -99,13 +99,18 @@ export default function piAutocompact(pi: ExtensionAPI) {
     defaults = emptyDefaults();
   });
 
+  // Metadata committed after turn_end can move the leaf before agent_before_settle.
+  pi.on("turn_start", () => {
+    attemptedThisTurn = false;
+  });
+
   // Use Pi's actionable boundaries, rather than ctx.compact() inside turn_end
   // (manual compaction aborts the run). Returning a compaction draft preserves
   // the ordinary tool/follow-up continuation without injecting a user prompt.
   const checkBoundary = async (event: BoundaryState, ctx: ExtensionContext) => {
     // A failed or aborted turn would pay for a summary, possibly from a failing
     // provider. Skipping consumes no attempt, so the next completed turn compacts.
-    if (event.outcome !== "completed") return;
+    if (event.outcome !== "completed" || attemptedThisTurn) return;
     if (!supported || shutdown || active || ctx.signal?.aborted) return;
     const key = keyOf(ctx);
     if (!key || !ctx.model) return;
@@ -113,9 +118,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
     if (limit === undefined) return;
     const tokens = ctx.getContextUsage()?.tokens;
     if (tokens === undefined || tokens === null || tokens <= limit) return;
-    const leaf = ctx.sessionManager.getLeafId();
-    if (leaf === attemptedLeaf) return;
-    attemptedLeaf = leaf;
+    attemptedThisTurn = true;
     try {
       const settings = await nativeSettings(ctx, key);
       if (!settings.enabled) return;
@@ -223,7 +226,6 @@ export default function piAutocompact(pi: ExtensionAPI) {
           }
           if (!capOnly) overrides.set(key, parsed.value);
         }
-        if (parsed.kind !== "status") attemptedLeaf = undefined;
         const limit = limitOf(ctx, key);
         let threshold: string;
         if (limit === undefined) {

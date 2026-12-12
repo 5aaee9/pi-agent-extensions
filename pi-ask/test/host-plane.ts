@@ -9,11 +9,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
-export function hostCli(legacy = false): string {
-  const packagePath = findPackageJSON(
-    legacy ? "pi-coding-agent-legacy" : "@earendil-works/pi-coding-agent",
-    import.meta.url,
-  );
+export function hostCli(): string {
+  const packagePath = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
   if (!packagePath) throw new Error("Pi host is not installed; run npm install");
   const manifest = record(JSON.parse(readFileSync(packagePath, "utf8")));
   const bin = record(manifest.bin).pi;

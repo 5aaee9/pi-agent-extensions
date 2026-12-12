@@ -216,12 +216,48 @@ describe("/idle-compression", () => {
     );
     // The command is not input: it neither cancels nor starts compaction.
     expect(real.compactions()).toHaveLength(0);
+  });
 
-    await plane.writeGlobalSettings(idle(10, { enabled: false }));
+  it("keeps the current countdown visible when disabled for the next idle period", async () => {
+    await plane.writeGlobalSettings(idle(0.01));
+    const real = await plane.startSession();
+    await real.turn();
+
+    await plane.writeGlobalSettings(idle(0.01, { enabled: false }));
+    await real.command();
+    expect(real.notifications.at(-1)?.message).toBe(
+      "probe/compact-model: compact after 1s idle. Compacts in 1s without input. Next idle period: idle compression disabled.",
+    );
+    expect(plane.server.summaryRequests()).toBe(0);
+    await until(() => real.compactions().length === 1);
+
+    await real.turn("work after disabling idle compression");
     await real.command();
     expect(real.notifications.at(-1)).toEqual({
       message: "probe/compact-model: idle compression disabled.",
       type: "info",
     });
+    await sleep(1200);
+    expect(plane.server.summaryRequests()).toBe(1);
+  });
+
+  it("reports a changed duration separately without rescheduling the current countdown", async () => {
+    await plane.writeGlobalSettings(idle(0.01));
+    const real = await plane.startSession();
+    await real.turn();
+
+    await plane.writeGlobalSettings(idle(10));
+    await real.command();
+    expect(real.notifications.at(-1)?.message).toBe(
+      "probe/compact-model: compact after 1s idle. Compacts in 1s without input. Next idle period: compact after 10m idle.",
+    );
+    expect(plane.server.summaryRequests()).toBe(0);
+    await until(() => real.compactions().length === 1);
+
+    await real.turn("work with the new idle time");
+    await real.command();
+    expect(real.notifications.at(-1)?.message).toMatch(
+      /^probe\/compact-model: compact after 10m idle\. Compacts in (10m|9m \d+s) without input\.$/,
+    );
   });
 });

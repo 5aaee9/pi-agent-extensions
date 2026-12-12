@@ -8,7 +8,7 @@ Define what it means for a package test to be real: the test must drive the pack
 
 ### Requirement: Every package test exercises its pinned host plane
 
-Every test in a package's `test/` tree SHALL drive that package through the host packages it pins in its `devDependencies` at runtime — mounted, registered, or loaded through the host's own public mechanisms — and SHALL NOT replace a host package, a host service, or a host API with a hand-written stand-in for the duration of the test. A Pi package test MAY instead call the package's own logic directly, on plain data or with real pinned host utilities, provided it simulates no host behaviour, and MAY compare vendored host logic with the pinned host's implementation. The existing tests of `pi-ask`'s Pi 1.4.0 status fallback are retained until that fallback is removed. A dsh package test has none of these exceptions.
+Every test in a package's `test/` tree SHALL drive that package through the host packages it pins in its `devDependencies` at runtime — mounted, registered, or loaded through the host's own public mechanisms — and SHALL NOT replace a host package, a host service, or a host API with a hand-written stand-in for the duration of the test. A Pi package test MAY instead call the package's own logic directly, on plain data or with real pinned host utilities, provided it simulates no host behaviour, and MAY compare vendored host logic with the pinned host's implementation. A dsh package test has none of these exceptions.
 
 #### Scenario: A host API contract changes on the pinned line
 
@@ -34,11 +34,6 @@ Every test in a package's `test/` tree SHALL drive that package through the host
 
 - **WHEN** a Pi package test supplies an object that imitates a host's decisions, lifecycle, or events, such as a fake model registry answering auth checks or a hand-built `pi.on`
 - **THEN** that test does not meet this requirement, because the imitation can disagree with the real host while the test passes
-
-#### Scenario: The pi-ask Pi 1.4.0 fallback tests are retained
-
-- **WHEN** the existing tests of `pi-ask`'s Pi 1.4.0 status fallback use a hand-built event registry
-- **THEN** they stay as they are until that fallback is removed, and no new test may claim this exemption
 
 ### Requirement: DSH plugin tests run in the real service plane
 

@@ -168,16 +168,25 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
       }
       if (!settings) return;
       const key = `${model.provider}/${model.id}`;
-      if (!settings.enabled) {
-        ctx.ui.notify(`${key}: idle compression disabled.`, "info");
+      const configuredMs = settings.idleMinutes * 60_000;
+      const configured = settings.enabled
+        ? `compact after ${formatDuration(configuredMs)} idle.`
+        : "idle compression disabled.";
+      if (deadline === undefined || idleSince === undefined) {
+        const state = settings.enabled ? " No idle period armed." : "";
+        ctx.ui.notify(`${key}: ${configured}${state}`, "info");
         return;
       }
-      const idle = formatDuration(settings.idleMinutes * 60_000);
-      const state =
-        deadline === undefined
-          ? "No idle period armed."
-          : `Compacts in ${formatDuration(deadline - Date.now())} without input.`;
-      ctx.ui.notify(`${key}: compact after ${idle} idle. ${state}`, "info");
+      const idle = formatDuration(deadline - idleSince);
+      const left = formatDuration(deadline - Date.now());
+      const next =
+        settings.enabled && deadline === idleSince + configuredMs
+          ? ""
+          : ` Next idle period: ${configured}`;
+      ctx.ui.notify(
+        `${key}: compact after ${idle} idle. Compacts in ${left} without input.${next}`,
+        "info",
+      );
     },
   });
 }

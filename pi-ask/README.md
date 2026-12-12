@@ -14,7 +14,7 @@ For a repository checkout, after `npm install`:
 pi -e ./pi-ask/index.ts
 ```
 
-Tested against Pi 1.10.0, with OSC fallback tests on Pi 1.4.0. Releases use tags `@indexyz/pi-ask@<version>`.
+Tested against Pi 1.10.0. Releases use tags `@indexyz/pi-ask@<version>`.
 
 ## Usage
 
@@ -35,17 +35,13 @@ See [tool contract](docs/contract.md), [configuration](docs/configuration.md), a
 
 Configuration lives at `~/.pi/agent/pi-ask.json`, or `<PI_CODING_AGENT_DIR>/pi-ask.json` when that variable is set. The file is created with defaults on first use. Upstream configuration paths are not read automatically. Existing schema versions migrate in memory without rewriting the file on load.
 
-New configurations enable the `bell` notification channel. Explicit user channel selections are preserved. Terminal notifications are skipped when stdout is not a TTY. The retired `osc7501` channel is ignored when an existing configuration lists it; program status is reported automatically instead (below).
+New configurations enable the `bell` notification channel. Explicit user channel selections are preserved. Terminal notifications are skipped when stdout is not a TTY. The retired `osc7501` channel is ignored when an existing configuration lists it. See [Program status](#program-status) for native host support.
 
 ## Program status
 
-While an ask form is open, terminals and agent dashboards that support the [Program Status Protocol (OSC 7501)](https://www.superlogical.com/rex/docs/build/program-status) see Pi as `blocked` with `kind=question` and the message `Question waiting: <label or prompt>`, instead of `working`. This does not depend on notification settings.
+Pi 1.5.0 and newer support native [program status (OSC 7501)](https://www.superlogical.com/rex/docs/build/program-status). While the form is visible, pi-ask asks Pi to report `blocked` with `kind=question` and `Question waiting: <label or prompt>`. Pi restores its own status when the form closes.
 
-- When the host handles the native `blocked` option (as Pi 1.5.0 does), it reports status itself: pi-ask opens the form with the `blocked` option of `ctx.ui.custom()`, and Pi restores its own status when the form closes.
-- When the host does not handle `blocked`, pi-ask writes the same root record Pi writes (`app=pi`, no `id`) when the form opens. When it closes, pi-ask writes the status Pi would report: `working` with the session name during an agent run, otherwise `done`, `error`, or `idle` according to how the last run ended.
-- In fallback mode, pi-ask writes nothing when stdout is not a TTY or `PI_PROGRAM_STATUS=0`. Native hosts apply their own `PI_PROGRAM_STATUS` and support detection.
-
-Support is detected from the active dialog consuming `blocked` before rendering, not from a version number. The fallback starts only when the form is first displayed and the host has not consumed the option.
+Pi controls terminal detection and `PI_PROGRAM_STATUS` independently of notification settings. On hosts without native support, pi-ask does not send a status record.
 
 The renamed tool does not register an `ask_user` alias. Do not load both forks together: commands and local event identifiers are shared with upstream.
 

@@ -16,12 +16,9 @@ const payload = {
   ],
 };
 
-describe.each([
-  { legacy: false, host: "Pi 1.5 native program status" },
-  { legacy: true, host: "Pi 1.4 fallback program status" },
-])("$host", ({ legacy }) => {
+describe("Pi native program status", () => {
   it("reports one blocked root record across redraws and restores status on Escape", async () => {
-    const host = await startAskTui({ legacy, statusEnabled: true }, payload);
+    const host = await startAskTui({ statusEnabled: true }, payload);
     try {
       await host.waitFor(
         (text) =>
@@ -78,7 +75,7 @@ describe.each([
   }, 45_000);
 
   it("honors PI_PROGRAM_STATUS=0 throughout the real question interaction", async () => {
-    const host = await startAskTui({ legacy, statusEnabled: false }, payload);
+    const host = await startAskTui({ statusEnabled: false }, payload);
     try {
       await host.waitFor((text) => text.includes("PTY_COMPAT_QUESTION"), "the rendered question");
       expect(host.statuses()).toEqual([]);

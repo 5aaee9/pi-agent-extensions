@@ -98,19 +98,33 @@ describe("session-only commands", () => {
     expect(plane.server.summaryRequests()).toBe(1);
   });
 
-  it("attempts one boundary only once when its summary fails", async () => {
-    const real = await plane.startSession(ACROSS);
+  it("retries a failed summary only on the next turn when another extension saves metadata", async () => {
+    const real = await plane.startSession({
+      ...ACROSS,
+      precedingExtensions: [
+        fileURLToPath(new URL("./fixtures/boundary-metadata.ts", import.meta.url)),
+      ],
+    });
     await real.command("300k");
     plane.server.failNextSummary = true;
 
-    // turn_end tries and fails; agent_before_settle reaches the same leaf in the
-    // same run and must not ask the summarizer a second time.
-    expect(await real.turn()).toEqual([]);
+    const entries = await real.turn();
     expect(plane.server.summaryRequests()).toBe(1);
+    expect(entries).toEqual([]);
+    expect(real.session.sessionManager.getBranch().at(-1)).toMatchObject({
+      type: "custom",
+      customType: "boundary-probe",
+    });
     expect(real.notifications.filter((entry) => entry.type === "warning")).toHaveLength(1);
 
-    // The next turn is a new boundary and is attempted again.
-    expect(await real.turn()).toHaveLength(1);
+    // Trigger a new turn without the idle input hook compacting first.
+    await real.session.sendCustomMessage(
+      { customType: "next-step", content: "continue", display: false, details: undefined },
+      { triggerTurn: true },
+    );
+    await real.session.waitForIdle();
+    expect(plane.server.summaryRequests()).toBe(2);
+    expect(real.autocompactions()).toHaveLength(1);
   });
 
   it("writes the user model limit only when --save is present", async () => {

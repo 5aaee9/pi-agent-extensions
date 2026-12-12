@@ -198,7 +198,7 @@ export class TodoOverlay {
       );
     }
 
-    const newlyDisplayedCompletedTaskIds = overlayTasks
+    const newlyDisplayedCompletedTaskIds = layout.visible
       .filter(
         (task) =>
           task.status === "completed" &&

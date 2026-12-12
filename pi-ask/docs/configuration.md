@@ -181,7 +181,7 @@ Notifications are best-effort external alerts emitted once per ask session, when
 - effect: channels run in order; failures are ignored and never fail the ask flow
 - terminal channels are skipped when stdout is not a TTY; ask notifications are only invoked by the interactive TUI flow
 - invalid channels are skipped; if none are valid, pi-ask falls back to `["bell"]`
-- `"osc7501"` is retired: existing files that list it stay valid and unchanged, but the entry is ignored. OSC 7501 program status is reported automatically while a form is open, independent of these settings; see the README's "Program status" section
+- `"osc7501"` is retired: existing files that list it stay valid and unchanged, but the entry is ignored. When program status is enabled, Pi 1.5.0 and newer report the open form via OSC 7501 independently of these settings; see the README's "Program status" section
 
 Notification text:
 

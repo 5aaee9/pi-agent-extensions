@@ -33,7 +33,7 @@ function capture(command: string, args: readonly string[]): string {
   return result.stdout.trim();
 }
 
-/** Moves exact host pins only: an `npm:` alias, like pi-ask's legacy host, stays. */
+/** Rehearse only the scoped Pi host dependencies. */
 function repinManifest(source: string, version: string): string {
   const manifest: unknown = JSON.parse(source);
   if (!isRecord(manifest)) throw new Error("package.json must contain a JSON object");

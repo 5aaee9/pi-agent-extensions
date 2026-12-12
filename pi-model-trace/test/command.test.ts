@@ -19,6 +19,7 @@ const numbers = Array.from({ length: 300 }, (_, index) => String(((index * 17) %
 
 interface RpcEvent {
   type?: string;
+  level?: string;
   id?: string;
   success?: boolean;
   message?: unknown;
@@ -47,7 +48,7 @@ async function withTrace(
   options: {
     override?: string;
     childExtension?: string;
-    holdResponses?: boolean;
+    holdResponses?: "first" | "all";
     hostOnPath?: boolean;
   },
   run: (session: TraceSession) => Promise<void>,
@@ -77,7 +78,8 @@ async function withTrace(
     request.on("end", () => {
       requests.push(JSON.parse(body));
       responses.push(response);
-      if (options.holdResponses) return;
+      if (options.holdResponses === "all") return;
+      if (options.holdResponses === "first" && responses.length === 1) return;
       response.writeHead(200, { "content-type": "text/event-stream" });
       const chunk = (delta: object, finishReason: string | null): string =>
         `data: ${JSON.stringify({
@@ -269,6 +271,28 @@ describe("/model-trace through Pi RPC", () => {
     });
   }, 30000);
 
+  it("keeps the batch's thinking level on retry after the session level changes", async () => {
+    await withTrace({ holdResponses: "first" }, async (session) => {
+      const report = runCommand(session);
+      await vi.waitFor(() => expect(session.requests).toHaveLength(3), { timeout: 15000 });
+      session.send({ id: "thinking", type: "set_thinking_level", level: "high" });
+      await session.waitForEvent(
+        (event) => event.type === "thinking_level_changed" && event.level === "high",
+      );
+      const [first] = session.responses;
+      first.writeHead(400, { "content-type": "application/json" });
+      first.end(JSON.stringify({ error: { message: "bad request" } }));
+
+      expect(await report).toContain("有效回答 3/3");
+      expect(session.requests.map((request) => request.reasoning_effort)).toEqual([
+        "none",
+        "none",
+        "none",
+        "none",
+      ]);
+    });
+  }, 30000);
+
   it("accounts for a billed attempt and its retry under the responding model", async () => {
     const childExtension = `
       import { mkdirSync } from "node:fs";
@@ -343,7 +367,7 @@ describe("/model-trace through Pi RPC", () => {
   }, 30000);
 
   it("cancels running probes on session replacement without retrying or publishing a late report", async () => {
-    await withTrace({ holdResponses: true }, async (session) => {
+    await withTrace({ holdResponses: "all" }, async (session) => {
       session.send({ id: "probe", type: "prompt", message: "/model-trace audit/local" });
       await vi.waitFor(() => expect(session.requests).toHaveLength(3), { timeout: 15000 });
       session.send({ id: "new", type: "new_session" });

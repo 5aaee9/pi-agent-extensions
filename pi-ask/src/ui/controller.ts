@@ -3,7 +3,6 @@ import { Editor, type EditorTheme } from "@earendil-works/pi-tui";
 import type { AskConfig } from "../config/schema.ts";
 import { getAskConfigStore } from "../config/store.ts";
 import { createQuestionWaitingNotification, notifyQuestionWaiting } from "../notifications.ts";
-import { getRestingStatusTracker, reportBlockedQuestion } from "../program-status.ts";
 import {
   applyRemoteAskResponse,
   type RemoteAskFlowHandle,
@@ -109,44 +108,18 @@ export async function runAskFlow(
     };
   }
   const waiting = createQuestionWaitingNotification(firstQuestionSubject(params));
-  let nativeBlocked = false;
-  let restoreProgramStatus: (() => void) | undefined;
-  try {
-    return await ctx.ui.custom<AskResult>(
-      (...args) => {
-        const component = createAskFlowController(args, {
-          ...params,
-          config,
-          configNotice: notice?.text,
-          cwd: ctx.cwd,
-          ctx,
-          flowOptions,
-        });
-        const render = component.render;
-        component.render = (width) => {
-          // Native hosts consume blocked before mounting the inline component.
-          // Detect that behavior instead of guessing capabilities from a version.
-          if (!nativeBlocked && !restoreProgramStatus) {
-            restoreProgramStatus = reportBlockedQuestion(
-              waiting.message,
-              ctx,
-              getRestingStatusTracker(),
-            );
-          }
-          return render(width);
-        };
-        return component;
-      },
-      {
-        get blocked() {
-          nativeBlocked = true;
-          return { kind: "question" as const, message: waiting.message };
-        },
-      },
-    );
-  } finally {
-    restoreProgramStatus?.();
-  }
+  return ctx.ui.custom<AskResult>(
+    (...args) =>
+      createAskFlowController(args, {
+        ...params,
+        config,
+        configNotice: notice?.text,
+        cwd: ctx.cwd,
+        ctx,
+        flowOptions,
+      }),
+    { blocked: { kind: "question", message: waiting.message } },
+  );
 }
 
 function firstQuestionSubject(params: AskParams): { label: string; prompt: string } {

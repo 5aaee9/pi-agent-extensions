@@ -4,7 +4,7 @@ A collection of extensions for the [pi coding agent](https://github.com/earendil
 
 ## Packages
 
-All nine Pi packages are verified against Pi 1.10.0. `pi-ask` also exercises its OSC status fallback on Pi 1.4.0.
+All nine Pi packages are verified against Pi 1.10.0.
 
 | Package                                                                                     | Description                                                                                                                                                                                |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -15,7 +15,7 @@ All nine Pi packages are verified against Pi 1.10.0. `pi-ask` also exercises its
 | [`@indexyz/pi-model-trace`](./pi-model-trace)                                               | Attribute the model actually serving pi via ModelTrace numeric fingerprinting in isolated sessions of the current host (`/model-trace`).                                                   |
 | [`@indexyz/pi-autocompact`](./pi-autocompact)                                               | Context compaction thresholds via `/autocompact 300k` or `80%`, with per-model defaults and provider and global caps.                                                                      |
 | [`@indexyz/pi-idle-compression`](./pi-idle-compression)                                     | Compact a session's context automatically after it has been idle (default 50 minutes), configurable globally, per provider, and per model.                                                 |
-| [`@indexyz/pi-ask`](./pi-ask)                                                               | Structured clarification questions with replay, recovery, and native OSC status detection with a fallback.                                                                                 |
+| [`@indexyz/pi-ask`](./pi-ask)                                                               | Structured clarification questions with replay, recovery, and native Pi status reporting while a form is open.                                                                             |
 | [`@indexyz/pi-todo`](./pi-todo)                                                             | Todo tool, `/todos` command, live task overlay, and compact backward-compatible session persistence.                                                                                       |
 | [`@indexyz/dsh-autocompact`](./dsh-autocompact)                                             | The same thresholds for dsh: a `/autocompact` command, a Settings section, and a composer status entry.                                                                                    |
 | [`@indexyz/dsh-custom-provider-reasoning-efforts`](./dsh-custom-provider-reasoning-efforts) | Declare `reasoningEfforts` and `input` modalities for hand-written dsh provider routes the pi-ai catalog does not describe.                                                                |
