@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+### Patch Changes
+
+- Optimize fingerprint bank indexing, numeric parsing, vector/matrix scoring, challenge sampling, probe CLI resolution, and model lookup without changing attribution output or probe behavior.
+
 ## 0.2.1
 
 ### Patch Changes

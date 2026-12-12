@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+### Patch Changes
+
+- Avoid full session-branch scans and intermediate allocations on session start, idle timer firing, and settings resolution.
+
 ## 0.1.2
 
 ### Patch Changes

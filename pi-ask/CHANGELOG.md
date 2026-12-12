@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Patch Changes
+
+- Optimize keymap matching, terminal rendering, text wrapping, schema validation, and session branch scanning in the ask UI and commands.
+
 ## 0.3.0
 
 ### Minor Changes
