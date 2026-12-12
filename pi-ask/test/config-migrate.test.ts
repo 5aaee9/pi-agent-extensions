@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
-import { migrateAskConfig } from "../src/config/migrate.ts";
-import { CURRENT_ASK_CONFIG_SCHEMA_VERSION } from "../src/config/migrations/index.ts";
+import { CURRENT_ASK_CONFIG_SCHEMA_VERSION, migrateAskConfig } from "../src/config/migrate.ts";
 
 const INVALID_CONFIG_PATTERN = /Config was invalid or unsupported/;
 

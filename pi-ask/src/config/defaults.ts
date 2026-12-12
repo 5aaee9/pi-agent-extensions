@@ -1,4 +1,8 @@
-import { DEFAULT_ASK_KEYMAPS, normalizeConfiguredKeymaps } from "../constants/keymaps.ts";
+import {
+  cloneKeymaps,
+  DEFAULT_ASK_KEYMAPS,
+  normalizeConfiguredKeymaps,
+} from "../constants/keymaps.ts";
 import type {
   AskConfig,
   AskConfigFileV5,
@@ -34,117 +38,66 @@ export const DEFAULT_ASK_CONFIG: AskConfig = {
   },
 };
 
-export function normalizeAskConfig(config?: Partial<AskConfigFileV5> | AskConfig): AskConfig {
+export function normalizeAskConfig(
+  config?: Partial<AskConfigFileV5> | AskConfig,
+  resolvedKeymaps?: AskConfigKeymaps,
+): AskConfig {
+  const defaults = DEFAULT_ASK_CONFIG;
+  const answer = config?.answer;
+  const behaviour = config?.behaviour;
+  const notifications = config?.notifications;
+
   return {
     answer: {
       extractionModels:
-        config?.answer?.extractionModels?.filter(isValidModelPreference) ??
-        DEFAULT_ASK_CONFIG.answer.extractionModels,
+        answer?.extractionModels?.filter(isValidModelPreference) ??
+        defaults.answer.extractionModels,
       extractionRetries: clampInteger(
-        config?.answer?.extractionRetries,
+        answer?.extractionRetries,
         0,
         MAX_EXTRACTION_RETRIES,
         DEFAULT_EXTRACTION_RETRIES,
       ),
-      extractionTimeoutMs: positiveNumberOrDefault(
-        config?.answer?.extractionTimeoutMs,
-        DEFAULT_EXTRACTION_TIMEOUT_MS,
-      ),
+      extractionTimeoutMs:
+        typeof answer?.extractionTimeoutMs === "number" &&
+        Number.isFinite(answer.extractionTimeoutMs) &&
+        answer.extractionTimeoutMs > 0
+          ? answer.extractionTimeoutMs
+          : DEFAULT_EXTRACTION_TIMEOUT_MS,
     },
     behaviour: {
       autoSubmitWhenAnsweredWithoutNotes:
-        config?.behaviour?.autoSubmitWhenAnsweredWithoutNotes ??
-        DEFAULT_ASK_CONFIG.behaviour.autoSubmitWhenAnsweredWithoutNotes,
+        behaviour?.autoSubmitWhenAnsweredWithoutNotes ??
+        defaults.behaviour.autoSubmitWhenAnsweredWithoutNotes,
       confirmDismissWhenDirty:
-        config?.behaviour?.confirmDismissWhenDirty ??
-        DEFAULT_ASK_CONFIG.behaviour.confirmDismissWhenDirty,
+        behaviour?.confirmDismissWhenDirty ?? defaults.behaviour.confirmDismissWhenDirty,
       doublePressReviewShortcuts:
-        config?.behaviour?.doublePressReviewShortcuts ??
-        DEFAULT_ASK_CONFIG.behaviour.doublePressReviewShortcuts,
-      showFooterHints:
-        config?.behaviour?.showFooterHints ?? DEFAULT_ASK_CONFIG.behaviour.showFooterHints,
+        behaviour?.doublePressReviewShortcuts ?? defaults.behaviour.doublePressReviewShortcuts,
       presentSingleAsMulti:
-        config?.behaviour?.presentSingleAsMulti ??
-        DEFAULT_ASK_CONFIG.behaviour.presentSingleAsMulti,
+        behaviour?.presentSingleAsMulti ?? defaults.behaviour.presentSingleAsMulti,
+      showFooterHints: behaviour?.showFooterHints ?? defaults.behaviour.showFooterHints,
     },
-    keymaps: mergeKeymaps(config?.keymaps),
+    keymaps: resolvedKeymaps ?? mergeKeymaps(config?.keymaps),
     notifications: {
-      channels: normalizeNotificationChannels(config?.notifications?.channels),
-      enabled: config?.notifications?.enabled ?? DEFAULT_ASK_CONFIG.notifications.enabled,
+      channels: normalizeNotificationChannels(notifications?.channels),
+      enabled: notifications?.enabled ?? defaults.notifications.enabled,
     },
   };
 }
 
 export function toAskConfigFileV5(config: AskConfig): AskConfigFileV5 {
-  const normalized = normalizeAskConfig(config);
   return {
     schemaVersion: 5,
-    answer: {
-      extractionModels: normalized.answer.extractionModels,
-      extractionRetries: normalized.answer.extractionRetries,
-      extractionTimeoutMs: normalized.answer.extractionTimeoutMs,
-    },
-    behaviour: {
-      autoSubmitWhenAnsweredWithoutNotes: normalized.behaviour.autoSubmitWhenAnsweredWithoutNotes,
-      confirmDismissWhenDirty: normalized.behaviour.confirmDismissWhenDirty,
-      doublePressReviewShortcuts: normalized.behaviour.doublePressReviewShortcuts,
-      presentSingleAsMulti: normalized.behaviour.presentSingleAsMulti,
-      showFooterHints: normalized.behaviour.showFooterHints,
-    },
-    keymaps: cloneKeymaps(normalized.keymaps),
-    notifications: {
-      channels: normalized.notifications.channels,
-      enabled: normalized.notifications.enabled,
-    },
+    answer: { ...config.answer },
+    behaviour: { ...config.behaviour },
+    keymaps: cloneKeymaps(config.keymaps),
+    notifications: { ...config.notifications },
   };
 }
 
 function mergeKeymaps(keymaps: unknown): AskConfigKeymaps {
   const normalized = normalizeConfiguredKeymaps(keymaps);
   return normalized.ok ? normalized.keymaps : cloneKeymaps(DEFAULT_ASK_KEYMAPS);
-}
-
-function cloneKeymaps(keymaps: AskConfigKeymaps): AskConfigKeymaps {
-  return {
-    global: {
-      dismiss: [...keymaps.global.dismiss],
-      settings: [...keymaps.global.settings],
-    },
-    main: {
-      cancel: [...keymaps.main.cancel],
-      changeQuestionType: [...keymaps.main.changeQuestionType],
-      confirm: [...keymaps.main.confirm],
-      nextOption: [...keymaps.main.nextOption],
-      nextTab: [...keymaps.main.nextTab],
-      optionNote: [...keymaps.main.optionNote],
-      previousOption: [...keymaps.main.previousOption],
-      previousTab: [...keymaps.main.previousTab],
-      questionNote: [...keymaps.main.questionNote],
-      toggle: [...keymaps.main.toggle],
-    },
-    editor: {
-      close: [...keymaps.editor.close],
-      nextOptionWhenEmpty: [...keymaps.editor.nextOptionWhenEmpty],
-      nextTabWhenEmpty: [...keymaps.editor.nextTabWhenEmpty],
-      previousOptionWhenEmpty: [...keymaps.editor.previousOptionWhenEmpty],
-      previousTabWhenEmpty: [...keymaps.editor.previousTabWhenEmpty],
-      submit: [...keymaps.editor.submit],
-    },
-    noteEditor: {
-      close: [...keymaps.noteEditor.close],
-      nextOptionWhenEmpty: [...keymaps.noteEditor.nextOptionWhenEmpty],
-      nextTabWhenEmpty: [...keymaps.noteEditor.nextTabWhenEmpty],
-      previousOptionWhenEmpty: [...keymaps.noteEditor.previousOptionWhenEmpty],
-      previousTabWhenEmpty: [...keymaps.noteEditor.previousTabWhenEmpty],
-      save: [...keymaps.noteEditor.save],
-    },
-    settingsModal: {
-      close: [...keymaps.settingsModal.close],
-      nextOption: [...keymaps.settingsModal.nextOption],
-      previousOption: [...keymaps.settingsModal.previousOption],
-      toggle: [...keymaps.settingsModal.toggle],
-    },
-  };
 }
 
 function normalizeNotificationChannels(channels: unknown): AskNotificationChannel[] {
@@ -184,8 +137,4 @@ function clampInteger(value: unknown, min: number, max: number, fallback: number
     return fallback;
   }
   return Math.max(min, Math.min(max, Math.trunc(value)));
-}
-
-function positiveNumberOrDefault(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }

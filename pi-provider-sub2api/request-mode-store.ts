@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { chmod, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
 
 import type { RequestModes } from "./types.ts";
-import { asRecord } from "./util.ts";
+import { asRecord, atomicWriteJson, createSerialQueue } from "./util.ts";
 
 interface RequestModeSaveTarget {
   provider: string;
@@ -20,10 +18,9 @@ export async function writeRequestModes(
 ) {
   const path = await realpath(configPath);
   const permissions = (await stat(path)).mode & 0o777;
-  const text = await readFile(path, "utf8");
   let config: unknown;
   try {
-    config = JSON.parse(text);
+    config = JSON.parse(await readFile(path, "utf8"));
   } catch {
     // JSON.parse messages quote file content, which may contain a token.
     throw new Error("configuration is not valid JSON");
@@ -42,31 +39,13 @@ export async function writeRequestModes(
     entry.modelRequestModes = { ...models, [target.modelId]: saved };
   }
 
-  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
-  try {
-    const file = await open(temporary, "wx", permissions);
-    try {
-      await file.writeFile(`${JSON.stringify(root, null, 2)}\n`);
-      // Flush before the rename so a crash cannot leave an empty replacement.
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await chmod(temporary, permissions);
-    await rename(temporary, path);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    throw error;
-  }
+  await atomicWriteJson(path, root, permissions);
 }
 
 // Saves from one extension instance run one at a time, each on a fresh read.
 // Other processes can still interleave: the last writer wins.
 export function createRequestModeStore(configPath: string) {
-  let queue: Promise<unknown> = Promise.resolve();
-  return (target: RequestModeSaveTarget, modes: RequestModes) => {
-    const save = queue.then(() => writeRequestModes(configPath, target, modes));
-    queue = save.catch(() => undefined);
-    return save;
-  };
+  const enqueue = createSerialQueue();
+  return (target: RequestModeSaveTarget, modes: RequestModes) =>
+    enqueue(() => writeRequestModes(configPath, target, modes));
 }

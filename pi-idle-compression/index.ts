@@ -1,27 +1,102 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   getAgentDir,
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import {
-  formatDuration,
-  readSettings,
-  resolveIdleSettings,
-  type IdleSettings,
-} from "./settings.ts";
+
+type Settings = Record<string, unknown>;
 
 const STATUS_KEY = "idle-compression";
+const SETTINGS_KEY = "piIdleCompression";
+const DEFAULT_IDLE_MINUTES = 50;
+const MS_PER_MINUTE = 60_000;
+/** setTimeout clamps delays above 2^31 - 1 ms to 1 ms; keep every idle time below it. */
+export const MAX_IDLE_MINUTES = Math.floor((2 ** 31 - 1) / MS_PER_MINUTE);
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+function object(value: unknown, label: string): Settings {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${label} must be an object`);
+  }
+  return value as Settings;
 }
 
-async function settingsFor(ctx: ExtensionContext): Promise<IdleSettings | undefined> {
-  const model = ctx.model;
-  if (!model) return undefined;
-  const settings = await readSettings(join(getAgentDir(), "settings.json"));
+/** Resolve each field from the model entry, then the provider entry, then the
+ * top level, then the defaults. Every layer present is validated, even when a
+ * more specific one wins, so a typo never hides until the model changes. */
+export function resolveIdleSettings(settings: Settings, provider: string, modelId: string) {
+  const rawTop = settings[SETTINGS_KEY];
+  if (rawTop === undefined) return { enabled: true, idleMinutes: DEFAULT_IDLE_MINUTES };
+  const top = object(rawTop, SETTINGS_KEY);
+  let enabled: boolean | undefined;
+  let idleMinutes: number | undefined;
+  const applyLayer = (raw: unknown, label: string): void => {
+    const layer = object(raw, label);
+    if (layer.enabled !== undefined) {
+      if (typeof layer.enabled !== "boolean") {
+        throw new Error(`${label}.enabled must be true or false`);
+      }
+      enabled ??= layer.enabled;
+    }
+    if (layer.idleMinutes !== undefined) {
+      if (
+        typeof layer.idleMinutes !== "number" ||
+        !Number.isFinite(layer.idleMinutes) ||
+        layer.idleMinutes <= 0 ||
+        layer.idleMinutes > MAX_IDLE_MINUTES
+      ) {
+        throw new Error(
+          `${label}.idleMinutes must be a number of minutes greater than 0 and at most ${MAX_IDLE_MINUTES}`,
+        );
+      }
+      idleMinutes ??= layer.idleMinutes;
+    }
+  };
+  const applyChild = (field: "models" | "providers", key: string): void => {
+    const map = object(top[field], `${SETTINGS_KEY}.${field}`);
+    if (Object.hasOwn(map, key) && map[key] !== undefined) {
+      applyLayer(map[key], `${SETTINGS_KEY}.${field}["${key}"]`);
+    }
+  };
+  if (top.models !== undefined) applyChild("models", `${provider}/${modelId}`);
+  if (top.providers !== undefined) applyChild("providers", provider);
+  applyLayer(top, SETTINGS_KEY);
+  return { enabled: enabled ?? true, idleMinutes: idleMinutes ?? DEFAULT_IDLE_MINUTES };
+}
+
+function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  if (total >= 3600) return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
+  if (total >= 60) {
+    const sec = total % 60;
+    return sec > 0 ? `${Math.floor(total / 60)}m ${sec}s` : `${Math.floor(total / 60)}m`;
+  }
+  return `${total}s`;
+}
+
+async function readIdleSettings(model: NonNullable<ExtensionContext["model"]>) {
+  const path = join(getAgentDir(), "settings.json");
+  let settings: Settings;
+  try {
+    settings = object(JSON.parse(await readFile(path, "utf8")), path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") settings = {};
+    else throw error;
+  }
   return resolveIdleSettings(settings, model.provider, model.id);
+}
+
+/** True when the active branch has an assistant reply and does not already end in a compaction. */
+function hasRepliedUncompacted(sm: ExtensionContext["sessionManager"]): boolean {
+  let entry = sm.getLeafEntry();
+  if (!entry || entry.type === "compaction") return false;
+  for (; entry; entry = entry.parentId ? sm.getEntry(entry.parentId) : undefined) {
+    if (entry.type === "message" && entry.message.role === "assistant") return true;
+  }
+  return false;
 }
 
 export default function piIdleCompression(pi: ExtensionAPI): void {
@@ -47,7 +122,22 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
     idleSince = undefined;
   };
 
-  const fire = (ctx: ExtensionContext, armed: number, settings: IdleSettings): void => {
+  const loadSettings = async (
+    ctx: ExtensionContext,
+    model: NonNullable<ExtensionContext["model"]>,
+    armed?: number,
+  ) => {
+    try {
+      return await readIdleSettings(model);
+    } catch (error) {
+      if (!shutdown && (armed === undefined || armed === generation)) {
+        ctx.ui.notify(`Idle compression settings: ${message(error)}`, "error");
+      }
+      return undefined;
+    }
+  };
+
+  const fire = (ctx: ExtensionContext, armed: number, idleMs: number): void => {
     timer = undefined;
     deadline = undefined;
     if (armed !== generation || shutdown) return;
@@ -56,10 +146,10 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
     // ctx.compact() aborts a running agent first; idle compaction must never
     // interrupt work or race a queued prompt.
     if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
-    if (ctx.sessionManager.getBranch().at(-1)?.type === "compaction") return;
+    if (ctx.sessionManager.getLeafEntry()?.type === "compaction") return;
     // Pi reports a compacted context as unmeasured until the next reply.
     if (ctx.getContextUsage()?.tokens === null) return;
-    const idle = formatDuration(settings.idleMinutes * 60_000);
+    const idle = formatDuration(idleMs);
     ctx.ui.notify(`Idle for ${idle}: compacting context…`, "info");
     ctx.ui.setStatus(STATUS_KEY, "Idle compaction…");
     const finish = (text: string, type: "info" | "warning"): void => {
@@ -81,23 +171,16 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
     const armed = ++generation;
     clearTimer();
     idleSince = since;
-    let settings: IdleSettings | undefined;
-    try {
-      settings = await settingsFor(ctx);
-    } catch (error) {
-      if (armed === generation && !shutdown) {
-        ctx.ui.notify(`Idle compression settings: ${message(error)}`, "error");
-      }
-      return;
-    }
-    if (armed !== generation || shutdown || !settings?.enabled) return;
-    const resolved = settings;
-    const at = since + resolved.idleMinutes * 60_000;
+    if (!ctx.model) return;
+    const settings = await loadSettings(ctx, ctx.model, armed);
+    if (!settings || armed !== generation || shutdown || !settings.enabled) return;
+    const idleMs = settings.idleMinutes * MS_PER_MINUTE;
+    const at = since + idleMs;
     deadline = at;
     timer = setTimeout(
       () => {
         try {
-          fire(ctx, armed, resolved);
+          fire(ctx, armed, idleMs);
         } catch (error) {
           // A timer callback has no caller to report to; a throw here would be an
           // uncaught exception. The usual cause is a context made stale by a
@@ -111,16 +194,12 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
     timer.unref();
   };
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", (_event, ctx) => {
     shutdown = false;
     cancel();
     // A resumed or reloaded conversation is idle too; its idle time starts now,
     // so opening an old session never compacts before the user can type.
-    const branch = ctx.sessionManager.getBranch();
-    const replied = branch.some(
-      (entry) => entry.type === "message" && entry.message.role === "assistant",
-    );
-    if (replied && branch.at(-1)?.type !== "compaction") await arm(ctx, Date.now());
+    if (hasRepliedUncompacted(ctx.sessionManager)) return arm(ctx, Date.now());
   });
 
   pi.on("session_shutdown", () => {
@@ -128,27 +207,17 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
     cancel();
   });
 
-  pi.on("agent_settled", async (_event, ctx) => {
-    await arm(ctx, Date.now());
-  });
-
-  pi.on("agent_start", () => {
-    cancel();
-  });
-
-  pi.on("input", () => {
-    cancel();
-  });
-
+  pi.on("agent_settled", (_event, ctx) => arm(ctx, Date.now()));
+  pi.on("agent_start", cancel);
+  pi.on("input", cancel);
   pi.on("session_before_compact", cancel);
   pi.on("session_compact", cancel);
   // An earlier hook can cancel before ours runs; preparation can also fail
   // before session_before_compact. Either outcome ends the old idle period.
   pi.on("session_compact_failed", cancel);
-
-  pi.on("model_select", async (_event, ctx) => {
+  pi.on("model_select", (_event, ctx) => {
     // Keep the original idle start; only the effective idle time changes.
-    if (idleSince !== undefined) await arm(ctx, idleSince);
+    if (idleSince !== undefined) return arm(ctx, idleSince);
   });
 
   pi.registerCommand("idle-compression", {
@@ -159,32 +228,26 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
         ctx.ui.notify("Idle compression: no model selected.", "warning");
         return;
       }
-      let settings: IdleSettings | undefined;
-      try {
-        settings = await settingsFor(ctx);
-      } catch (error) {
-        ctx.ui.notify(`Idle compression settings: ${message(error)}`, "error");
-        return;
-      }
+      const settings = await loadSettings(ctx, model);
       if (!settings) return;
       const key = `${model.provider}/${model.id}`;
-      const configuredMs = settings.idleMinutes * 60_000;
+      const configuredMs = settings.idleMinutes * MS_PER_MINUTE;
       const configured = settings.enabled
         ? `compact after ${formatDuration(configuredMs)} idle.`
         : "idle compression disabled.";
       if (deadline === undefined || idleSince === undefined) {
-        const state = settings.enabled ? " No idle period armed." : "";
-        ctx.ui.notify(`${key}: ${configured}${state}`, "info");
+        ctx.ui.notify(
+          `${key}: ${configured}${settings.enabled ? " No idle period armed." : ""}`,
+          "info",
+        );
         return;
       }
-      const idle = formatDuration(deadline - idleSince);
-      const left = formatDuration(deadline - Date.now());
       const next =
         settings.enabled && deadline === idleSince + configuredMs
           ? ""
           : ` Next idle period: ${configured}`;
       ctx.ui.notify(
-        `${key}: compact after ${idle} idle. Compacts in ${left} without input.${next}`,
+        `${key}: compact after ${formatDuration(deadline - idleSince)} idle. Compacts in ${formatDuration(deadline - Date.now())} without input.${next}`,
         "info",
       );
     },

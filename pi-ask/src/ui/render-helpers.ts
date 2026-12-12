@@ -1,19 +1,30 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { AskConfig } from "../config/schema.ts";
-import { type FooterKeymapContext, renderFooterKeymaps } from "../constants/keymaps.ts";
-import { NO_PREVIEW_TEXT } from "../constants/text.ts";
+import { type Editor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { UI_DIMENSIONS, UI_TEXT } from "../constants/ui.ts";
-import { clamp } from "../math.ts";
-import { wrapText } from "../text.ts";
+import { clamp, padToWidth, wrapText } from "../text.ts";
+import type { AskDisplayOption, AskQuestion, AskState } from "../types.ts";
 
-type Theme = ExtensionContext["ui"]["theme"];
+export { renderFooterKeymaps as renderFooterText } from "../constants/keymaps.ts";
+
+export type Theme = ExtensionContext["ui"]["theme"];
 type ThemeColor = "accent" | "muted" | "text" | "dim" | "success" | "warning" | "syntaxString";
 
+export interface QuestionRenderContext {
+  editor: Editor;
+  lines: string[];
+  options: AskDisplayOption[];
+  question: AskQuestion;
+  state: AskState;
+  theme: Theme;
+  width: number;
+}
+
+const NO_PREVIEW_TEXT = "No preview available";
 const EDITOR_BORDER_PATTERN = /^[┌┐└┘─]+$/;
 const EDITOR_SCROLL_BORDER_PATTERN = /^─── [↑↓] \d+ more ─*$/;
-const ANSI_CONTROL_SEQUENCE = "\u001b[";
-const ANSI_TERMINATOR = "m";
+const ANSI_COLOR_PATTERN = new RegExp(`${String.fromCharCode(0x1b)}\\[[^m]*m`, "g");
+const ANSI_RESET = "\u001b[0m";
+const BG_MARKER = "__PI_BG_MARKER__";
 
 export function pushWrappedText(
   lines: string[],
@@ -23,29 +34,13 @@ export function pushWrappedText(
   color: ThemeColor,
   prefix = "",
   continuationPrefix = prefix,
-) {
+): void {
   const availableWidth = Math.max(1, width - visibleWidth(prefix));
   const wrapped = wrapText(text, availableWidth);
   for (let index = 0; index < wrapped.length; index++) {
-    const line = wrapped[index];
     const currentPrefix = index === 0 ? prefix : continuationPrefix;
-    lines.push(truncateToWidth(`${currentPrefix}${theme.fg(color, line)}`, width));
+    lines.push(truncateToWidth(`${currentPrefix}${theme.fg(color, wrapped[index])}`, width));
   }
-  if (wrapped.length === 0) {
-    lines.push(truncateToWidth(prefix, width));
-  }
-}
-
-function renderInputLine(
-  line: string,
-  availableWidth: number,
-  theme: Theme,
-  color: ThemeColor = "text",
-): string {
-  const innerWidth = Math.max(4, availableWidth - 2);
-  const truncated = truncateToWidth(line, innerWidth);
-  const padding = " ".repeat(Math.max(0, innerWidth - visibleWidth(truncated)));
-  return theme.bg("selectedBg", ` ${theme.fg(color, truncated)}${padding} `);
 }
 
 export function renderEditorBlock(args: {
@@ -57,9 +52,8 @@ export function renderEditorBlock(args: {
   availableWidth: number;
   placeholder?: string;
   placeholderColor?: ThemeColor;
-  contentColor?: ThemeColor;
   isEmpty?: boolean;
-}) {
+}): void {
   const {
     lines,
     editorLines,
@@ -71,22 +65,26 @@ export function renderEditorBlock(args: {
     placeholderColor = "muted",
     isEmpty = false,
   } = args;
-  const innerLines = getEditorContentLines(editorLines);
+  const innerWidth = Math.max(4, availableWidth - 2);
 
   if (isEmpty && placeholder) {
-    lines.push(
-      truncateToWidth(
-        `${indent}${renderInputLine(placeholder, availableWidth, theme, placeholderColor)}`,
-        width,
-      ),
+    const truncated = truncateToWidth(placeholder, innerWidth);
+    const padding = " ".repeat(Math.max(0, innerWidth - visibleWidth(truncated)));
+    const inputLine = theme.bg(
+      "selectedBg",
+      ` ${theme.fg(placeholderColor, truncated)}${padding} `,
     );
+    lines.push(truncateToWidth(`${indent}${inputLine}`, width));
     return;
   }
 
-  for (const editorLine of innerLines) {
-    lines.push(
-      truncateToWidth(`${indent}${renderEditorLine(editorLine, availableWidth, theme)}`, width),
-    );
+  const bgWrap = resolveBackgroundWrapper(theme, "selectedBg");
+  for (const editorLine of getEditorContentLines(editorLines)) {
+    const padded = truncateToWidth(editorLine, innerWidth, "...", true);
+    const styled = bgWrap
+      ? `${bgWrap.prefix} ${padded.replaceAll(ANSI_RESET, `${ANSI_RESET}${bgWrap.prefix}`)} ${bgWrap.suffix}`
+      : theme.bg("selectedBg", ` ${padded} `);
+    lines.push(truncateToWidth(`${indent}${styled}`, width));
   }
 }
 
@@ -97,59 +95,30 @@ function getEditorContentLines(editorLines: string[]): string[] {
 
   const contentLines = editorLines.slice(1);
   const trailingBorderIndex = contentLines.findIndex(isEditorBorderLine);
-  if (trailingBorderIndex === -1) {
-    return contentLines;
-  }
-
-  return contentLines.filter((_, index) => index !== trailingBorderIndex);
+  return trailingBorderIndex === -1 ? contentLines : contentLines.toSpliced(trailingBorderIndex, 1);
 }
 
 function isEditorBorderLine(line: string): boolean {
-  const plainText = stripAnsiColorCodes(line).trim();
-  if (plainText.length === 0) {
-    return false;
-  }
-
-  return EDITOR_BORDER_PATTERN.test(plainText) || EDITOR_SCROLL_BORDER_PATTERN.test(plainText);
+  const plainText = line.replace(ANSI_COLOR_PATTERN, "").trim();
+  return (
+    plainText.length > 0 &&
+    (EDITOR_BORDER_PATTERN.test(plainText) || EDITOR_SCROLL_BORDER_PATTERN.test(plainText))
+  );
 }
 
-function stripAnsiColorCodes(text: string): string {
-  let result = text;
-  while (true) {
-    const start = result.indexOf(ANSI_CONTROL_SEQUENCE);
-    if (start === -1) {
-      return result;
-    }
-
-    const end = result.indexOf(ANSI_TERMINATOR, start + ANSI_CONTROL_SEQUENCE.length);
-    if (end === -1) {
-      return result;
-    }
-
-    result = result.slice(0, start) + result.slice(end + ANSI_TERMINATOR.length);
-  }
-}
-
-function renderEditorLine(line: string, availableWidth: number, theme: Theme): string {
-  const innerWidth = Math.max(4, availableWidth - 2);
-  const truncated = truncateToWidth(line, innerWidth);
-  const padding = " ".repeat(Math.max(0, innerWidth - visibleWidth(truncated)));
-  return renderPersistentBackground(`${truncated}${padding}`, theme, "selectedBg");
-}
-
-function renderPersistentBackground(text: string, theme: Theme, background: "selectedBg"): string {
-  const marker = "__PI_BG_MARKER__";
-  const wrappedMarker = theme.bg(background, marker);
-  const markerIndex = wrappedMarker.indexOf(marker);
+function resolveBackgroundWrapper(
+  theme: Theme,
+  background: "selectedBg",
+): { prefix: string; suffix: string } | undefined {
+  const wrapped = theme.bg(background, BG_MARKER);
+  const markerIndex = wrapped.indexOf(BG_MARKER);
   if (markerIndex === -1) {
-    return theme.bg(background, ` ${text} `);
+    return;
   }
-
-  const prefix = wrappedMarker.slice(0, markerIndex);
-  const suffix = wrappedMarker.slice(markerIndex + marker.length);
-  const ansiReset = "\u001b[0m";
-  const reopenedText = text.split(ansiReset).join(`${ansiReset}${prefix}`);
-  return `${prefix} ${reopenedText} ${suffix}`;
+  return {
+    prefix: wrapped.slice(0, markerIndex),
+    suffix: wrapped.slice(markerIndex + BG_MARKER.length),
+  };
 }
 
 function renderBox(
@@ -157,30 +126,23 @@ function renderBox(
   width: number,
   theme: Theme,
 ): string[] {
-  const boxWidth = Math.max(UI_DIMENSIONS.boxMinWidth, width);
-  const innerWidth = Math.max(4, boxWidth - 2);
-  const top = theme.fg("accent", `┌${"─".repeat(innerWidth)}┐`);
-  const bottom = theme.fg("accent", `└${"─".repeat(innerWidth)}┘`);
-  const lines = [top];
+  const innerWidth = Math.max(4, Math.max(UI_DIMENSIONS.boxMinWidth, width) - 2);
+  const horizontal = "─".repeat(innerWidth);
+  const border = theme.fg("accent", "│");
+  const lines = [theme.fg("accent", `┌${horizontal}┐`)];
+
   for (const item of content) {
     for (const rawLine of wrapText(item.text, innerWidth)) {
-      const line = theme.fg(item.color, rawLine);
-      const padding = " ".repeat(Math.max(0, innerWidth - visibleWidth(line)));
-      lines.push(theme.fg("accent", "│") + line + padding + theme.fg("accent", "│"));
+      const padding = " ".repeat(Math.max(0, innerWidth - visibleWidth(rawLine)));
+      lines.push(`${border}${theme.fg(item.color, rawLine)}${padding}${border}`);
     }
   }
-  lines.push(bottom);
+  lines.push(theme.fg("accent", `└${horizontal}┘`));
   return lines;
 }
 
 export function renderPreviewPaneContent(
-  selectedOption:
-    | {
-        label: string;
-        description?: string;
-        preview?: string;
-      }
-    | undefined,
+  selectedOption: { label: string; description?: string; preview?: string } | undefined,
   theme: Theme,
   width: number,
 ): string[] {
@@ -194,14 +156,13 @@ export function renderPreviewPaneContent(
   if (selectedOption.description) {
     content.push({ text: selectedOption.description, color: "muted" });
   }
-  content.push({ text: "", color: "dim" });
-
-  for (const previewLine of (selectedOption.preview ?? NO_PREVIEW_TEXT).split("\n")) {
-    content.push({
-      text: previewLine,
+  content.push(
+    { text: "", color: "dim" },
+    {
+      text: selectedOption.preview ?? NO_PREVIEW_TEXT,
       color: selectedOption.preview ? "text" : "dim",
-    });
-  }
+    },
+  );
   return renderBox(content, width, theme);
 }
 
@@ -211,23 +172,18 @@ export function mergeColumns(
   leftWidth: number,
   width: number,
 ): string[] {
-  const lines: string[] = [];
   const rowCount = Math.max(left.length, right.length);
+  const lines: string[] = [];
   for (let index = 0; index < rowCount; index++) {
-    const leftLine = left[index] ?? "";
-    const rightLine = right[index] ?? "";
-    const paddedLeft = padToVisibleWidth(leftLine, leftWidth);
-    lines.push(truncateToWidth(`${paddedLeft}  ${rightLine}`, width));
+    lines.push(
+      truncateToWidth(`${padToWidth(left[index] ?? "", leftWidth)}  ${right[index] ?? ""}`, width),
+    );
   }
   return lines;
 }
 
 export function measurePreviewLeftWidth(
-  options: Array<{
-    description?: string;
-    label: string;
-    recommended?: boolean;
-  }>,
+  options: Array<{ description?: string; label: string; recommended?: boolean }>,
   width: number,
 ): number {
   let widest = 0;
@@ -243,26 +199,15 @@ export function measurePreviewLeftWidth(
     );
   }
 
-  const preferred = widest + 4;
   const maxWidth = Math.min(
     UI_DIMENSIONS.previewLeftMaxWidth,
     Math.floor(width * UI_DIMENSIONS.previewLeftRatio),
   );
   return clamp(
-    preferred,
+    widest + 4,
     UI_DIMENSIONS.previewLeftMinWidth,
     Math.max(UI_DIMENSIONS.previewLeftMinWidth, maxWidth),
   );
-}
-
-function getSavedNotePrefixes(theme: Theme, args: { indent: string; label?: string }) {
-  const title = args.label
-    ? `${args.label} ${UI_TEXT.questionNoteTitle}`
-    : UI_TEXT.questionNoteTitle;
-  return {
-    prefix: `${args.indent}${theme.fg("syntaxString", title)} `,
-    continuationPrefix: `${args.indent}${" ".repeat(visibleWidth(title) + 1)}`,
-  };
 }
 
 export function pushSavedNote(args: {
@@ -272,19 +217,10 @@ export function pushSavedNote(args: {
   theme: Theme;
   indent: string;
   label?: string;
-}) {
+}): void {
   const { lines, note, width, theme, indent, label } = args;
-  const { prefix, continuationPrefix } = getSavedNotePrefixes(theme, {
-    indent,
-    label,
-  });
+  const title = label ? `${label} ${UI_TEXT.questionNoteTitle}` : UI_TEXT.questionNoteTitle;
+  const prefix = `${indent}${theme.fg("syntaxString", title)} `;
+  const continuationPrefix = `${indent}${" ".repeat(visibleWidth(title) + 1)}`;
   pushWrappedText(lines, note, width, theme, "muted", prefix, continuationPrefix);
-}
-
-export function renderFooterText(config: AskConfig, mode: FooterKeymapContext): string {
-  return renderFooterKeymaps(config, mode);
-}
-
-function padToVisibleWidth(text: string, width: number): string {
-  return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 }

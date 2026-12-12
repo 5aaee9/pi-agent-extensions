@@ -4,7 +4,7 @@ import {
   type BoundaryContextPreview,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { planCompaction } from "../compaction.ts";
+import { planCompaction } from "../index.ts";
 
 type AppendableMessage = Parameters<SessionManager["appendMessage"]>[0];
 

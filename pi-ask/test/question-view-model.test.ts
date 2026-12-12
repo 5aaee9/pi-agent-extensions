@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { createInitialState } from "../src/state/create.ts";
 import { getRenderableOptions } from "../src/state/selectors.ts";
-import { applyNumberShortcut, submitCustomAnswer } from "../src/state/transitions.ts";
-import { buildQuestionScreenModel } from "../src/ui/view-models/question.ts";
+import {
+  applyNumberShortcut,
+  createInitialState,
+  submitCustomAnswer,
+} from "../src/state/transitions.ts";
+import { buildQuestionScreenModel } from "../src/ui/render-question.ts";
 
 function buildContext(state: ReturnType<typeof createInitialState>) {
   return {

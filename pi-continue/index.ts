@@ -1,13 +1,8 @@
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 
-const CONTINUATION_TRIGGER_TYPE = "pi-continue:retry";
+const RETRY_TYPE = "pi-continue:retry";
 
-/** Keys that retry the interrupted turn without typing `/continue`. */
-const SHORTCUTS = ["f5", "alt+r"] as const;
-
-const COMMAND_DESCRIPTION =
-  "Retry the interrupted or failed turn with the currently selected model";
-const SHORTCUT_DESCRIPTION = "Continue the interrupted turn";
+type EntryMessage = Extract<SessionEntry, { type: "message" }>["message"];
 
 interface InterruptedTurn {
   entryId: string;
@@ -15,39 +10,43 @@ interface InterruptedTurn {
   model: string;
 }
 
+const isRetryMarker = (message: EntryMessage): boolean =>
+  message.role === "custom" && message.customType === RETRY_TYPE;
+
+/** Returns the interrupted turn, `null` to stop scanning, or `undefined` to skip. */
+function matchInterrupted(entry: SessionEntry): InterruptedTurn | null | undefined {
+  if (entry.type !== "message") return undefined;
+  const { message } = entry;
+  // A model switch can leave a system prompt update between the failure and the retry marker.
+  if (message.role === "system" || isRetryMarker(message)) return undefined;
+  return message.role === "assistant" &&
+    (message.stopReason === "aborted" || message.stopReason === "error")
+    ? { entryId: entry.id, provider: message.provider, model: message.model }
+    : null;
+}
+
 /** Find an interrupted or failed turn at the end of the current conversational branch. */
 export function findInterruptedTurn(entries: readonly SessionEntry[]): InterruptedTurn | undefined {
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
-    if (entry.type !== "message") continue;
-
-    const message = entry.message;
-    // A model switch can leave a system prompt update between the failure and the retry marker.
-    if (message.role === "system") continue;
-    if (message.role === "custom" && message.customType === CONTINUATION_TRIGGER_TYPE) continue;
-    if (
-      message.role !== "assistant" ||
-      (message.stopReason !== "aborted" && message.stopReason !== "error")
-    ) {
-      return undefined;
-    }
-
-    return {
-      entryId: entry.id,
-      provider: message.provider,
-      model: message.model,
-    };
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const match = matchInterrupted(entries[i]);
+    if (match !== undefined) return match ?? undefined;
   }
+}
 
-  return undefined;
+function findLatestInterrupted(
+  session: ExtensionContext["sessionManager"],
+): InterruptedTurn | undefined {
+  let entry = session.getLeafEntry();
+  while (entry) {
+    const match = matchInterrupted(entry);
+    if (match !== undefined) return match ?? undefined;
+    entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
+  }
 }
 
 /**
  * Wait for an abort or compaction to finish, and report whether the session is free to retry.
- *
- * This does not wait behind a run the user has not interrupted: that wait would outlive the
- * request and take the user's later Esc for a turn to retry, restarting what they just stopped.
- * The base context a shortcut handler receives has no `waitForIdle()`, so this polls.
+ * Does not wait behind an active run so a later Esc stays interrupted.
  */
 async function settle(ctx: ExtensionContext): Promise<boolean> {
   while (!ctx.isIdle()) {
@@ -57,74 +56,53 @@ async function settle(ctx: ExtensionContext): Promise<boolean> {
   return true;
 }
 
-/** Retry the interrupted turn. `/continue` and the shortcuts are this one action. */
 async function continueTurn(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
   if (!(await settle(ctx))) {
     ctx.ui.notify("Cannot continue while the agent is busy", "warning");
     return;
   }
-
-  const interrupted = findInterruptedTurn(ctx.sessionManager.getBranch());
+  const interrupted = findLatestInterrupted(ctx.sessionManager);
   if (!interrupted) {
     ctx.ui.notify("No interrupted or failed turn to continue", "warning");
     return;
   }
-
-  // With nothing selected Pi still reports a placeholder model ("unknown/unknown"),
-  // so a model counts as selected only when the registry knows it.
-  if (!ctx.model || ctx.modelRegistry.find(ctx.model.provider, ctx.model.id) === undefined) {
+  // With nothing selected Pi still reports a placeholder model ("unknown/unknown").
+  const { model } = ctx;
+  if (!model || !ctx.modelRegistry.find(model.provider, model.id)) {
     ctx.ui.notify("No model selected", "error");
     return;
   }
-
-  const currentModel = `${ctx.model.provider}/${ctx.model.id}`;
-  const interruptedModel = `${interrupted.provider}/${interrupted.model}`;
-  const modelNote =
-    currentModel === interruptedModel
-      ? currentModel
-      : `${currentModel} (previously ${interruptedModel})`;
-
-  ctx.ui.notify(`Retrying interrupted or failed work with ${modelNote}`, "info");
-  // The context hook removes this marker before it reaches the model.
-  pi.sendMessage(
-    {
-      customType: CONTINUATION_TRIGGER_TYPE,
-      content: [],
-      display: false,
-    },
-    { triggerTurn: true },
-  );
+  const current = `${model.provider}/${model.id}`;
+  const previous = `${interrupted.provider}/${interrupted.model}`;
+  const note = current === previous ? current : `${current} (previously ${previous})`;
+  ctx.ui.notify(`Retrying interrupted or failed work with ${note}`, "info");
+  pi.sendMessage({ customType: RETRY_TYPE, content: [], display: false }, { triggerTurn: true });
 }
 
 export default function piContinue(pi: ExtensionAPI) {
-  // sendMessage() is the public extension seam for starting a turn without a user message.
-  // Remove its empty marker before every LLM call: Pi converts it to an empty user message,
-  // which not every adapter drops. Pi itself drops the failed turn the retry replaces.
-  pi.on("context", (event) => {
-    const messages = event.messages.filter(
-      (message) => !(message.role === "custom" && message.customType === CONTINUATION_TRIGGER_TYPE),
-    );
-    return messages.length === event.messages.length ? undefined : { messages };
+  // Remove the empty trigger marker before every LLM call so no adapter sees an empty user message.
+  pi.on("context", ({ messages }) => {
+    if (!messages.some(isRetryMarker)) return;
+    return { messages: messages.filter((message) => !isRetryMarker(message)) };
   });
 
   pi.registerCommand("continue", {
-    description: COMMAND_DESCRIPTION,
+    description: "Retry the interrupted or failed turn with the currently selected model",
     handler: async (args, ctx) => {
       if (args.trim()) {
         ctx.ui.notify("Usage: /continue", "warning");
         return;
       }
       await continueTurn(pi, ctx);
-      // sendMessage does not return the run it starts, and print and JSON modes
-      // dispose the session when the command returns. Other modes stay responsive.
+      // Print and JSON modes dispose the session when the command returns.
       if (ctx.mode === "print" || ctx.mode === "json") await ctx.waitForIdle();
     },
   });
 
-  for (const shortcut of SHORTCUTS) {
+  for (const shortcut of ["f5", "alt+r"] as const) {
     pi.registerShortcut(shortcut, {
-      description: SHORTCUT_DESCRIPTION,
-      handler: async (ctx) => await continueTurn(pi, ctx),
+      description: "Continue the interrupted turn",
+      handler: (ctx) => continueTurn(pi, ctx),
     });
   }
 }

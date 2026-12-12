@@ -1,47 +1,31 @@
-/**
- * todo tool + /todos command — thin registration shell.
- *
- * Tool/command identity, schema, types, reducer, store, replay, response
- * envelope, selectors, and view formatters live in the layered modules under
- * `tool/`, `state/`, and `view/`. This file is the package-root registration
- * surface — it mirrors `packages/rpiv-ask-user-question/ask-user-question.ts`
- * which keeps the tool registration at the package root.
- *
- * Public re-exports below preserve the package-root import surface so that
- * `index.ts`, `todo-overlay.ts`, and the global `test/setup.ts` `beforeEach`
- * continue to import from `./todo.js`.
- */
-
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadConfig, validateGuidanceFields } from "./config.ts";
-import { formatStatusLabel, t } from "./state/i18n-bridge.ts";
-import { selectTasksByStatus, selectTodoCounts, selectVisibleTasks } from "./state/selectors.ts";
-import { applyTaskMutation, changesState } from "./state/state-reducer.ts";
-import { commitState, getRenderState, getState, sid } from "./state/store.ts";
-import { prepareTodoArguments } from "./tool/normalize-params.ts";
-import { buildToolResult } from "./tool/response-envelope.ts";
+import { validateGuidanceFields } from "./config.ts";
 import {
-  COMMAND_NAME,
-  ERR_REQUIRES_INTERACTIVE,
-  MSG_NO_TODOS,
+  buildToolResult,
+  formatCommandTaskLine,
+  formatStatusLabel,
+  renderTodoCall,
+  renderTodoResult,
+  t,
+} from "./format.ts";
+import {
+  applyTaskMutation,
+  changesState,
+  getRenderState,
+  getState,
+  setState,
+  sid,
+} from "./state.ts";
+import {
+  isRecord,
   STATE_ENTRY_TYPE,
-  type TaskAction,
-  type TaskMutationParams,
-  TOOL_LABEL,
   TOOL_NAME,
   TodoParamsSchema,
-} from "./tool/types.ts";
-import { formatCommandTaskLine, renderTodoCall, renderTodoResult } from "./view/format.ts";
-
-// English fallbacks for localized /todos section headers — the box-drawing
-// decoration is part of the localized string so translators can adjust spacing.
-const SECTION_PENDING = "── Pending ──";
-const SECTION_IN_PROGRESS = "── In Progress ──";
-const SECTION_COMPLETED = "── Completed ──";
-
-// ---------------------------------------------------------------------------
-// Tool registration
-// ---------------------------------------------------------------------------
+  type Task,
+  type TaskAction,
+  type TaskMutationParams,
+  type TodoParams,
+} from "./types.ts";
 
 const DEFAULT_PROMPT_SNIPPET = "Manage a task list to track multi-step progress";
 const DEFAULT_PROMPT_GUIDELINES: string[] = [
@@ -56,50 +40,58 @@ const DEFAULT_PROMPT_GUIDELINES: string[] = [
   "Subject must be short and imperative (e.g. 'Research existing tool'); description is for long-form detail. activeForm is a present-continuous label shown while in_progress.",
 ];
 
-export function registerTodoTool(pi: ExtensionAPI): void {
-  const guidance = validateGuidanceFields(loadConfig().guidance);
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Undo double-encoded JSON strings in `tasks[]` before schema validation. */
+export function prepareTodoArguments(args: unknown): TodoParams {
+  if (!isRecord(args) || args.tasks === undefined) return args as TodoParams;
+  const parsedTasks = typeof args.tasks === "string" ? parseJson(args.tasks) : args.tasks;
+  if (!Array.isArray(parsedTasks)) return args as TodoParams;
+  let decoded: unknown[] | undefined = parsedTasks === args.tasks ? undefined : [...parsedTasks];
+  for (let i = 0; i < parsedTasks.length; i++) {
+    const item: unknown = parsedTasks[i];
+    if (typeof item !== "string") continue;
+    const parsed = parseJson(item);
+    if (!isRecord(parsed)) continue;
+    decoded ??= [...parsedTasks];
+    decoded[i] = parsed;
+  }
+  return (decoded ? { ...args, tasks: decoded } : args) as TodoParams;
+}
+
+export function registerTodoTool(pi: ExtensionAPI, rawGuidance?: unknown): void {
+  const guidance = validateGuidanceFields(rawGuidance);
   pi.registerTool({
     name: TOOL_NAME,
-    label: TOOL_LABEL,
+    label: "Todo",
     description:
       "Manage a task list for tracking multi-step progress. Actions: create (new task, or several independent tasks at once via tasks[]), update (change status/fields/dependencies), list (all tasks, optionally filtered by status), get (single task details), delete (tombstone), clear (reset all). Status: pending → in_progress → completed, plus deleted tombstone. Use this to plan and track multi-step work like research, design, and implementation.",
     promptSnippet: guidance.promptSnippet ?? DEFAULT_PROMPT_SNIPPET,
     promptGuidelines: guidance.promptGuidelines ?? DEFAULT_PROMPT_GUIDELINES,
     parameters: TodoParamsSchema,
-    // Undo a double-encoded tasks[] before Pi validates it (#244 shape).
     prepareArguments: prepareTodoArguments,
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const result = applyTaskMutation(
-        getState(sid(ctx)),
-        params.action as TaskAction,
-        params as TaskMutationParams,
-      );
-      commitState(sid(ctx), result.state);
-      const toolResult = buildToolResult(
-        params.action as TaskAction,
-        params as TaskMutationParams,
-        result.state,
-        result.op,
-      );
-      // Persist a compact operation record as a custom entry on the calling session's branch, however the
-      // tool was reached: a call made through another tool (`ctx.executeTool`, e.g. codemode)
-      // never lands as a standalone `toolResult`, so its `details` alone would not survive
-      // replay. Pi's own codemode persists its `store()` the same way.
+      const sessionId = sid(ctx);
+      const action = params.action as TaskAction;
+      const mutationParams = params as TaskMutationParams;
+      const result = applyTaskMutation(getState(sessionId), action, mutationParams);
+      setState(sessionId, result.state);
+      const toolResult = buildToolResult(action, mutationParams, result.state, result.op);
+      // Persist compact state mutations as custom entries so nested calls
+      // (e.g. via ctx.executeTool) survive branch replay.
       if (changesState(result.op)) pi.appendEntry(STATE_ENTRY_TYPE, toolResult.details);
       return toolResult;
     },
 
-    // renderCall reflects the FOREGROUND slot, not the calling session's. Pi's
-    // `ToolRenderContext` carries no session identity (no sessionManager/sessionId),
-    // so this ctx-less hook cannot re-key by caller. For the foreground session's
-    // own transcript that is exactly right. A detached/child call rendered in the
-    // lane-transcript viewer whose task lives only in the child's slot misses the
-    // foreground lookup and falls back to `#<id>` (see renderTodoCall). That is the
-    // safe outcome: per-session ids restart at 1, so searching sibling slots could
-    // surface the WRONG subject — the `#<id>` fallback is intentional, not a gap.
-    renderCall(args, theme, _context) {
-      return renderTodoCall(args as never, theme, getRenderState());
+    renderCall(args, theme) {
+      return renderTodoCall(args as TaskMutationParams, theme, getRenderState());
     },
 
     renderResult(result, _opts, theme, context) {
@@ -108,46 +100,52 @@ export function registerTodoTool(pi: ExtensionAPI): void {
   });
 }
 
-// ---------------------------------------------------------------------------
-// /todos slash command
-// ---------------------------------------------------------------------------
-
 export function registerTodosCommand(pi: ExtensionAPI): void {
-  pi.registerCommand(COMMAND_NAME, {
+  pi.registerCommand("todos", {
     description: "Show all todos on the current branch, grouped by status",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) {
-        ctx.ui.notify(t("command.requires_interactive", ERR_REQUIRES_INTERACTIVE), "error");
+        ctx.ui.notify(
+          t("command.requires_interactive", "/todos requires interactive mode"),
+          "error",
+        );
         return;
       }
-      const state = getState(sid(ctx));
-      const visible = selectVisibleTasks(state);
-      if (visible.length === 0) {
-        ctx.ui.notify(t("command.no_todos", MSG_NO_TODOS), "info");
+      const pending: Task[] = [];
+      const inProgress: Task[] = [];
+      const completed: Task[] = [];
+      for (const task of getState(sid(ctx)).tasks) {
+        if (task.status === "pending") pending.push(task);
+        else if (task.status === "in_progress") inProgress.push(task);
+        else if (task.status === "completed") completed.push(task);
+      }
+      const total = pending.length + inProgress.length + completed.length;
+      if (total === 0) {
+        ctx.ui.notify(t("command.no_todos", "No todos yet. Ask the agent to add some!"), "info");
         return;
       }
-      const groups = selectTasksByStatus(state);
-      const counts = selectTodoCounts(state);
 
       const header: string[] = [];
-      if (counts.completed > 0)
-        header.push(`${counts.completed}/${counts.total} ${formatStatusLabel("completed")}`);
-      if (counts.inProgress > 0)
-        header.push(`${counts.inProgress} ${formatStatusLabel("in_progress")}`);
-      if (counts.pending > 0) header.push(`${counts.pending} ${formatStatusLabel("pending")}`);
+      if (completed.length > 0) {
+        header.push(`${completed.length}/${total} ${formatStatusLabel("completed")}`);
+      }
+      if (inProgress.length > 0) {
+        header.push(`${inProgress.length} ${formatStatusLabel("in_progress")}`);
+      }
+      if (pending.length > 0) {
+        header.push(`${pending.length} ${formatStatusLabel("pending")}`);
+      }
 
       const lines: string[] = [header.join(" · ")];
-      if (groups.pending.length > 0) {
-        lines.push(t("command.section.pending", SECTION_PENDING));
-        for (const task of groups.pending) lines.push(formatCommandTaskLine(task, "○"));
-      }
-      if (groups.inProgress.length > 0) {
-        lines.push(t("command.section.in_progress", SECTION_IN_PROGRESS));
-        for (const task of groups.inProgress) lines.push(formatCommandTaskLine(task, "◐"));
-      }
-      if (groups.completed.length > 0) {
-        lines.push(t("command.section.completed", SECTION_COMPLETED));
-        for (const task of groups.completed) lines.push(formatCommandTaskLine(task, "✓"));
+      const sections: ReadonlyArray<readonly [Task[], string, string, string]> = [
+        [pending, "command.section.pending", "── Pending ──", "○"],
+        [inProgress, "command.section.in_progress", "── In Progress ──", "◐"],
+        [completed, "command.section.completed", "── Completed ──", "✓"],
+      ];
+      for (const [tasks, key, fallback, glyph] of sections) {
+        if (tasks.length === 0) continue;
+        lines.push(t(key, fallback));
+        for (const task of tasks) lines.push(formatCommandTaskLine(task, glyph));
       }
 
       ctx.ui.notify(lines.join("\n"), "info");

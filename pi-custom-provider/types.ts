@@ -1,19 +1,5 @@
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
-export const CONFIG_FILENAME = "custom-provider.json";
-export const DEFAULT_CACHE_FILENAME = "custom-provider-models.json";
-export const DEFAULT_CACHE_TTL_SECONDS = 60 * 60;
-export const MODELS_DEV_DEFAULT_CACHE_TTL_SECONDS = 24 * 60 * 60;
-export const MODELS_DEV_API_URL = "https://models.dev/api.json";
-export const MODELS_DEV_MODELS_URL = "https://models.dev/models.json";
-export const REQUEST_TIMEOUT_MS = 5_000;
-export const MAX_RESPONSE_BYTES = 1024 * 1024;
-export const MAX_MODELS_DEV_RESPONSE_BYTES = 16 * 1024 * 1024;
-export const MAX_MODEL_TOKEN_LIMIT = 10_000_000;
-export const DEFAULT_CONTEXT_WINDOW = 128_000;
-export const DEFAULT_MAX_TOKENS = 16_384;
-export const ESCAPED_DOLLAR_PLACEHOLDER = "__PI_CUSTOM_PROVIDER_ESCAPED_DOLLAR__";
-
 export const SUPPORTED_APIS = [
   "openai-completions",
   "anthropic-messages",
@@ -26,6 +12,12 @@ export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhi
 export type ThinkingLevelMap = Partial<Record<ThinkingLevel, string | null>>;
 
 export type JsonRecord = Record<string, unknown>;
+export interface CostFields {
+  input: boolean;
+  output: boolean;
+  cacheRead: boolean;
+  cacheWrite: boolean;
+}
 
 export interface CacheOptions {
   enabled: boolean;
@@ -62,9 +54,8 @@ export interface PromptReplacement {
 export interface ProviderDefinition {
   name: string;
   baseURL: string;
-  openaiBaseURL: string;
-  anthropicBaseURL: string;
-  ollamaBaseURL: string;
+  requestBaseURL: string;
+  cacheKey: string;
   api: SupportedApi;
   apiKey?: string;
   headers: Record<string, string>;
@@ -94,12 +85,7 @@ export interface DiscoveredModel {
   maxTokens?: number;
   cost: ProviderModelConfig["cost"];
   costProvided: boolean;
-  costFields?: {
-    input: boolean;
-    output: boolean;
-    cacheRead: boolean;
-    cacheWrite: boolean;
-  };
+  costFields?: CostFields;
   reasoningProvided: boolean;
   inputProvided: boolean;
   thinkingLevelMapProvided: boolean;

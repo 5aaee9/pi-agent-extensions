@@ -1,18 +1,17 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname } from "node:path";
 
 import { expandPath, getAgentDir } from "./config.ts";
-import { DEFAULT_CACHE_FILENAME } from "./types.ts";
 import type {
   CacheDocument,
   CachedProviderModels,
   CacheOptions,
   JsonRecord,
   ModelsDevCatalog,
-  ModelsDevOptions,
-  ProviderDefinition,
 } from "./types.ts";
 import { asRecord } from "./util.ts";
+
+const DEFAULT_CACHE_FILENAME = "custom-provider-models.json";
 
 /** The models.dev model fields that enrichment reads; everything else is dropped from the cache. */
 const MODELS_DEV_MODEL_FIELDS = [
@@ -26,20 +25,20 @@ const MODELS_DEV_MODEL_FIELDS = [
 ] as const;
 
 function trimModelsDevModels(models: JsonRecord): JsonRecord {
-  return Object.fromEntries(
-    Object.entries(models).map(([id, value]) => {
-      const record = asRecord(value);
-      if (!record) return [id, value];
-      return [
-        id,
-        Object.fromEntries(
-          MODELS_DEV_MODEL_FIELDS.flatMap((field) =>
-            record[field] === undefined ? [] : [[field, record[field]]],
-          ),
-        ),
-      ];
-    }),
-  );
+  const trimmed: JsonRecord = {};
+  for (const [id, value] of Object.entries(models)) {
+    const record = asRecord(value);
+    if (!record) {
+      trimmed[id] = value;
+      continue;
+    }
+    const entry: JsonRecord = {};
+    for (const field of MODELS_DEV_MODEL_FIELDS) {
+      if (record[field] !== undefined) entry[field] = record[field];
+    }
+    trimmed[id] = entry;
+  }
+  return trimmed;
 }
 
 /**
@@ -48,23 +47,12 @@ function trimModelsDevModels(models: JsonRecord): JsonRecord {
  * startup, so the cache keeps only provider `models` and the fields above.
  */
 export function trimModelsDevCatalog(catalog: ModelsDevCatalog): ModelsDevCatalog {
-  return {
-    providers: Object.fromEntries(
-      Object.entries(catalog.providers).map(([id, value]) => {
-        const models = asRecord(asRecord(value)?.models);
-        return [id, models ? { models: trimModelsDevModels(models) } : {}];
-      }),
-    ),
-    models: trimModelsDevModels(catalog.models),
-  };
-}
-
-export function cacheKey(provider: ProviderDefinition) {
-  return JSON.stringify({
-    api: provider.api,
-    baseURL: provider.baseURL,
-    modelsURL: provider.modelsURL,
-  });
+  const providers: JsonRecord = {};
+  for (const [id, value] of Object.entries(catalog.providers)) {
+    const models = asRecord(asRecord(value)?.models);
+    providers[id] = models ? { models: trimModelsDevModels(models) } : {};
+  }
+  return { providers, models: trimModelsDevModels(catalog.models) };
 }
 
 function emptyCache(): CacheDocument {
@@ -73,11 +61,10 @@ function emptyCache(): CacheDocument {
 
 async function readCache(path: string): Promise<CacheDocument> {
   try {
-    const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
-    const record = asRecord(parsed);
+    const record = asRecord(JSON.parse(await readFile(path, "utf8")) as unknown);
     const providers = asRecord(record?.providers);
     if (record?.version !== 1 || !providers) return emptyCache();
-    const modelsDevRecord = asRecord(record?.modelsDev);
+    const modelsDevRecord = asRecord(record.modelsDev);
     const modelsDevProviders = asRecord(modelsDevRecord?.providers);
     const modelsDevModels = asRecord(modelsDevRecord?.models);
     const modelsDev =
@@ -109,8 +96,8 @@ async function readCache(path: string): Promise<CacheDocument> {
   }
 }
 
-async function writeCache(path: string, cache: CacheDocument) {
-  await mkdir(resolve(path, ".."), { recursive: true });
+async function writeCache(path: string, cache: CacheDocument): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
   const temporaryPath = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
     await writeFile(temporaryPath, `${JSON.stringify(cache)}\n`, { mode: 0o600 });
@@ -159,12 +146,9 @@ export class CacheStore {
   }
 }
 
-export function modelsDevCachePath(options: ModelsDevOptions, rootCache: Partial<CacheOptions>) {
-  const configured = options.file ?? rootCache.file ?? DEFAULT_CACHE_FILENAME;
-  return expandPath(configured, getAgentDir());
-}
-
-export function cachePath(provider: ProviderDefinition, rootCache: Partial<CacheOptions>) {
-  const configured = provider.cache.file ?? rootCache.file ?? DEFAULT_CACHE_FILENAME;
-  return expandPath(configured, getAgentDir());
+export function resolveCachePath(
+  file: string | undefined,
+  rootCache: Partial<CacheOptions>,
+): string {
+  return expandPath(file ?? rootCache.file ?? DEFAULT_CACHE_FILENAME, getAgentDir());
 }

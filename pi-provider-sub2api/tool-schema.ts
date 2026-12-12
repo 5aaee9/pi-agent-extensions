@@ -10,7 +10,7 @@ const SCHEMA_MAP_KEYWORDS = [
   "dependentSchemas",
   "$defs",
   "definitions",
-];
+] as const;
 // Keywords whose value is a schema or a list of schemas.
 const SCHEMA_KEYWORDS = [
   "items",
@@ -28,29 +28,36 @@ const SCHEMA_KEYWORDS = [
   "if",
   "then",
   "else",
-];
+] as const;
 
-function isUntypedStringEnum(node: Record<string, unknown>): boolean {
-  const values = node.enum;
-  return (
-    node.type === undefined &&
-    Array.isArray(values) &&
-    values.length > 0 &&
-    values.every((value) => typeof value === "string")
-  );
-}
-
-function mapPreservingIdentity(list: readonly unknown[]): readonly unknown[] {
-  const mapped = list.map((item) => withStringEnumTypes(item));
-  return mapped.every((item, index) => item === list[index]) ? list : mapped;
+function mapPreservingIdentity(
+  list: readonly unknown[],
+  transform: (item: unknown) => unknown,
+): readonly unknown[] {
+  let result: unknown[] | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const next = transform(list[i]);
+    if (next !== list[i]) {
+      result ??= list.slice();
+      result[i] = next;
+    }
+  }
+  return result ?? list;
 }
 
 function mapSchemaMap(value: unknown): unknown {
   const map = asRecord(value);
   if (!map) return value;
-  const entries = Object.entries(map);
-  const mapped = entries.map(([name, schema]) => [name, withStringEnumTypes(schema)] as const);
-  return mapped.every(([name, schema]) => schema === map[name]) ? map : Object.fromEntries(mapped);
+  let result: Record<string, unknown> | undefined;
+  for (const key in map) {
+    if (!Object.hasOwn(map, key)) continue;
+    const next = withStringEnumTypes(map[key]);
+    if (next !== map[key]) {
+      result ??= { ...map };
+      result[key] = next;
+    }
+  }
+  return result ?? map;
 }
 
 /**
@@ -62,18 +69,30 @@ function mapSchemaMap(value: unknown): unknown {
  * types. Unchanged schemas keep their identity, so a caller can tell whether anything changed.
  */
 export function withStringEnumTypes(schema: unknown): unknown {
-  if (Array.isArray(schema)) return mapPreservingIdentity(schema);
+  if (Array.isArray(schema)) return mapPreservingIdentity(schema, withStringEnumTypes);
   const node = asRecord(schema);
   if (!node) return schema;
 
-  let result = isUntypedStringEnum(node) ? { type: "string", ...node } : node;
-  const replace = (keyword: string, value: unknown) => {
-    if (value === node[keyword]) return;
-    if (result === node) result = { ...node };
-    result[keyword] = value;
+  const isUntypedStringEnum =
+    node.type === undefined &&
+    Array.isArray(node.enum) &&
+    node.enum.length > 0 &&
+    node.enum.every((value) => typeof value === "string");
+  let result = isUntypedStringEnum ? { type: "string", ...node } : node;
+
+  const apply = (keywords: readonly string[], transform: (value: unknown) => unknown) => {
+    for (const keyword of keywords) {
+      const raw = node[keyword];
+      if (raw === undefined) continue;
+      const next = transform(raw);
+      if (next !== raw) {
+        if (result === node) result = { ...node };
+        result[keyword] = next;
+      }
+    }
   };
-  for (const keyword of SCHEMA_MAP_KEYWORDS) replace(keyword, mapSchemaMap(node[keyword]));
-  for (const keyword of SCHEMA_KEYWORDS) replace(keyword, withStringEnumTypes(node[keyword]));
+  apply(SCHEMA_MAP_KEYWORDS, mapSchemaMap);
+  apply(SCHEMA_KEYWORDS, withStringEnumTypes);
   return result;
 }
 
@@ -97,9 +116,6 @@ export function addStringEnumTypes(payload: unknown, model: Model<any> | undefin
   if (!model || !relaysByProvider.has(model.provider)) return undefined;
   const request = asRecord(payload);
   if (!request || request.model !== model.id || !Array.isArray(request.tools)) return undefined;
-  const tools: readonly unknown[] = request.tools;
-  const typed = tools.map((tool) => toolWithStringEnumTypes(tool));
-  return typed.every((tool, index) => tool === tools[index])
-    ? undefined
-    : { ...request, tools: typed };
+  const typed = mapPreservingIdentity(request.tools, toolWithStringEnumTypes);
+  return typed === request.tools ? undefined : { ...request, tools: typed };
 }

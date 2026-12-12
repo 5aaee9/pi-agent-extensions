@@ -5,16 +5,24 @@ import {
   type Model,
   modelsAreEqual,
   type Tool,
-  type UserMessage,
 } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Value } from "typebox/value";
 import type { AskConfig } from "./config/schema.ts";
-import { AnswerExtractionParamsSchema } from "./schema.ts";
+import { AnswerExtractionParamsSchema, getFirstExtractionSchemaError } from "./schema.ts";
 import { collectValidationIssues } from "./state/normalize.ts";
 import type { AskParams } from "./types.ts";
 
 const ANSWER_EXTRACTION_TOOL_NAME = "ask_user_question";
+const MAX_EXTRACTED_OPTIONS_PER_QUESTION = 4;
+const CODE_FENCE_PATTERN = /^```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)\n```\s*$/;
+const NON_ALNUM_PATTERN = /[^a-z0-9]+/g;
+const GENERIC_CONVERSATIONAL_PHRASES = [
+  "how can i help",
+  "could you clarify",
+  "let me know what you need",
+  "what else is on your mind",
+  "anything on your mind i can help with",
+] as const;
 
 const ANSWER_EXTRACTION_TOOL = {
   name: ANSWER_EXTRACTION_TOOL_NAME,
@@ -50,21 +58,21 @@ interface ExtractionPromptOptions {
   previousUserText?: string;
 }
 
-interface SelectedExtractionModel {
-  model: Model<Api>;
-  usedFallback: boolean;
-}
+type ParsedExtraction =
+  | { ok: true; params: AskParams; issues: string[] }
+  | { ok: false; error: string };
 
 export async function selectExtractionModel(
   ctx: Pick<ExtensionContext, "model" | "modelRegistry" | "scopedModels">,
   preferences: AskConfig["answer"]["extractionModels"],
-): Promise<SelectedExtractionModel | { error: string }> {
+): Promise<{ model: Model<Api>; usedFallback: boolean } | { error: string }> {
   for (const preference of preferences) {
     const model = ctx.modelRegistry.find(preference.provider, preference.id);
-    if (!(model && isModelInScope(model, ctx.scopedModels))) {
-      continue;
-    }
-    if (await hasUsableCredentials(ctx.modelRegistry, model)) {
+    if (
+      model &&
+      isModelInScope(model, ctx.scopedModels) &&
+      (await hasUsableCredentials(ctx.modelRegistry, model))
+    ) {
       return { model, usedFallback: false };
     }
   }
@@ -76,15 +84,10 @@ export async function selectExtractionModel(
     };
   }
   if (!isModelInScope(ctx.model, ctx.scopedModels)) {
-    return {
-      error: "No available extraction model in the current session model scope.",
-    };
+    return { error: "No available extraction model in the current session model scope." };
   }
-
   if (!(await hasUsableCredentials(ctx.modelRegistry, ctx.model))) {
-    return {
-      error: `No auth for fallback chat model: ${ctx.model.provider}/${ctx.model.id}.`,
-    };
+    return { error: `No auth for fallback chat model: ${ctx.model.provider}/${ctx.model.id}.` };
   }
 
   return { model: ctx.model, usedFallback: true };
@@ -96,11 +99,7 @@ async function hasUsableCredentials(
   registry: ExtensionContext["modelRegistry"],
   model: Model<Api>,
 ): Promise<boolean> {
-  if (!registry.hasConfiguredAuth(model)) {
-    return false;
-  }
-  const auth = await registry.getApiKeyAndHeaders(model);
-  return auth.ok;
+  return registry.hasConfiguredAuth(model) && (await registry.getApiKeyAndHeaders(model)).ok;
 }
 
 function isModelInScope(
@@ -125,6 +124,7 @@ export async function extractAskParams(options: {
   let lastCandidate: AskParams | undefined;
   let lastResponse = "";
   let lastError = "";
+
   for (let attempt = 0; attempt <= options.retries; attempt++) {
     if (attempt > 0) {
       options.onRetry?.(attempt, options.retries);
@@ -147,6 +147,7 @@ export async function extractAskParams(options: {
     }
     lastError = parsed.issues.join("\n");
   }
+
   if (lastCandidate) {
     const repaired = repairExtractionParams(lastCandidate);
     if (
@@ -161,17 +162,14 @@ export async function extractAskParams(options: {
   );
 }
 
-async function runExtractionAttempt(options: {
-  assistantText: string;
-  previousUserText?: string;
-  attempt: number;
-  complete: ExtensionContext["modelRegistry"]["complete"];
-  lastError: string;
-  lastResponse: string;
-  model: Model<Api>;
-  signal?: AbortSignal;
-  timeoutMs: number;
-}): Promise<string> {
+async function runExtractionAttempt(
+  options: ExtractionPromptOptions & {
+    complete: ExtensionContext["modelRegistry"]["complete"];
+    model: Model<Api>;
+    signal?: AbortSignal;
+    timeoutMs: number;
+  },
+): Promise<string> {
   const controller = new AbortController();
   let timedOut = false;
   const timeout = setTimeout(() => {
@@ -180,6 +178,7 @@ async function runExtractionAttempt(options: {
   }, options.timeoutMs);
   const abortFromParent = () => controller.abort();
   options.signal?.addEventListener("abort", abortFromParent, { once: true });
+
   try {
     const response = await options.complete(options.model, createExtractionContext(options), {
       signal: controller.signal,
@@ -201,81 +200,71 @@ async function runExtractionAttempt(options: {
   }
 }
 
-const MAX_EXTRACTED_OPTIONS_PER_QUESTION = 4;
-const CODE_FENCE_PATTERN = /^```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)\n```\s*$/;
-
-type ParsedExtraction =
-  | { ok: true; params: AskParams; issues: string[] }
-  | { ok: false; error: string };
-
 export function extractionCandidateFromContent(content: AssistantMessage["content"]): string {
-  const toolCalls = content.filter((part) => part.type === "toolCall");
-  if (toolCalls.length === 1 && toolCalls[0]?.name === ANSWER_EXTRACTION_TOOL_NAME) {
-    return JSON.stringify(toolCalls[0].arguments);
+  let toolCallCount = 0;
+  let firstToolCall: Extract<AssistantMessage["content"][number], { type: "toolCall" }> | undefined;
+  const textParts: string[] = [];
+
+  for (const part of content) {
+    if (part.type === "toolCall") {
+      toolCallCount += 1;
+      firstToolCall ??= part;
+    } else if (part.type === "text") {
+      textParts.push(part.text);
+    }
   }
-  if (toolCalls.length > 0) {
-    return `Expected exactly one ${ANSWER_EXTRACTION_TOOL_NAME} tool call; received ${toolCalls.length}.`;
+
+  if (toolCallCount === 1 && firstToolCall?.name === ANSWER_EXTRACTION_TOOL_NAME) {
+    return JSON.stringify(firstToolCall.arguments);
   }
-  return content
-    .filter((part): part is { text: string; type: "text" } => part.type === "text")
-    .map((part) => part.text)
-    .join("\n");
+  if (toolCallCount > 0) {
+    return `Expected exactly one ${ANSWER_EXTRACTION_TOOL_NAME} tool call; received ${toolCallCount}.`;
+  }
+  return textParts.join("\n");
 }
 
 export function parseExtractionCandidate(responseText: string): ParsedExtraction {
   const trimmed = responseText.trim();
-  if (trimmed === "") {
+  if (!trimmed) {
     return { ok: false, error: "model returned no text content" };
   }
-  const candidate = stripCodeFences(trimmed);
-  try {
-    return parseExtractionValue(JSON.parse(candidate) as unknown);
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
+  const fenceMatch = trimmed.match(CODE_FENCE_PATTERN);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
 
-function parseExtractionValue(value: unknown): ParsedExtraction {
-  const [shapeIssue] = Value.Errors(AnswerExtractionParamsSchema, value);
-  if (shapeIssue) {
-    return {
-      ok: false,
-      error: `${shapeIssue.instancePath || "root"} ${shapeIssue.message}`,
-    };
+  let value: unknown;
+  try {
+    value = JSON.parse(candidate);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+
+  const shapeIssue = getFirstExtractionSchemaError(value);
+  if (shapeIssue) {
+    return { ok: false, error: `${shapeIssue.instancePath || "root"} ${shapeIssue.message}` };
+  }
+
   const params = value as AskParams;
-  const validationIssues =
+  const issues =
     params.questions.length === 0
       ? []
       : collectValidationIssues(params, { allowFreeform: true }).map(
           (issue) => `${issue.path}: ${issue.message}`,
         );
-  return {
-    ok: true,
-    params,
-    issues: [...validationIssues, ...collectExtractionBusinessIssues(params)],
-  };
+  appendExtractionBusinessIssues(params, issues);
+  return { ok: true, params, issues };
 }
 
-function stripCodeFences(text: string): string {
-  const match = text.match(CODE_FENCE_PATTERN);
-  return match ? match[1].trim() : text;
-}
-
-function collectExtractionBusinessIssues(params: AskParams): string[] {
-  const issues: string[] = [];
-  params.questions.forEach((question, questionIndex) => {
+function appendExtractionBusinessIssues(params: AskParams, issues: string[]): void {
+  for (let index = 0; index < params.questions.length; index++) {
+    const question = params.questions[index];
     if (isGenericConversationalPrompt(question.prompt)) {
       issues.push(
-        `questions[${questionIndex}].prompt is generic conversational text; omit this question unless it includes concrete choices`,
+        `questions[${index}].prompt is generic conversational text; omit this question unless it includes concrete choices`,
       );
     }
     if (question.options.length > MAX_EXTRACTED_OPTIONS_PER_QUESTION) {
       issues.push(
-        `questions[${questionIndex}].options has ${question.options.length} items; max is ${MAX_EXTRACTED_OPTIONS_PER_QUESTION}`,
+        `questions[${index}].options has ${question.options.length} items; max is ${MAX_EXTRACTED_OPTIONS_PER_QUESTION}`,
       );
     }
     if (
@@ -283,48 +272,56 @@ function collectExtractionBusinessIssues(params: AskParams): string[] {
       optionRestatesQuestion(question.options[0]?.label, question.prompt)
     ) {
       issues.push(
-        `questions[${questionIndex}].options[0] merely restates the question; omit this question or provide meaningful distinct options`,
+        `questions[${index}].options[0] merely restates the question; omit this question or provide meaningful distinct options`,
       );
     }
-  });
-  return issues;
+  }
 }
 
 export function repairExtractionParams(params: AskParams): AskParams {
-  return {
-    ...params,
-    questions: params.questions
-      .filter((question) => !isGenericConversationalPrompt(question.prompt))
-      .filter(
-        (question) =>
-          question.options.length !== 1 ||
-          !optionRestatesQuestion(question.options[0]?.label, question.prompt),
-      )
-      .map((question) => ({
-        ...question,
-        options: capOptionsPreservingOther(question.options),
-      })),
-  };
+  const questions: AskParams["questions"] = [];
+  for (const question of params.questions) {
+    if (
+      isGenericConversationalPrompt(question.prompt) ||
+      (question.options.length === 1 &&
+        optionRestatesQuestion(question.options[0]?.label, question.prompt))
+    ) {
+      continue;
+    }
+    questions.push({
+      ...question,
+      options: capOptionsPreservingOther(question.options),
+    });
+  }
+  return { ...params, questions };
 }
 
 function capOptionsPreservingOther<T extends { label: string; value: string }>(options: T[]): T[] {
   if (options.length <= MAX_EXTRACTED_OPTIONS_PER_QUESTION) {
     return options;
   }
-  const other = options.find((option) => isOtherOption(option));
+  const other = options.find((option) => {
+    const label = normalizeText(option.label);
+    return (
+      label === "other" ||
+      label.includes("something else") ||
+      normalizeText(option.value) === "other"
+    );
+  });
   if (!other) {
     return options.slice(0, MAX_EXTRACTED_OPTIONS_PER_QUESTION);
   }
-  const head = options
-    .filter((option) => option !== other)
-    .slice(0, MAX_EXTRACTED_OPTIONS_PER_QUESTION - 1);
-  return [...head, other];
-}
-
-function isOtherOption(option: { label: string; value: string }): boolean {
-  const label = normalizeText(option.label);
-  const value = normalizeText(option.value);
-  return label === "other" || label.includes("something else") || value === "other";
+  const head: T[] = [];
+  for (const option of options) {
+    if (option !== other) {
+      head.push(option);
+      if (head.length === MAX_EXTRACTED_OPTIONS_PER_QUESTION - 1) {
+        break;
+      }
+    }
+  }
+  head.push(other);
+  return head;
 }
 
 function optionRestatesQuestion(label: string | undefined, prompt: string): boolean {
@@ -341,42 +338,36 @@ function optionRestatesQuestion(label: string | undefined, prompt: string): bool
 
 function isGenericConversationalPrompt(prompt: string): boolean {
   const normalized = normalizeText(prompt);
-  return [
-    "how can i help",
-    "could you clarify",
-    "let me know what you need",
-    "what else is on your mind",
-    "anything on your mind i can help with",
-  ].some((phrase) => normalized.includes(phrase));
+  return GENERIC_CONVERSATIONAL_PHRASES.some((phrase) => normalized.includes(phrase));
 }
 
 function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+  return value.toLowerCase().replace(NON_ALNUM_PATTERN, " ").trim();
 }
 
 function createExtractionContext(options: ExtractionPromptOptions): Context {
-  const userMessage: UserMessage = {
-    role: "user",
-    content: [{ type: "text", text: formatExtractionPrompt(options) }],
-    timestamp: Date.now(),
-  };
-  return {
-    systemPrompt: ANSWER_EXTRACTION_SYSTEM_PROMPT,
-    messages: [userMessage],
-    tools: [ANSWER_EXTRACTION_TOOL],
-  };
-}
-
-function formatExtractionPrompt(options: ExtractionPromptOptions): string {
-  const context = options.previousUserText?.trim()
-    ? `<previous_user_message>\n${options.previousUserText.trim()}\n</previous_user_message>\n\n`
+  const previousUser = options.previousUserText?.trim();
+  const context = previousUser
+    ? `<previous_user_message>\n${previousUser}\n</previous_user_message>\n\n`
     : "";
   const retry =
     options.attempt > 0
       ? `The previous extraction was invalid. Fix this issue:\n${options.lastError}\n\nPrevious extraction output:\n${options.lastResponse}\n\n`
       : "";
-  return `${retry}${context}<assistant_message>\n${options.assistantText}\n</assistant_message>\n\nCall ask_user_question exactly once with the questions from the assistant message.`;
+  return {
+    systemPrompt: ANSWER_EXTRACTION_SYSTEM_PROMPT,
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `${retry}${context}<assistant_message>\n${options.assistantText}\n</assistant_message>\n\nCall ask_user_question exactly once with the questions from the assistant message.`,
+          },
+        ],
+        timestamp: Date.now(),
+      },
+    ],
+    tools: [ANSWER_EXTRACTION_TOOL],
+  };
 }

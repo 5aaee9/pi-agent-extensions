@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { applyTaskMutation } from "../state/state-reducer.ts";
-import { EMPTY_STATE } from "../state/state.ts";
-import { buildToolResult } from "../tool/response-envelope.ts";
-import type { TaskAction, TaskMutationParams } from "../tool/types.ts";
+import { buildToolResult } from "../format.ts";
+import { applyTaskMutation } from "../state.ts";
+import { EMPTY_STATE, type TaskAction, type TaskMutationParams } from "../types.ts";
 
 function buildDetails(action: TaskAction, params: TaskMutationParams) {
   const result = applyTaskMutation(EMPTY_STATE, action, params);

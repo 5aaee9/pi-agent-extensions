@@ -1,18 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { createInitialState } from "../src/state/create.ts";
-import { cycleCurrentQuestionType } from "../src/state/question-type.ts";
-
-const DUPLICATE_OPTION_VALUE_RE = /duplicate option value "small"/;
-
-const FREEFORM_MIXED_RE = /freeform options must be the only option/;
-
-import { toAskResult } from "../src/state/result.ts";
+import { toAskResult } from "../src/result.ts";
 import { getRenderableOptions } from "../src/state/selectors.ts";
 import {
   applyNumberShortcut,
   cancelFlow,
   confirmCurrentSelection,
+  createInitialState,
+  cycleCurrentQuestionType,
   dismissFlow,
   enterOptionNoteMode,
   enterQuestionNoteMode,
@@ -24,6 +19,9 @@ import {
   toggleCurrentMultiOption,
 } from "../src/state/transitions.ts";
 import type { AskParams } from "../src/types.ts";
+
+const DUPLICATE_OPTION_VALUE_RE = /duplicate option value "small"/;
+const FREEFORM_MIXED_RE = /freeform options must be the only option/;
 
 function sampleParams(): AskParams {
   return {

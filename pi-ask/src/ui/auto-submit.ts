@@ -1,33 +1,20 @@
 import type { AskConfig } from "../config/schema.ts";
-import { hasAnswerNotes } from "../state/answers.ts";
-import { isQuestionAnswered, isSubmitTab } from "../state/selectors.ts";
+import { hasAnswerNotes, isQuestionAnswered, isSubmitTab } from "../state/selectors.ts";
 import type { AskState } from "../types.ts";
 
 export function maybeAutoSubmitState(state: AskState, config: AskConfig): AskState {
-  if (!shouldAutoSubmit(state, config)) {
+  if (
+    !config.behaviour.autoSubmitWhenAnsweredWithoutNotes ||
+    state.completed ||
+    state.cancelled ||
+    !isSubmitTab(state)
+  ) {
     return state;
   }
-  return {
-    ...state,
-    completed: true,
-    mode: "submit",
-  };
-}
-
-function shouldAutoSubmit(state: AskState, config: AskConfig): boolean {
-  if (!config.behaviour.autoSubmitWhenAnsweredWithoutNotes) {
-    return false;
-  }
-  if (state.completed || state.cancelled || !isSubmitTab(state)) {
-    return false;
-  }
   for (const question of state.questions) {
-    if (!isQuestionAnswered(state, question.id)) {
-      return false;
-    }
-    if (hasAnswerNotes(state.answers[question.id])) {
-      return false;
+    if (!isQuestionAnswered(state, question.id) || hasAnswerNotes(state.answers[question.id])) {
+      return state;
     }
   }
-  return true;
+  return { ...state, completed: true, mode: "submit" };
 }

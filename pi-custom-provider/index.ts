@@ -1,14 +1,14 @@
 import type { ExtensionAPI, ProviderConfig } from "@earendil-works/pi-coding-agent";
 
-import { CacheStore, cachePath, modelsDevCachePath } from "./cache.ts";
+import { CacheStore, resolveCachePath } from "./cache.ts";
 import { getConfigPath, loadProviders } from "./config.ts";
 import {
+  applyProviderHeuristics,
   cachedProviderModels,
   credentialApiKey,
   discoverProvider,
   modelConfigForProvider,
   providerConfig,
-  applyProviderHeuristics,
 } from "./discovery.ts";
 import {
   cachedModelsDevCatalog,
@@ -17,7 +17,12 @@ import {
   loadModelsDevCatalog,
 } from "./models-dev.ts";
 import { applyPromptReplacements } from "./prompt-replacements.ts";
-import type { DiscoveredModel, ModelsDevCatalog, ProviderDefinition } from "./types.ts";
+import type {
+  DiscoveredModel,
+  ModelsDevCatalog,
+  PromptReplacement,
+  ProviderDefinition,
+} from "./types.ts";
 
 export { parseDiscoveredModel } from "./model-metadata.ts";
 
@@ -26,7 +31,7 @@ type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0
 // The extension API has no offline accessor; `refreshModels` only learns it per
 // call. Pi turns `--offline` into `PI_OFFLINE=1` before loading extensions, so the
 // variable covers both forms, read with the same truthy values Pi accepts.
-function isOffline() {
+function isOffline(): boolean {
   const value = process.env.PI_OFFLINE?.toLowerCase();
   return value === "1" || value === "true" || value === "yes";
 }
@@ -46,22 +51,19 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
   const offline = isOffline();
   const controller = new AbortController();
   const store = new CacheStore();
-  const modelsDevPath = modelsDevCachePath(root.modelsDev, root.cache);
-  const providerPath = (provider: ProviderDefinition) => cachePath(provider, root.cache);
+  const modelsDevPath = resolveCachePath(root.modelsDev.file, root.cache);
+  const providerPath = (provider: ProviderDefinition) =>
+    resolveCachePath(provider.cache.file, root.cache);
 
   // Upstream models before enrichment, so a new models.dev catalog can be applied again.
   const upstreamModels = new Map<string, DiscoveredModel[]>();
   const discoveredModels = new Map<string, DiscoveredModel[]>();
   let modelsDev: ModelsDevCatalog = emptyModelsDevCatalog();
 
-  const register = (provider: ProviderDefinition) => {
-    pi.registerProvider(
-      provider.name,
-      providerConfig(provider, discoveredModels.get(provider.name) ?? [], (context) =>
-        refreshProviderModels(provider, context),
-      ),
+  const modelConfigsFor = (provider: ProviderDefinition) =>
+    (discoveredModels.get(provider.name) ?? []).map((model) =>
+      modelConfigForProvider(provider, model),
     );
-  };
   const setModels = (provider: ProviderDefinition, models: DiscoveredModel[]) => {
     upstreamModels.set(provider.name, models);
     discoveredModels.set(
@@ -93,6 +95,30 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
       signal,
       forceRefresh,
     );
+  const refreshProviderModels = async (provider: ProviderDefinition, context: RefreshContext) => {
+    // Pi's own offline refresh (run while it sets up every session) gets the
+    // models already registered instead of a second enrichment pass.
+    if (!context.allowNetwork) return modelConfigsFor(provider);
+    const credentialKey = credentialApiKey(context.credential);
+    const effective = credentialKey ? { ...provider, apiKey: credentialKey } : provider;
+    const force = context.force === true;
+    const [models, catalogUpdate] = await Promise.all([
+      fetchProvider(effective, context.signal, force),
+      provider.useModelsDev ? fetchModelsDev(context.signal, force) : undefined,
+    ]);
+    if (catalogUpdate) modelsDev = catalogUpdate;
+    setModels(provider, models);
+    return modelConfigsFor(provider);
+  };
+  const updateAndRegister = (provider: ProviderDefinition, models: DiscoveredModel[]) => {
+    setModels(provider, models);
+    pi.registerProvider(
+      provider.name,
+      providerConfig(provider, discoveredModels.get(provider.name) ?? [], (context) =>
+        refreshProviderModels(provider, context),
+      ),
+    );
+  };
 
   // Startup registers every matching cache, however old, and waits only for
   // sources that have nothing cached. Expired sources refresh after
@@ -100,14 +126,16 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
   // Offline, nothing automatic touches the network: an uncached provider gets its
   // fallbackModels and an uncached catalog stays empty until an explicit refresh.
   const expiredProviders: ProviderDefinition[] = [];
-  const cachedCatalog = cachedModelsDevCatalog(root.modelsDev, await store.read(modelsDevPath));
-  const modelsDevExpired = cachedCatalog?.expired === true;
+  let modelsDevExpired = false;
   const [catalog, startupModels] = await Promise.all([
-    cachedCatalog
-      ? cachedCatalog.catalog
-      : offline
-        ? emptyModelsDevCatalog()
-        : fetchModelsDev(controller.signal, false),
+    (async () => {
+      const cached = cachedModelsDevCatalog(root.modelsDev, await store.read(modelsDevPath));
+      if (!cached) {
+        return offline ? emptyModelsDevCatalog() : fetchModelsDev(controller.signal, false);
+      }
+      modelsDevExpired = cached.expired;
+      return cached.catalog;
+    })(),
     Promise.all(
       providers.map(async (provider) => {
         const cached = cachedProviderModels(provider, await store.read(providerPath(provider)));
@@ -122,28 +150,7 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
     ),
   ]);
   modelsDev = catalog;
-  providers.forEach((provider, index) => setModels(provider, startupModels[index] ?? []));
-
-  const refreshProviderModels = async (provider: ProviderDefinition, context: RefreshContext) => {
-    // Pi's own offline refresh (run while it sets up every session) gets the
-    // models already registered instead of a second enrichment pass.
-    if (!context.allowNetwork) {
-      return (discoveredModels.get(provider.name) ?? []).map((model) =>
-        modelConfigForProvider(provider, model),
-      );
-    }
-    const credentialKey = credentialApiKey(context.credential);
-    const effective = credentialKey ? { ...provider, apiKey: credentialKey } : provider;
-    const force = context.force === true;
-    const models = await fetchProvider(effective, context.signal, force);
-    if (provider.useModelsDev) modelsDev = await fetchModelsDev(context.signal, force);
-    setModels(provider, models);
-    return (discoveredModels.get(provider.name) ?? []).map((model) =>
-      modelConfigForProvider(provider, model),
-    );
-  };
-
-  for (const provider of providers) register(provider);
+  providers.forEach((provider, index) => updateAndRegister(provider, startupModels[index] ?? []));
 
   const refreshExpired = async () => {
     const { signal } = controller;
@@ -151,21 +158,18 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
       modelsDevExpired ? fetchModelsDev(signal, false) : undefined,
       Promise.all(
         expiredProviders.map(
-          async (provider) => [provider, await fetchProvider(provider, signal, false)] as const,
+          async (provider) =>
+            [provider.name, await fetchProvider(provider, signal, false)] as const,
         ),
       ),
     ]);
     if (signal.aborted) return;
-    const changed = new Set(refreshed.map(([provider]) => provider.name));
-    if (catalogUpdate) {
-      modelsDev = catalogUpdate;
-      for (const provider of providers) if (provider.useModelsDev) changed.add(provider.name);
-    }
-    for (const [provider, models] of refreshed) upstreamModels.set(provider.name, models);
+    const refreshedByName = new Map(refreshed);
+    if (catalogUpdate) modelsDev = catalogUpdate;
     for (const provider of providers) {
-      if (!changed.has(provider.name)) continue;
-      setModels(provider, upstreamModels.get(provider.name) ?? []);
-      register(provider);
+      const updated = refreshedByName.get(provider.name);
+      if (updated === undefined && !(catalogUpdate && provider.useModelsDev)) continue;
+      updateAndRegister(provider, updated ?? upstreamModels.get(provider.name) ?? []);
     }
   };
 
@@ -183,16 +187,16 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
     });
   });
 
-  // Inject a per-request session-affinity header (e.g. x-session-id) carrying
-  // pi's session UUID, matching the provider's expected affinity scheme. The
-  // hook also applies to retried requests.
-  const affinityHeaders = new Map(
-    providers.flatMap((provider) =>
-      provider.sessionAffinityHeader
-        ? [[provider.name, provider.sessionAffinityHeader] as const]
-        : [],
-    ),
-  );
+  const affinityHeaders = new Map<string, string>();
+  const promptReplacements = new Map<string, readonly PromptReplacement[]>();
+  for (const provider of providers) {
+    if (provider.sessionAffinityHeader) {
+      affinityHeaders.set(provider.name, provider.sessionAffinityHeader);
+    }
+    if (provider.promptReplacements.length > 0) {
+      promptReplacements.set(provider.name, provider.promptReplacements);
+    }
+  }
   if (affinityHeaders.size > 0) {
     pi.on("before_provider_headers", (event, ctx) => {
       const headerName = ctx.model?.provider ? affinityHeaders.get(ctx.model.provider) : undefined;
@@ -201,14 +205,6 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
       if (sessionId) event.headers[headerName] = sessionId;
     });
   }
-
-  const promptReplacements = new Map(
-    providers.flatMap((provider) =>
-      provider.promptReplacements.length > 0
-        ? [[provider.name, provider.promptReplacements] as const]
-        : [],
-    ),
-  );
   if (promptReplacements.size > 0) {
     pi.on("before_provider_request", (event, ctx) =>
       applyPromptReplacements(event.payload, ctx.model, promptReplacements),
@@ -224,10 +220,7 @@ export default async function customProviderExtension(pi: ExtensionAPI) {
         Promise.all(providers.map((provider) => fetchProvider(provider, signal, true))),
       ]);
       modelsDev = catalogUpdate;
-      providers.forEach((provider, index) => {
-        setModels(provider, refreshed[index] ?? []);
-        register(provider);
-      });
+      providers.forEach((provider, index) => updateAndRegister(provider, refreshed[index] ?? []));
       ctx.ui.notify("Custom provider models refreshed", "info");
     },
   });

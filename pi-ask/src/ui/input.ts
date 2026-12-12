@@ -1,15 +1,9 @@
 import { matchesKey } from "@earendil-works/pi-tui";
-import type { AskConfig } from "../config/schema.ts";
-import {
-  type AskKeyBinding,
-  getAskContextBindings,
-  getGlobalBindings,
-  matchesBinding,
-  matchesDigitShortcut,
-} from "../constants/keymaps.ts";
+import type { AskConfig, AskConfigKeymaps } from "../config/schema.ts";
+import { matchesDigitShortcut, matchesKeys } from "../constants/keymaps.ts";
 import type { AskState } from "../types.ts";
 
-export type AskInputCommand =
+type AskInputCommand =
   | { kind: "moveTab"; delta: 1 | -1 }
   | { kind: "moveOption"; delta: 1 | -1 }
   | { kind: "toggleMulti" }
@@ -34,115 +28,84 @@ export function getInputCommand(
   data: string,
   editingText = "",
 ): AskInputCommand {
-  const global = getGlobalBindings(config);
-  if (matchesBinding(data, global.dismiss)) {
+  const { global, editor, noteEditor, main } = config.keymaps;
+  if (matchesKeys(data, global.dismiss)) {
     return { kind: "dismiss" };
   }
-  if (matchesBinding(data, global.settings) && editingText.length === 0) {
+  if (editingText.length === 0 && matchesKeys(data, global.settings)) {
     return { kind: "showSettings" };
   }
 
   if (state.view.kind === "input") {
-    return getAnswerEditorInputCommand(config, data, editingText);
+    return getEditorInputCommand(editor, editor.submit, data, editingText);
   }
   if (state.view.kind === "note") {
-    return getNoteEditorInputCommand(config, data, editingText);
+    return getEditorInputCommand(noteEditor, noteEditor.save, data, editingText);
   }
-
-  return getNavigationInputCommand(config, data);
+  return getNavigationInputCommand(main, data);
 }
 
-function getAnswerEditorInputCommand(
-  config: AskConfig,
+function getEditorInputCommand(
+  bindings: AskConfigKeymaps["editor"] | AskConfigKeymaps["noteEditor"],
+  submitKeys: readonly string[],
   data: string,
   editingText: string,
 ): AskInputCommand {
-  const bindings = getAskContextBindings(config, "editor");
-  if (matchesBinding(data, bindings.submit)) {
-    return isNativeEditorSubmit(data) ? { kind: "delegateToEditor" } : { kind: "editSubmit" };
+  if (matchesKeys(data, submitKeys)) {
+    return matchesKey(data, "enter") ? { kind: "delegateToEditor" } : { kind: "editSubmit" };
   }
-  if (matchesBinding(data, bindings.close)) {
+  if (matchesKeys(data, bindings.close)) {
     return { kind: "editClose" };
   }
-  return getEmptyEditorNavigationCommand(bindings, data, editingText);
-}
-
-function getNoteEditorInputCommand(
-  config: AskConfig,
-  data: string,
-  editingText: string,
-): AskInputCommand {
-  const bindings = getAskContextBindings(config, "noteEditor");
-  if (matchesBinding(data, bindings.save)) {
-    return isNativeEditorSubmit(data) ? { kind: "delegateToEditor" } : { kind: "editSubmit" };
-  }
-  if (matchesBinding(data, bindings.close)) {
-    return { kind: "editClose" };
-  }
-  return getEmptyEditorNavigationCommand(bindings, data, editingText);
-}
-
-function getEmptyEditorNavigationCommand(
-  bindings: {
-    nextTabWhenEmpty: AskKeyBinding;
-    previousTabWhenEmpty: AskKeyBinding;
-    previousOptionWhenEmpty: AskKeyBinding;
-    nextOptionWhenEmpty: AskKeyBinding;
-  },
-  data: string,
-  editingText: string,
-): AskInputCommand {
   if (editingText.length === 0) {
-    if (matchesBinding(data, bindings.nextTabWhenEmpty)) {
+    if (matchesKeys(data, bindings.nextTabWhenEmpty)) {
       return { kind: "editMoveTab", delta: 1 };
     }
-    if (matchesBinding(data, bindings.previousTabWhenEmpty)) {
+    if (matchesKeys(data, bindings.previousTabWhenEmpty)) {
       return { kind: "editMoveTab", delta: -1 };
     }
-    if (matchesBinding(data, bindings.previousOptionWhenEmpty)) {
+    if (matchesKeys(data, bindings.previousOptionWhenEmpty)) {
       return { kind: "editMoveOption", delta: -1 };
     }
-    if (matchesBinding(data, bindings.nextOptionWhenEmpty)) {
+    if (matchesKeys(data, bindings.nextOptionWhenEmpty)) {
       return { kind: "editMoveOption", delta: 1 };
     }
   }
   return { kind: "delegateToEditor" };
 }
 
-function isNativeEditorSubmit(data: string): boolean {
-  return matchesKey(data, "enter");
-}
-
-function getNavigationInputCommand(config: AskConfig, data: string): AskInputCommand {
-  const bindings = getAskContextBindings(config, "main");
-  if (matchesBinding(data, bindings.nextTab)) {
+function getNavigationInputCommand(
+  bindings: AskConfigKeymaps["main"],
+  data: string,
+): AskInputCommand {
+  if (matchesKeys(data, bindings.nextTab)) {
     return { kind: "moveTab", delta: 1 };
   }
-  if (matchesBinding(data, bindings.previousTab)) {
+  if (matchesKeys(data, bindings.previousTab)) {
     return { kind: "moveTab", delta: -1 };
   }
-  if (matchesBinding(data, bindings.previousOption)) {
+  if (matchesKeys(data, bindings.previousOption)) {
     return { kind: "moveOption", delta: -1 };
   }
-  if (matchesBinding(data, bindings.nextOption)) {
+  if (matchesKeys(data, bindings.nextOption)) {
     return { kind: "moveOption", delta: 1 };
   }
-  if (matchesBinding(data, bindings.toggle)) {
+  if (matchesKeys(data, bindings.toggle)) {
     return { kind: "toggleMulti" };
   }
-  if (matchesBinding(data, bindings.changeQuestionType)) {
+  if (matchesKeys(data, bindings.changeQuestionType)) {
     return { kind: "changeQuestionType" };
   }
-  if (matchesBinding(data, bindings.confirm)) {
+  if (matchesKeys(data, bindings.confirm)) {
     return { kind: "confirm" };
   }
-  if (matchesBinding(data, bindings.cancel)) {
+  if (matchesKeys(data, bindings.cancel)) {
     return { kind: "cancel" };
   }
-  if (matchesBinding(data, bindings.questionNote)) {
+  if (matchesKeys(data, bindings.questionNote)) {
     return { kind: "openQuestionNote" };
   }
-  if (matchesBinding(data, bindings.optionNote)) {
+  if (matchesKeys(data, bindings.optionNote)) {
     return { kind: "openOptionNote" };
   }
 

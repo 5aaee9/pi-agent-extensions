@@ -1,17 +1,17 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { ExtensionAPI, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import {
   parseSkillBlock,
   SkillInvocationMessageComponent,
   stripFrontmatter,
+  type ExtensionAPI,
+  type SlashCommandInfo,
 } from "@earendil-works/pi-coding-agent";
-import type {
-  AutocompleteItem,
-  AutocompleteProvider,
-  AutocompleteSuggestions,
+import {
+  fuzzyFilter,
+  type AutocompleteItem,
+  type AutocompleteProvider,
 } from "@earendil-works/pi-tui";
-import { fuzzyFilter } from "@earendil-works/pi-tui";
 
 export interface SkillRef {
   name: string;
@@ -20,123 +20,119 @@ export interface SkillRef {
   description?: string;
 }
 
-interface ResolvedSkillBlock {
-  name: string;
-  text: string;
-}
-
 export const SKILL_MESSAGE_TYPE = "skill";
 
-/**
- * Candidates like `$code-review`: a `$` followed by a valid skill name
- * (lowercase letters, digits, single hyphens). `(?<!\$)` keeps `$$name` from
- * invoking a skill. The prompt itself is never rewritten, so such text, `$HOME`,
- * and `$9.99` all reach the model as written.
- */
+/** `$skill-name` tokens excluding `$$name`; prompts themselves are never rewritten. */
 const SKILL_TOKEN_PATTERN = /(?<!\$)\$([a-z0-9]+(?:-[a-z0-9]+)*)/g;
+/** Token before cursor opening `$skill` completion: `$` at line start or after whitespace. */
+const SKILL_COMPLETION_PATTERN = /(?:^|\s)\$([a-z0-9-]*)$/;
+const MAX_SUGGESTIONS = 20;
+const SKILL_COMPLETION = Symbol("skillCompletion");
+
+type SkillCompletionItem = AutocompleteItem & { [SKILL_COMPLETION]: string };
+type BlockCache = Map<string, { sig: string; text: string }>;
+
+const blockCaches = new WeakMap<ReadonlyMap<string, SkillRef>, BlockCache>();
 
 /** Loaded skills register as `skill:<name>` slash commands; their sourceInfo points at SKILL.md. */
 export function skillsFromCommands(commands: readonly SlashCommandInfo[]): Map<string, SkillRef> {
   const skills = new Map<string, SkillRef>();
-  for (const command of commands) {
-    if (command.source !== "skill") continue;
-    const name = command.name.startsWith("skill:") ? command.name.slice(6) : command.name;
-    const filePath = command.sourceInfo.path;
-    if (!filePath) continue;
-    skills.set(name, {
-      name,
-      filePath,
-      baseDir: dirname(filePath),
-      description: command.description,
-    });
+  for (const { source, sourceInfo, name: rawName, description } of commands) {
+    const filePath = sourceInfo.path;
+    if (source !== "skill" || !filePath) continue;
+    const name = rawName.startsWith("skill:") ? rawName.slice(6) : rawName;
+    skills.set(name, { name, filePath, baseDir: dirname(filePath), description });
   }
   return skills;
 }
 
-/**
- * Resolve `$skill-name` tokens into the same `<skill>` block pi emits for
- * `/skill:name`, once per skill in first-reference order. Tokens without a
- * matching loaded skill are ignored.
- */
+async function readSkillBlock(skill: SkillRef, cache: BlockCache): Promise<string | undefined> {
+  try {
+    const info = await stat(skill.filePath, { bigint: true });
+    const sig = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}:${skill.name}:${skill.baseDir}`;
+    const cached = cache.get(skill.filePath);
+    if (cached?.sig === sig) return cached.text;
+    const body = stripFrontmatter(await readFile(skill.filePath, "utf-8")).trim();
+    const text = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
+    cache.set(skill.filePath, { sig, text });
+    return text;
+  } catch {
+    cache.delete(skill.filePath);
+    return undefined;
+  }
+}
+
+/** Resolve `$skill-name` tokens into `<skill>` blocks once per skill in first-reference order. */
 export async function expandSkillTokens(
   text: string,
   skills: ReadonlyMap<string, SkillRef>,
 ): Promise<{
   expanded: string[];
   failed: string[];
-  blocks: ResolvedSkillBlock[];
+  blocks: Array<{ name: string; text: string }>;
 }> {
+  if (!skills.size || !text.includes("$")) return { expanded: [], failed: [], blocks: [] };
+
+  const matched = new Map<string, SkillRef>();
+  SKILL_TOKEN_PATTERN.lastIndex = 0;
+  for (let match = SKILL_TOKEN_PATTERN.exec(text); match; match = SKILL_TOKEN_PATTERN.exec(text)) {
+    const skill = skills.get(match[1]);
+    if (skill && !matched.has(skill.name)) matched.set(skill.name, skill);
+  }
+  if (!matched.size) return { expanded: [], failed: [], blocks: [] };
+
+  let cache = blockCaches.get(skills);
+  if (!cache) blockCaches.set(skills, (cache = new Map()));
+  const refs = [...matched.values()];
+  const reads = await Promise.all(refs.map((skill) => readSkillBlock(skill, cache)));
   const expanded: string[] = [];
   const failed: string[] = [];
-  const blocks: ResolvedSkillBlock[] = [];
-  const seen = new Set<string>();
-
-  for (const match of text.matchAll(SKILL_TOKEN_PATTERN)) {
-    const name = match[1];
-    const skill = skills.get(name);
-    if (!skill || seen.has(name)) continue;
-    seen.add(name);
-    try {
-      const content = await readFile(skill.filePath, "utf-8");
-      const body = stripFrontmatter(content).trim();
-      blocks.push({
-        name,
-        text: `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`,
-      });
+  const blocks: Array<{ name: string; text: string }> = [];
+  for (let i = 0; i < refs.length; i++) {
+    const blockText = reads[i];
+    const { name } = refs[i];
+    if (blockText === undefined) failed.push(name);
+    else {
       expanded.push(name);
-    } catch {
-      failed.push(name);
+      blocks.push({ name, text: blockText });
     }
   }
-
   return { expanded, failed, blocks };
 }
-
-const MAX_SUGGESTIONS = 20;
-const SKILL_COMPLETION = Symbol("skillCompletion");
-
-/** Token before the cursor that opens a `$skill` completion: `$` at line start or after whitespace, never `$$`. */
-const SKILL_COMPLETION_PATTERN = /(?:^|[\s])\$([a-z0-9-]*)$/;
 
 export function createSkillAutocompleteProvider(
   current: AutocompleteProvider,
   getSkills: () => ReadonlyMap<string, SkillRef>,
 ): AutocompleteProvider {
+  let cachedMap: ReadonlyMap<string, SkillRef> | undefined;
+  let cachedItems: SkillCompletionItem[] = [];
+
   return {
     triggerCharacters: ["$"],
 
-    async getSuggestions(
-      lines,
-      cursorLine,
-      cursorCol,
-      options,
-    ): Promise<AutocompleteSuggestions | null> {
-      const beforeCursor = (lines[cursorLine] ?? "").slice(0, cursorCol);
-      const match = beforeCursor.match(SKILL_COMPLETION_PATTERN);
-      // A second `$` just before the token means the user typed `$$name` (literal escape).
-      if (!match || beforeCursor.endsWith("$$" + match[1])) {
-        return current.getSuggestions(lines, cursorLine, cursorCol, options);
+    async getSuggestions(lines, cursorLine, cursorCol, options) {
+      const before = (lines[cursorLine] ?? "").slice(0, cursorCol);
+      const match =
+        !options.signal.aborted && before.includes("$")
+          ? SKILL_COMPLETION_PATTERN.exec(before)
+          : null;
+      const skills = match ? getSkills() : undefined;
+      if (match && skills?.size) {
+        if (skills !== cachedMap) {
+          cachedMap = skills;
+          cachedItems = Array.from(skills.values(), ({ name, description }) => {
+            const token = `$${name}`;
+            return { [SKILL_COMPLETION]: name, value: token, label: token, description };
+          });
+        }
+        const query = match[1];
+        const matched = query
+          ? fuzzyFilter(cachedItems, query, (item) => item[SKILL_COMPLETION])
+          : cachedItems;
+        if (matched.length)
+          return { prefix: `$${query}`, items: matched.slice(0, MAX_SUGGESTIONS) };
       }
-
-      const skills = getSkills();
-      if (options.signal.aborted || skills.size === 0) {
-        return current.getSuggestions(lines, cursorLine, cursorCol, options);
-      }
-
-      const query = match[1];
-      const refs = [...skills.values()];
-      const candidates = query ? fuzzyFilter(refs, query, (skill) => skill.name) : refs;
-      const items: AutocompleteItem[] = candidates.slice(0, MAX_SUGGESTIONS).map((skill) => ({
-        [SKILL_COMPLETION]: true,
-        value: `$${skill.name}`,
-        label: `$${skill.name}`,
-        description: skill.description,
-      }));
-
-      if (items.length === 0) {
-        return current.getSuggestions(lines, cursorLine, cursorCol, options);
-      }
-      return { prefix: `$${query}`, items };
+      return current.getSuggestions(lines, cursorLine, cursorCol, options);
     },
 
     applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
@@ -144,80 +140,68 @@ export function createSkillAutocompleteProvider(
         return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
       }
       const line = lines[cursorLine] ?? "";
-      const beforePrefix = line.slice(0, cursorCol - prefix.length);
+      const prefixStart = cursorCol - prefix.length;
       const afterCursor = line.slice(cursorCol);
       // Add a separating space only when one isn't already after the cursor.
-      const separator = /^\s/.test(afterCursor) ? "" : " ";
-      const newLine = `${beforePrefix + item.value + separator}${afterCursor}`;
+      const inserted = /^\s/.test(afterCursor) ? item.value : `${item.value} `;
       const newLines = [...lines];
-      newLines[cursorLine] = newLine;
-      return {
-        lines: newLines,
-        cursorLine,
-        cursorCol: beforePrefix.length + item.value.length + separator.length,
-      };
+      newLines[cursorLine] = line.slice(0, prefixStart) + inserted + afterCursor;
+      return { lines: newLines, cursorLine, cursorCol: prefixStart + inserted.length };
     },
 
-    shouldTriggerFileCompletion(lines, cursorLine, cursorCol) {
-      return current.shouldTriggerFileCompletion?.(lines, cursorLine, cursorCol) ?? true;
-    },
+    shouldTriggerFileCompletion: (lines, cursorLine, cursorCol) =>
+      current.shouldTriggerFileCompletion?.(lines, cursorLine, cursorCol) ?? true,
   };
 }
 
 export default function piSkill(pi: ExtensionAPI) {
-  pi.registerMessageRenderer(SKILL_MESSAGE_TYPE, (message, { expanded, outputPad }) => {
-    const text =
-      typeof message.content === "string"
-        ? message.content
-        : message.content
-            .filter((part) => part.type === "text")
-            .map((part) => part.text)
-            .join("");
-    const skillBlock = parseSkillBlock(text);
-    if (!skillBlock) return undefined;
+  let cachedSkills: Map<string, SkillRef> | undefined;
+  const getSkills = (): Map<string, SkillRef> =>
+    (cachedSkills ??= skillsFromCommands(pi.getCommands()));
+  const invalidate = (): void => {
+    cachedSkills = undefined;
+  };
 
-    const component = new SkillInvocationMessageComponent(skillBlock, undefined, outputPad);
+  pi.registerMessageRenderer(SKILL_MESSAGE_TYPE, ({ content }, { expanded, outputPad }) => {
+    const text =
+      typeof content === "string"
+        ? content
+        : content.reduce((acc, part) => (part.type === "text" ? acc + part.text : acc), "");
+    const block = parseSkillBlock(text);
+    if (!block) return undefined;
+    const component = new SkillInvocationMessageComponent(block, undefined, outputPad);
     component.setExpanded(expanded);
     return component;
   });
 
   pi.on("session_start", (_event, ctx) => {
+    invalidate();
     ctx.ui.addAutocompleteProvider((current) =>
-      createSkillAutocompleteProvider(current, () => skillsFromCommands(pi.getCommands())),
+      createSkillAutocompleteProvider(current, getSkills),
     );
   });
+  pi.on("resources_discover", invalidate);
+  pi.on("session_shutdown", invalidate);
 
-  pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
+  pi.on("input", async ({ text, streamingBehavior }, ctx) => {
+    if (!text.includes("$")) return;
+    const skills = getSkills();
+    if (!skills.size) return;
 
-    const skills = skillsFromCommands(pi.getCommands());
-    if (skills.size === 0) return;
+    const { blocks, failed } = await expandSkillTokens(text, skills);
+    for (const name of failed) ctx.ui.notify(`Failed to read skill "${name}"`, "warning");
+    if (!blocks.length) return;
 
-    const { blocks, failed } = await expandSkillTokens(event.text, skills);
-    for (const name of failed) {
-      ctx.ui.notify(`Failed to read skill "${name}"`, "warning");
-    }
-    if (blocks.length === 0) return;
-
-    // Queued items are delivered one at a time, so a separate message would give
-    // the block a model turn of its own. This is the shape Pi uses for /skill:.
-    if (event.streamingBehavior) {
-      const text = [...blocks.map((block) => block.text), event.text].join("\n\n");
-      return { action: "transform", text };
-    }
-
-    for (const block of blocks) {
-      const message = {
-        customType: SKILL_MESSAGE_TYPE,
-        content: block.text,
-        display: true,
-        details: { name: block.name },
+    // Queued items are delivered one at a time, so inline the block ahead of the prompt like /skill:.
+    if (streamingBehavior) {
+      return {
+        action: "transform",
+        text: `${blocks.map((block) => block.text).join("\n\n")}\n\n${text}`,
       };
-      pi.sendMessage(message);
     }
-
-    // Keep the user's original `$skill` references visible while each skill's
-    // full instructions travel in their own context-bearing, collapsible block.
+    for (const { name, text: content } of blocks) {
+      pi.sendMessage({ customType: SKILL_MESSAGE_TYPE, content, display: true, details: { name } });
+    }
     return { action: "continue" };
   });
 }

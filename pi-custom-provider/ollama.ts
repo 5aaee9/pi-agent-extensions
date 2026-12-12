@@ -2,32 +2,37 @@
 // Ollama chat API (`api: "ollama-chat"`, POST /api/chat over NDJSON)
 // ---------------------------------------------------------------------------
 
+import { setTimeout as sleep } from "node:timers/promises";
+
 import {
   calculateCost,
   clampThinkingLevel,
-  createAssistantMessageEventStream,
   collapseSystemMessages,
+  createAssistantMessageEventStream,
   getCurrentTools,
   getSystemMessageText,
   parseToolCallArguments,
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
-  type TranscriptContext,
   type Model,
   type SimpleStreamOptions,
   type StreamOptions,
+  type TextContent,
+  type ThinkingContent,
   type ToolCall,
   type ToolResultMessage,
+  type TranscriptContext,
   type UserMessage,
 } from "@earendil-works/pi-ai";
-import { buildBaseOptions, transformMessages } from "./pi-ai-internal.ts";
 
+import { buildBaseOptions, transformMessages } from "./pi-ai-internal.ts";
 import type { JsonRecord } from "./types.ts";
-import { asRecord, readResponseText, toNonNegativeNumber } from "./util.ts";
+import { asRecord, hasHeader, hasKeys, readResponseText, toNonNegativeNumber } from "./util.ts";
 
 export const OLLAMA_SHOW_CONCURRENCY = 4;
 const OLLAMA_MAX_ERROR_BODY_CHARS = 4000;
+const TRAILING_SLASHES_RE = /\/+$/;
 
 /** pi thinking levels mapped onto the effort strings Ollama's `think` accepts. */
 export const OLLAMA_THINKING_LEVELS = ["low", "medium", "high", "max"];
@@ -42,21 +47,18 @@ interface OllamaChatMessage {
   tool_call_id?: string;
 }
 
-interface OllamaToolCall {
-  function?: {
-    name?: string;
-    arguments?: unknown;
-  };
-}
-
-/** Extract text blocks and base64 images from a pi message content array. */
-function ollamaContentParts(content: UserMessage["content"] | ToolResultMessage["content"]) {
-  const blocks = Array.isArray(content) ? content : [{ type: "text" as const, text: content }];
+/** Extract text blocks and base64 images from a pi message content value. */
+function ollamaContentParts(content: UserMessage["content"] | ToolResultMessage["content"]): {
+  text: string;
+  images?: string[];
+} {
+  if (typeof content === "string") return { text: content };
+  if (content.length === 1 && content[0]!.type === "text") return { text: content[0]!.text };
   const text: string[] = [];
-  const images: string[] = [];
-  for (const block of blocks) {
+  let images: string[] | undefined;
+  for (const block of content) {
     if (block.type === "text") text.push(block.text);
-    else if (block.type === "image") images.push(block.data);
+    else if (block.type === "image") (images ??= []).push(block.data);
   }
   return { text: text.join("\n"), images };
 }
@@ -67,19 +69,7 @@ function toOllamaMessages(context: TranscriptContext): OllamaChatMessage[] {
     if (message.role === "system") {
       const text = getSystemMessageText(message).trim();
       if (text) messages.push({ role: "system", content: text });
-      continue;
-    }
-    if (message.role === "user") {
-      const { text, images } = ollamaContentParts(message.content);
-      messages.push({
-        role: "user",
-        content: text,
-        ...(images.length > 0 ? { images } : {}),
-      });
-      continue;
-    }
-    if (message.role === "assistant") {
-      const converted: OllamaChatMessage = { role: "assistant", content: "" };
+    } else if (message.role === "assistant") {
       const textParts: string[] = [];
       const thinkingParts: string[] = [];
       const toolCalls: NonNullable<OllamaChatMessage["tool_calls"]> = [];
@@ -87,51 +77,45 @@ function toOllamaMessages(context: TranscriptContext): OllamaChatMessage[] {
         if (block.type === "text") textParts.push(block.text);
         else if (block.type === "thinking") thinkingParts.push(block.thinking);
         else if (block.type === "toolCall") {
-          toolCalls.push({
-            function: { name: block.name, arguments: block.arguments ?? {} },
-          });
+          toolCalls.push({ function: { name: block.name, arguments: block.arguments ?? {} } });
         }
       }
-      converted.content = textParts.join("\n");
       const thinking = thinkingParts.join("\n");
-      if (thinking) converted.thinking = thinking;
-      if (toolCalls.length > 0) converted.tool_calls = toolCalls;
-      messages.push(converted);
-      continue;
+      messages.push({
+        role: "assistant",
+        content: textParts.join("\n"),
+        ...(thinking ? { thinking } : {}),
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      });
+    } else {
+      const { text, images } = ollamaContentParts(message.content);
+      messages.push({
+        role: message.role === "user" ? "user" : "tool",
+        content: text,
+        ...(message.role === "toolResult"
+          ? { tool_name: message.toolName, tool_call_id: message.toolCallId }
+          : {}),
+        ...(images ? { images } : {}),
+      });
     }
-    // toolResult
-    const { text, images } = ollamaContentParts(message.content);
-    messages.push({
-      role: "tool",
-      content: text,
-      tool_name: message.toolName,
-      tool_call_id: message.toolCallId,
-      ...(images.length > 0 ? { images } : {}),
-    });
   }
   return messages;
 }
 
 /**
- * Map pi's reasoning option to Ollama's `think` field. `think` accepts a
- * boolean or an effort string ("low" | "medium" | "high" | "max"). When a
- * thinkingLevelMap exists the mapped value is sent; otherwise `true` enables
- * thinking and `false` (off, or a non-thinking model) disables it.
+ * Map pi's reasoning option to Ollama's `think` field (`boolean` or effort string).
+ * Non-thinking models omit the field; an unset or `off` level sends `false` explicitly.
  */
 function ollamaThink(
   model: Model<Api>,
   options?: SimpleStreamOptions,
 ): boolean | string | undefined {
-  // Non-thinking models never receive the field.
   if (!model.reasoning) return undefined;
-  // An unset reasoning option means pi's thinking is off; send false
-  // explicitly so models whose default enables thinking stay quiet.
   if (!options?.reasoning) return false;
   const level = clampThinkingLevel(model, options.reasoning);
   if (level === "off") return false;
   const mapped = model.thinkingLevelMap?.[level];
-  if (typeof mapped === "string") return mapped;
-  return true;
+  return typeof mapped === "string" ? mapped : true;
 }
 
 function buildOllamaPayload(
@@ -144,42 +128,29 @@ function buildOllamaPayload(
   if (typeof options.temperature === "number") ollamaOptions.temperature = options.temperature;
   if (typeof options.maxTokens === "number") ollamaOptions.num_predict = options.maxTokens;
   if (model.contextWindow > 0) ollamaOptions.num_ctx = model.contextWindow;
-  for (const [key, value] of Object.entries(options.samplingParams ?? {})) {
-    ollamaOptions[key] = value;
-  }
+  if (options.samplingParams) Object.assign(ollamaOptions, options.samplingParams);
   const payload: JsonRecord = {
     model: model.id,
     messages: toOllamaMessages(context),
     stream: true,
   };
   if (think !== undefined) payload.think = think;
-  if (Object.keys(ollamaOptions).length > 0) payload.options = ollamaOptions;
+  if (hasKeys(ollamaOptions)) payload.options = ollamaOptions;
   const tools = getCurrentTools(context.messages);
   if (tools.length > 0) {
     payload.tools = tools.map((tool) => ({
       type: "function",
-      function: {
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      },
+      function: { name: tool.name, description: tool.description, parameters: tool.parameters },
     }));
   }
   return payload;
 }
 
-function isOllamaToolCall(value: unknown): value is OllamaToolCall {
-  const record = asRecord(value);
-  return typeof asRecord(record?.function)?.name === "string";
-}
-
-function ollamaErrorMessage(payload: unknown, fallback: string) {
-  const error = asRecord(payload)?.error;
-  return typeof error === "string" && error.trim() ? error : fallback;
-}
-
-/** Read an ndjson response body line by line, invoking `onLine` per JSON value. */
-async function readNdjson(response: Response, onLine: (value: JsonRecord) => Promise<void>) {
+/** Read an ndjson response body line by line, invoking `onLine` per JSON object. */
+async function readNdjson(
+  response: Response,
+  onLine: (value: JsonRecord) => Promise<void>,
+): Promise<void> {
   if (!response.body) return;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -199,23 +170,17 @@ async function readNdjson(response: Response, onLine: (value: JsonRecord) => Pro
   while (true) {
     const { done, value } = await reader.read();
     buffer += decoder.decode(value, { stream: !done });
-    let newline = buffer.indexOf("\n");
+    let start = 0;
+    let newline = buffer.indexOf("\n", start);
     while (newline >= 0) {
-      await flush(buffer.slice(0, newline));
-      buffer = buffer.slice(newline + 1);
-      newline = buffer.indexOf("\n");
+      await flush(buffer.slice(start, newline));
+      start = newline + 1;
+      newline = buffer.indexOf("\n", start);
     }
+    if (start > 0) buffer = buffer.slice(start);
     if (done) break;
   }
   await flush(buffer);
-}
-
-function ollamaRetryDelayMs(response: Response | undefined, attempt: number, cap: number) {
-  const header = response?.headers.get("retry-after");
-  const parsed = header ? Number(header) : Number.NaN;
-  const requested = Number.isFinite(parsed) ? parsed * 1000 : 0;
-  const exponential = Math.min(cap, 500 * 2 ** attempt);
-  return Math.min(cap, Math.max(requested, exponential));
 }
 
 /**
@@ -253,62 +218,60 @@ function streamOllamaChat(
       let payload: unknown = buildOllamaPayload(model, context, options ?? {}, options?.think);
       const nextPayload = await options?.onPayload?.(payload, model);
       if (nextPayload !== undefined) payload = nextPayload;
+      const serializedPayload = JSON.stringify(payload);
 
-      const headers: Record<string, string> = { "content-type": "application/json" };
-      for (const [key, value] of Object.entries(model.headers ?? {})) headers[key] = value;
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        ...model.headers,
+      };
       for (const [key, value] of Object.entries(options?.headers ?? {})) {
         if (value === null) delete headers[key];
         else headers[key] = value;
       }
-      if (
-        options?.apiKey &&
-        !Object.keys(headers).some((key) => key.toLowerCase() === "authorization")
-      ) {
+      if (options?.apiKey && !hasHeader(headers, "authorization")) {
         headers.Authorization = `Bearer ${options.apiKey}`;
       }
 
       const fetchImpl = options?.fetch ?? fetch;
-      const url = `${model.baseUrl.replace(/\/+$/, "")}/api/chat`;
+      const url = `${model.baseUrl.replace(TRAILING_SLASHES_RE, "")}/api/chat`;
       const maxRetries = options?.maxRetries ?? 0;
       const maxRetryDelayMs = options?.maxRetryDelayMs ?? 60_000;
+      const timeoutSignal =
+        options?.timeoutMs !== undefined ? AbortSignal.timeout(options.timeoutMs) : undefined;
       const signal =
-        options?.timeoutMs !== undefined
-          ? AbortSignal.any([
-              options?.signal ?? new AbortController().signal,
-              AbortSignal.timeout(options.timeoutMs),
-            ])
-          : (options?.signal ?? null);
+        options?.signal && timeoutSignal
+          ? AbortSignal.any([options.signal, timeoutSignal])
+          : (options?.signal ?? timeoutSignal ?? null);
 
       let response: Response | undefined;
       for (let attempt = 0; ; attempt++) {
+        const backoff = Math.min(maxRetryDelayMs, 500 * 2 ** attempt);
         try {
           response = await fetchImpl(url, {
             method: "POST",
             headers,
-            body: JSON.stringify(payload),
+            body: serializedPayload,
             signal,
           });
         } catch (error) {
           if (attempt < maxRetries && !options?.signal?.aborted) {
-            await new Promise((resolvePromise) =>
-              setTimeout(resolvePromise, Math.min(maxRetryDelayMs, 500 * 2 ** attempt)),
-            );
+            await sleep(backoff, undefined, { signal: options?.signal });
             continue;
           }
           throw error;
         }
         await options?.onResponse?.(
-          {
-            status: response.status,
-            headers: Object.fromEntries(response.headers.entries()),
-          },
+          { status: response.status, headers: Object.fromEntries(response.headers.entries()) },
           model,
         );
         const retriable = response.status === 429 || response.status >= 500;
         if (retriable && attempt < maxRetries && !options?.signal?.aborted) {
-          const delay = ollamaRetryDelayMs(response, attempt, maxRetryDelayMs);
+          const retryAfter = Number(response.headers.get("retry-after") ?? Number.NaN);
+          const requested = Number.isFinite(retryAfter) ? retryAfter * 1000 : 0;
           await response.body?.cancel().catch(() => undefined);
-          await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
+          await sleep(Math.min(maxRetryDelayMs, Math.max(requested, backoff)), undefined, {
+            signal: options?.signal,
+          });
           continue;
         }
         break;
@@ -317,93 +280,62 @@ function streamOllamaChat(
       if (!response) throw new Error("Ollama request produced no response");
       if (!response.ok) {
         const body = await readResponseText(response, OLLAMA_MAX_ERROR_BODY_CHARS).catch(() => "");
-        let parsed: unknown;
+        let parsedError: unknown;
         try {
-          parsed = JSON.parse(body);
+          parsedError = asRecord(JSON.parse(body))?.error;
         } catch {
-          parsed = undefined;
+          parsedError = undefined;
         }
-        throw new Error(
-          `HTTP ${response.status}: ${ollamaErrorMessage(parsed, body || response.statusText)}`,
-        );
+        const detail =
+          typeof parsedError === "string" && parsedError.trim()
+            ? parsedError
+            : body || response.statusText;
+        throw new Error(`HTTP ${response.status}: ${detail}`);
       }
 
       stream.push({ type: "start", partial: output });
 
-      let currentBlock: { type: "text" | "thinking"; index: number } | undefined;
+      let active: { block: TextContent | ThinkingContent; index: number } | undefined;
       const closeBlock = () => {
-        if (!currentBlock) return;
-        const block = output.content[currentBlock.index];
-        if (block?.type === "text") {
-          stream.push({
-            type: "text_end",
-            contentIndex: currentBlock.index,
-            content: block.text,
-            partial: output,
-          });
-        } else if (block?.type === "thinking") {
-          stream.push({
-            type: "thinking_end",
-            contentIndex: currentBlock.index,
-            content: block.thinking,
-            partial: output,
-          });
-        }
-        currentBlock = undefined;
+        if (!active) return;
+        const { block, index } = active;
+        stream.push(
+          block.type === "text"
+            ? { type: "text_end", contentIndex: index, content: block.text, partial: output }
+            : {
+                type: "thinking_end",
+                contentIndex: index,
+                content: block.thinking,
+                partial: output,
+              },
+        );
+        active = undefined;
       };
       const pushDelta = (type: "text" | "thinking", delta: string) => {
         if (!delta) return;
-        if (currentBlock?.type !== type) {
+        if (active?.block.type !== type) {
           closeBlock();
-          output.content.push(
-            type === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" },
-          );
-          currentBlock = { type, index: output.content.length - 1 };
+          const block: TextContent | ThinkingContent =
+            type === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" };
+          const index = output.content.push(block) - 1;
+          active = { block, index };
           stream.push({
             type: type === "text" ? "text_start" : "thinking_start",
-            contentIndex: currentBlock.index,
+            contentIndex: index,
             partial: output,
           });
         }
-        const block = output.content[currentBlock.index];
-        if (block?.type === "text") block.text += delta;
-        else if (block?.type === "thinking") block.thinking += delta;
+        if (active.block.type === "text") active.block.text += delta;
+        else active.block.thinking += delta;
         stream.push({
           type: type === "text" ? "text_delta" : "thinking_delta",
-          contentIndex: currentBlock.index,
+          contentIndex: active.index,
           delta,
           partial: output,
         });
       };
 
       let toolCallIndex = 0;
-      const pushToolCall = (raw: OllamaToolCall) => {
-        const name = raw.function?.name;
-        if (!name) return;
-        const args = parseToolCallArguments(
-          typeof raw.function?.arguments === "string"
-            ? raw.function.arguments
-            : JSON.stringify(raw.function?.arguments ?? {}),
-        );
-        const toolCall: ToolCall = {
-          type: "toolCall",
-          // Ollama does not generate call ids; synthesize one for matching.
-          id: `ollama_call_${toolCallIndex++}`,
-          name,
-          ...args,
-        };
-        closeBlock();
-        output.content.push(toolCall);
-        const contentIndex = output.content.length - 1;
-        stream.push({ type: "toolcall_start", contentIndex, partial: output });
-        stream.push({
-          type: "toolcall_end",
-          contentIndex,
-          toolCall,
-          partial: output,
-        });
-      };
-
       let sawDone = false;
       await readNdjson(response, async (chunk) => {
         await options?.onProviderStreamEvent?.(chunk, model);
@@ -412,7 +344,29 @@ function streamOllamaChat(
         if (typeof message?.content === "string") pushDelta("text", message.content);
         if (Array.isArray(message?.tool_calls)) {
           for (const rawCall of message.tool_calls) {
-            if (isOllamaToolCall(rawCall)) pushToolCall(rawCall);
+            const fn = asRecord(asRecord(rawCall)?.function);
+            if (typeof fn?.name !== "string" || !fn.name) continue;
+            const rawArgs = fn.arguments;
+            const recordArgs = asRecord(rawArgs);
+            const args =
+              rawArgs === undefined
+                ? { arguments: {} }
+                : recordArgs
+                  ? { arguments: recordArgs as ToolCall["arguments"] }
+                  : parseToolCallArguments(
+                      typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs),
+                    );
+            const toolCall: ToolCall = {
+              type: "toolCall",
+              // Ollama does not generate call ids; synthesize one for matching.
+              id: `ollama_call_${toolCallIndex++}`,
+              name: fn.name,
+              ...args,
+            };
+            closeBlock();
+            const contentIndex = output.content.push(toolCall) - 1;
+            stream.push({ type: "toolcall_start", contentIndex, partial: output });
+            stream.push({ type: "toolcall_end", contentIndex, toolCall, partial: output });
           }
         }
         if (chunk.done === true) {
@@ -420,25 +374,20 @@ function streamOllamaChat(
           const input = toNonNegativeNumber(chunk.prompt_eval_count) ?? 0;
           const cacheRead = toNonNegativeNumber(chunk.prompt_eval_cached_count) ?? 0;
           const outputTokens = toNonNegativeNumber(chunk.eval_count) ?? 0;
-          output.usage.input = input;
-          output.usage.output = outputTokens;
-          output.usage.cacheRead = cacheRead;
-          output.usage.cacheWrite = 0;
-          output.usage.totalTokens = input + outputTokens + cacheRead;
+          Object.assign(output.usage, {
+            input,
+            output: outputTokens,
+            cacheRead,
+            cacheWrite: 0,
+            totalTokens: input + outputTokens + cacheRead,
+          });
           output.usage.cost = calculateCost(model, output.usage);
           const reason = typeof chunk.done_reason === "string" ? chunk.done_reason : "stop";
           output.rawStopReason = reason;
           output.stopReason =
-            reason === "length"
-              ? "length"
-              : output.content.some((b) => b.type === "toolCall")
-                ? "toolUse"
-                : "stop";
+            reason === "length" ? "length" : toolCallIndex > 0 ? "toolUse" : "stop";
         }
-        const chunkError = chunk.error;
-        if (typeof chunkError === "string" && chunkError.trim()) {
-          throw new Error(chunkError);
-        }
+        if (typeof chunk.error === "string" && chunk.error.trim()) throw new Error(chunk.error);
       });
 
       closeBlock();
@@ -472,6 +421,9 @@ export const streamOllamaChatSimple = (
   const transcript = collapseSystemMessages(context);
   const base = buildBaseOptions(model, transcript, options);
   const transformed = transformMessages(transcript.messages, model);
-  const think = ollamaThink(model, options);
-  return streamOllamaChat(model, { ...transcript, messages: transformed }, { ...base, think });
+  return streamOllamaChat(
+    model,
+    { ...transcript, messages: transformed },
+    { ...base, think: ollamaThink(model, options) },
+  );
 };

@@ -1,9 +1,21 @@
-import {
-  ANSI_ESCAPE,
-  MAX_MODEL_TOKEN_LIMIT,
-  MAX_RESPONSE_BYTES,
-  REQUEST_TIMEOUT_MS,
-} from "./types.ts";
+import { randomUUID } from "node:crypto";
+import { chmod, open, rename, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+
+import { MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_MS } from "./types.ts";
+
+const MAX_MODEL_TOKEN_LIMIT = 10_000_000;
+const ESC = String.fromCharCode(27);
+const ANSI_ESCAPE = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "g");
+const RETRYABLE_DOM_ERRORS = new Set(["AbortError", "NetworkError", "TimeoutError"]);
+const RETRYABLE_ERROR_CODES = new Set([
+  "eai_again",
+  "econnrefused",
+  "econnreset",
+  "enotfound",
+  "etimedout",
+]);
+const RETRYABLE_MESSAGE = /fetch failed|socket hang up|terminated|timeout/;
 
 // Pi's extension API has no accessor for this. `--offline` reaches extensions as
 // PI_OFFLINE=1, which Pi sets before it loads them.
@@ -12,28 +24,30 @@ export function isOffline() {
   return value === "1" || value === "true" || value === "yes";
 }
 
-function isControlCharacter(character: string) {
-  const code = character.codePointAt(0) ?? 0;
-  return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
-}
-
 export function hasControlCharacters(value: string) {
-  return [...value].some(isControlCharacter);
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
 }
 
 export function sanitizeDisplayString(value: string, maxLength = 256) {
-  return [...value.replace(ANSI_ESCAPE, "")]
-    .filter((character) => !isControlCharacter(character))
-    .join("")
-    .trim()
-    .slice(0, maxLength);
+  const stripped = value.includes(ESC) ? value.replace(ANSI_ESCAPE, "") : value;
+  if (!hasControlCharacters(stripped)) return stripped.trim().slice(0, maxLength);
+  let clean = "";
+  for (let i = 0; i < stripped.length; i += 1) {
+    const code = stripped.charCodeAt(i);
+    if (code > 0x1f && (code < 0x7f || code > 0x9f)) clean += stripped[i]!;
+  }
+  return clean.trim().slice(0, maxLength);
 }
 
-export function isSafeModelId(value: unknown): value is string {
+export function isSafeModelId(value: unknown, maxLength = 256): value is string {
   return (
     typeof value === "string" &&
     value.length > 0 &&
-    value.length <= 256 &&
+    value.length <= maxLength &&
     value === value.trim() &&
     !hasControlCharacters(value)
   );
@@ -45,25 +59,16 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-export function base64Encode(value: string) {
-  return Buffer.from(value, "utf8").toString("base64");
+export function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function isRetryableError(error: unknown) {
-  if (error instanceof DOMException) {
-    return ["AbortError", "NetworkError", "TimeoutError"].includes(error.name);
-  }
+  if (error instanceof DOMException) return RETRYABLE_DOM_ERRORS.has(error.name);
   if (!(error instanceof Error)) return false;
-
   const cause = error.cause as { code?: unknown } | undefined;
   const code = typeof cause?.code === "string" ? cause.code.toLowerCase() : "";
-  const message = error.message.toLowerCase();
-  return (
-    ["eai_again", "econnrefused", "econnreset", "enotfound", "etimedout"].includes(code) ||
-    ["fetch failed", "socket hang up", "terminated", "timeout"].some((fragment) =>
-      message.includes(fragment),
-    )
-  );
+  return RETRYABLE_ERROR_CODES.has(code) || RETRYABLE_MESSAGE.test(error.message.toLowerCase());
 }
 
 export function discardResponse(response: Response) {
@@ -73,6 +78,7 @@ export function discardResponse(response: Response) {
 async function readResponseText(response: Response) {
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+    discardResponse(response);
     throw new Error(`response exceeds ${MAX_RESPONSE_BYTES} bytes`);
   }
   if (!response.body) return "";
@@ -121,30 +127,49 @@ export async function fetchText(
   }
 }
 
+export async function atomicWriteJson(path: string, data: unknown, permissions: number) {
+  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  try {
+    const file = await open(temporary, "wx", permissions);
+    try {
+      await file.writeFile(`${JSON.stringify(data, null, 2)}\n`);
+      // Flush before the rename so a crash cannot leave an empty replacement.
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await chmod(temporary, permissions);
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+export function createSerialQueue() {
+  let queue: Promise<unknown> = Promise.resolve();
+  return <T>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work);
+    queue = run.catch(() => undefined);
+    return run;
+  };
+}
+
+export function toInputModalities(value: unknown): ("text" | "image")[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const input: ("text" | "image")[] = [];
+  for (const entry of value) {
+    if ((entry === "text" || entry === "image") && !input.includes(entry)) input.push(entry);
+  }
+  return input.length ? input : undefined;
+}
+
 export function toPositiveInteger(value: unknown) {
   const parsed =
     typeof value === "number" || typeof value === "string" ? Number(value) : Number.NaN;
   return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_MODEL_TOKEN_LIMIT
     ? parsed
     : undefined;
-}
-
-export function firstPositiveInteger(...values: unknown[]) {
-  for (const value of values) {
-    const parsed = toPositiveInteger(value);
-    if (parsed !== undefined) return parsed;
-  }
-  return undefined;
-}
-
-export function firstMaxTokensWithinContext(
-  contextWindow: number | undefined,
-  ...values: (number | undefined)[]
-) {
-  return values.find(
-    (value): value is number =>
-      value !== undefined && (contextWindow === undefined || value <= contextWindow),
-  );
 }
 
 function toFiniteNumber(value: unknown) {
@@ -154,40 +179,42 @@ function toFiniteNumber(value: unknown) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function toNonNegativeNumber(value: unknown) {
+export function toNonNegativeNumber(value: unknown) {
   const parsed = toFiniteNumber(value);
   return parsed === undefined ? undefined : Math.max(0, parsed);
 }
 
-export function firstNumber(...values: unknown[]) {
+function toStrictNonNegativeNumber(value: unknown) {
+  const parsed = toFiniteNumber(value);
+  return parsed !== undefined && parsed >= 0 ? parsed : undefined;
+}
+
+function firstMatching<T>(values: unknown[], parse: (value: unknown) => T | undefined) {
   for (const value of values) {
-    const parsed = toNonNegativeNumber(value);
+    const parsed = parse(value);
     if (parsed !== undefined) return parsed;
   }
   return undefined;
 }
 
-export function firstFiniteNumber(...values: unknown[]) {
-  for (const value of values) {
-    const parsed = toFiniteNumber(value);
-    if (parsed !== undefined) return parsed;
-  }
-  return undefined;
-}
+export const firstPositiveInteger = (...values: unknown[]) =>
+  firstMatching(values, toPositiveInteger);
+export const firstNumber = (...values: unknown[]) => firstMatching(values, toNonNegativeNumber);
+export const firstStrictNonNegativeNumber = (...values: unknown[]) =>
+  firstMatching(values, toStrictNonNegativeNumber);
+export const firstString = (...values: unknown[]) =>
+  firstMatching(values, (value) =>
+    typeof value === "string" ? sanitizeDisplayString(value) || undefined : undefined,
+  );
 
-export function firstStrictNonNegativeNumber(...values: unknown[]) {
+export function firstMaxTokensWithinContext(
+  contextWindow: number | undefined,
+  ...values: (number | undefined)[]
+) {
   for (const value of values) {
-    const parsed = toFiniteNumber(value);
-    if (parsed !== undefined && parsed >= 0) return parsed;
-  }
-  return undefined;
-}
-
-export function firstString(...values: unknown[]) {
-  for (const value of values) {
-    if (typeof value !== "string") continue;
-    const sanitized = sanitizeDisplayString(value);
-    if (sanitized) return sanitized;
+    if (value !== undefined && (contextWindow === undefined || value <= contextWindow)) {
+      return value;
+    }
   }
   return undefined;
 }

@@ -1,7 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Value } from "typebox/value";
-import { validateParams } from "./ask-tool-helpers.ts";
-import { AskParamsSchema } from "./schema.ts";
+import { isAskParamsSchemaValid } from "./schema.ts";
+import { collectValidationIssues } from "./state/normalize.ts";
 import type { AskParams } from "./types.ts";
 
 const ASK_PAYLOAD_ENTRY_TYPE = "ask:payload";
@@ -32,12 +31,11 @@ export function findLatestPayloadInCurrentBranch(
   ctx: Pick<ExtensionContext, "sessionManager">,
   source: AskPayloadSource,
 ): { data?: AskPayloadEntryData; invalidMatchFound: boolean } {
+  const branch = ctx.sessionManager.getBranch();
   let invalidMatchFound = false;
-  for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
-    if (!isAskPayloadEntry(entry)) {
-      continue;
-    }
-    const data = entry.data;
+
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const data = getAskPayloadEntryData(branch[index]);
     if (data?.source !== source) {
       continue;
     }
@@ -49,57 +47,33 @@ export function findLatestPayloadInCurrentBranch(
   return { invalidMatchFound };
 }
 
-export function findPayloadForSourceEntry(
-  ctx: Pick<ExtensionContext, "sessionManager">,
-  sourceEntryId: string,
-  source: AskPayloadSource,
-): AskPayloadEntryData | undefined {
-  for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
-    if (!isAskPayloadEntry(entry)) {
-      continue;
-    }
-    const data = entry.data;
-    if (data?.source !== source || data.sourceEntryId !== sourceEntryId) {
-      continue;
-    }
-    if (isValidAskPayloadData(data)) {
-      return data;
-    }
+export function getAskPayloadEntryData(entry: unknown): Partial<AskPayloadEntryData> | undefined {
+  if (
+    !entry ||
+    typeof entry !== "object" ||
+    (entry as { type?: unknown }).type !== "custom" ||
+    (entry as { customType?: unknown }).customType !== ASK_PAYLOAD_ENTRY_TYPE
+  ) {
+    return;
   }
-  return;
+  return (entry as { data?: Partial<AskPayloadEntryData> }).data;
 }
 
-function isAskPayloadEntry(entry: unknown): entry is {
-  customType: string;
-  data?: Partial<AskPayloadEntryData>;
-  type: "custom";
-} {
-  return (
-    !!entry &&
-    typeof entry === "object" &&
-    (entry as { type?: unknown }).type === "custom" &&
-    (entry as { customType?: unknown }).customType === ASK_PAYLOAD_ENTRY_TYPE
-  );
-}
-
-function isValidAskPayloadData(data: unknown): data is AskPayloadEntryData {
+export function isValidAskPayloadData(data: unknown): data is AskPayloadEntryData {
   if (!(data && typeof data === "object")) {
     return false;
   }
   const payload = data as Partial<AskPayloadEntryData>;
-  if (payload.version !== ASK_PAYLOAD_ENTRY_VERSION) {
-    return false;
-  }
-  if (payload.source !== "tool" && payload.source !== "answer-extraction") {
-    return false;
-  }
   if (
-    !Value.Check(AskParamsSchema, payload.params) ||
-    validateParams(payload.params, {
-      allowFreeform: payload.source === "answer-extraction",
-    }).ok === false
+    payload.version !== ASK_PAYLOAD_ENTRY_VERSION ||
+    (payload.source !== "tool" && payload.source !== "answer-extraction")
   ) {
     return false;
   }
-  return true;
+  return (
+    isAskParamsSchemaValid(payload.params) &&
+    collectValidationIssues(payload.params, {
+      allowFreeform: payload.source === "answer-extraction",
+    }).length === 0
+  );
 }

@@ -13,17 +13,8 @@ export default function captureProbeUsage(pi: ExtensionAPI) {
     const marker = pi.getFlag(USAGE_FLAG);
     if (typeof marker !== "string" || !marker) return;
     const { provider, responseModel, model, usage } = message;
-    if (
-      !(
-        usage.totalTokens ||
-        usage.input ||
-        usage.output ||
-        usage.cacheRead ||
-        usage.cacheWrite ||
-        usage.cost.total
-      )
-    )
-      return;
+    const { input, output, cacheRead, cacheWrite, totalTokens, cost } = usage;
+    if (!(totalTokens || input || output || cacheRead || cacheWrite || cost.total)) return;
     const record: UsageRecord = {
       kind: "model-trace",
       provider,
@@ -36,15 +27,16 @@ export default function captureProbeUsage(pi: ExtensionAPI) {
 
 /** Forward completed records, leaving the child's diagnostic stderr for failed attempts. */
 export function recordProbeUsage(pi: ExtensionAPI, stderr: string, marker: string): string {
+  if (!stderr.includes(marker)) return stderr;
   const lines = stderr.split("\n");
+  const last = lines.length - 1;
   const diagnostics: string[] = [];
-  for (const [index, line] of lines.entries()) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     // An output-limited or killed child can end with a partial record.
-    if (!line.startsWith(marker) || index === lines.length - 1) {
-      diagnostics.push(line);
-      continue;
-    }
-    pi.appendUsage(JSON.parse(line.slice(marker.length)) as UsageRecord);
+    if (i < last && line.startsWith(marker)) {
+      pi.appendUsage(JSON.parse(line.slice(marker.length)) as UsageRecord);
+    } else diagnostics.push(line);
   }
   return diagnostics.join("\n");
 }

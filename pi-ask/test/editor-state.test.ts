@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { createInitialState } from "../src/state/create.ts";
 import {
+  createInitialState,
+  enterQuestionNoteMode,
   getEditorDraft,
   saveEditorDraft,
   submitEditorDraft,
   syncStateToSelection,
-} from "../src/state/editor.ts";
-import { enterQuestionNoteMode } from "../src/state/transitions.ts";
+} from "../src/state/transitions.ts";
 
 test("submitted answer can sync directly into next freeform input", () => {
   let state = syncStateToSelection(

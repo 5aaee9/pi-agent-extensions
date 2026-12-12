@@ -22,7 +22,6 @@
   "files": [
     "index.ts",
     "settings.ts",
-    "compaction.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

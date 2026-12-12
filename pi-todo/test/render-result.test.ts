@@ -1,9 +1,8 @@
 import { Theme } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 
-import { applyTaskMutation } from "../state/state-reducer.ts";
-import { buildToolResult } from "../tool/response-envelope.ts";
-import { renderTodoResult } from "../view/format.ts";
+import { buildToolResult, renderTodoResult } from "../format.ts";
+import { applyTaskMutation } from "../state.ts";
 
 describe("reopened todo transcripts", () => {
   it("renders the status of a field-only update after JSON round-trip", () => {

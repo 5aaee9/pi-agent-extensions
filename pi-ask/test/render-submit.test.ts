@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { UI_DIMENSIONS } from "../src/constants/ui.ts";
-import { createInitialState } from "../src/state/create.ts";
 import {
   applyNumberShortcut,
+  createInitialState,
   enterOptionNoteMode,
   enterQuestionNoteMode,
   saveNote,

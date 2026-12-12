@@ -1,16 +1,26 @@
-import type { Api, Model, ModelCost } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  AssistantMessageEventStream,
+  Model,
+  SimpleStreamOptions,
+  TranscriptContext,
+} from "@earendil-works/pi-ai";
 
-import { XAI_EFFORTS } from "./types.ts";
+import { XAI_RESPONSES_API } from "./model-metadata.ts";
+import { XAI_EFFORTS, XAI_EFFORT_SET } from "./types.ts";
 import type {
   BuiltinModelMetadata,
   DiscoveredModel,
   XaiEffort,
   XaiRemoteReasoning,
 } from "./types.ts";
-import { asRecord, firstMaxTokensWithinContext, firstPositiveInteger } from "./util.ts";
-
-type ThinkingLevelMap = NonNullable<Model<Api>["thinkingLevelMap"]>;
-type InputModality = "text" | "image";
+import {
+  asRecord,
+  firstMaxTokensWithinContext,
+  firstPositiveInteger,
+  toInputModalities,
+  toPositiveInteger,
+} from "./util.ts";
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_MAX_TOKENS = 16_384;
@@ -23,13 +33,19 @@ const GROK_MEDIA_IDS = new Set([
   "grok-video-1.5",
 ]);
 const GROK_MEDIA_PREFIXES = ["imagine", "grok-imagine-image", "grok-imagine-video"];
+const GROK_CLIENT_TOOL_CACHE_HEADER = "X-Sub2API-Grok-Client-Tool-Cache";
+const ENCRYPTED_REASONING = "reasoning.encrypted_content";
 
 // Mirrors Sub2API's IsGrokImagineModel. Normalization is for classification only;
 // registered IDs keep their original spelling.
 export function isGrokMediaModel(modelId: string) {
   let normalized = modelId.trim().toLowerCase();
-  const prefix = GROK_PREFIXES.find((candidate) => normalized.startsWith(candidate));
-  if (prefix) normalized = normalized.slice(prefix.length).trim();
+  for (const candidate of GROK_PREFIXES) {
+    if (normalized.startsWith(candidate)) {
+      normalized = normalized.slice(candidate.length).trim();
+      break;
+    }
+  }
   return (
     GROK_MEDIA_IDS.has(normalized) ||
     GROK_MEDIA_PREFIXES.some((mediaPrefix) => normalized.startsWith(mediaPrefix))
@@ -39,11 +55,15 @@ export function isGrokMediaModel(modelId: string) {
 function toXaiEffort(value: unknown): XaiEffort | undefined {
   if (typeof value !== "string") return undefined;
   const normalized = value.trim().toLowerCase();
-  return XAI_EFFORTS.find((effort) => effort === normalized);
+  return XAI_EFFORT_SET.has(normalized) ? (normalized as XaiEffort) : undefined;
 }
 
 function toEffortList(entries: unknown[], read: (entry: unknown) => unknown): XaiEffort[] {
-  const efforts = new Set(entries.map((entry) => toXaiEffort(read(entry))));
+  const efforts = new Set<XaiEffort>();
+  for (const entry of entries) {
+    const effort = toXaiEffort(read(entry));
+    if (effort) efforts.add(effort);
+  }
   return XAI_EFFORTS.filter((effort) => efforts.has(effort));
 }
 
@@ -53,9 +73,11 @@ export function pickXaiReasoning(model: Record<string, unknown>): XaiRemoteReaso
   if (Array.isArray(model.reasoningEfforts)) {
     efforts = toEffortList(model.reasoningEfforts, (entry) => asRecord(entry)?.value);
   } else {
-    const levels = [model.supported_reasoning_levels, model.supportedReasoningLevels].find(
-      (value): value is unknown[] => Array.isArray(value),
-    );
+    const levels = Array.isArray(model.supported_reasoning_levels)
+      ? model.supported_reasoning_levels
+      : Array.isArray(model.supportedReasoningLevels)
+        ? model.supportedReasoningLevels
+        : undefined;
     if (levels) {
       efforts = toEffortList(levels, (entry) =>
         typeof entry === "string" ? entry : asRecord(entry)?.effort,
@@ -68,56 +90,22 @@ export function pickXaiReasoning(model: Record<string, unknown>): XaiRemoteReaso
   };
 }
 
-export function toInputModalities(value: unknown): InputModality[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const input = [
-    ...new Set(
-      value.filter((entry): entry is InputModality => entry === "text" || entry === "image"),
-    ),
-  ];
-  return input.length ? input : undefined;
-}
-
 // Reads a catalog thinking map with Pi's level semantics: null disables a level,
 // xhigh/max need an explicit value, and an unset `off` sends "none". A present map
 // is an authoritative bound, even when it enables no recognized effort.
 function catalogEfforts(metadata: BuiltinModelMetadata | undefined): XaiEffort[] | undefined {
   const map = asRecord(metadata?.thinkingLevelMap);
   if (!map) return undefined;
-  const efforts = new Set<XaiEffort | undefined>();
+  const efforts = new Set<XaiEffort>();
   for (const level of PI_THINKING_LEVELS) {
     const mapped = map[level];
     if (mapped === null || ((level === "xhigh" || level === "max") && mapped === undefined)) {
       continue;
     }
-    efforts.add(toXaiEffort(mapped ?? (level === "off" ? "none" : level)));
+    const effort = toXaiEffort(mapped ?? (level === "off" ? "none" : level));
+    if (effort) efforts.add(effort);
   }
   return XAI_EFFORTS.filter((effort) => efforts.has(effort));
-}
-
-// Without configurable efforts only `off` remains selectable; its mapping stays
-// unset so the request wrapper can omit the reasoning control entirely.
-function getXaiThinkingLevelMap(efforts: readonly XaiEffort[]): ThinkingLevelMap {
-  const supported = new Set(efforts);
-  const level = (effort: XaiEffort) => (supported.has(effort) ? effort : null);
-  return {
-    ...(efforts.length ? { off: level("none") } : {}),
-    minimal: null,
-    low: level("low"),
-    medium: level("medium"),
-    high: level("high"),
-    xhigh: level("xhigh"),
-    max: null,
-  };
-}
-
-interface ResolvedXaiMetadata {
-  contextWindow: number;
-  maxTokens: number;
-  input: InputModality[];
-  reasoning: boolean;
-  thinkingLevelMap?: ThinkingLevelMap;
-  cost?: ModelCost;
 }
 
 // Resolves each field independently: remote inventory, cached xAI catalog, bundled
@@ -126,7 +114,7 @@ export function resolveXaiMetadata(
   model: DiscoveredModel,
   cached: BuiltinModelMetadata | undefined,
   bundled: BuiltinModelMetadata | undefined,
-): ResolvedXaiMetadata {
+) {
   const contextWindow =
     firstPositiveInteger(model.contextWindow, cached?.contextWindow, bundled?.contextWindow) ??
     DEFAULT_CONTEXT_WINDOW;
@@ -134,30 +122,105 @@ export function resolveXaiMetadata(
     firstMaxTokensWithinContext(
       contextWindow,
       ...(model.remoteMaxTokens ?? [model.maxTokens]),
-      ...[cached?.maxTokens, bundled?.maxTokens].map((value) => firstPositiveInteger(value)),
+      toPositiveInteger(cached?.maxTokens),
+      toPositiveInteger(bundled?.maxTokens),
     ) ?? Math.min(DEFAULT_MAX_TOKENS, contextWindow);
   const input = model.input ??
     toInputModalities(cached?.input) ??
     toInputModalities(bundled?.input) ?? ["text"];
 
   const remote = model.xaiReasoning ?? {};
-  const remoteReasoning =
-    remote.supportsReasoningEffort === true ||
-    remote.efforts?.some((effort) => effort !== "none") === true;
   const reasoning =
-    remoteReasoning ||
+    remote.supportsReasoningEffort === true ||
+    remote.efforts?.some((effort) => effort !== "none") === true ||
     (typeof cached?.reasoning === "boolean" ? cached.reasoning : bundled?.reasoning === true);
   const efforts =
     remote.supportsReasoningEffort === false
       ? []
       : (remote.efforts ?? catalogEfforts(cached) ?? catalogEfforts(bundled) ?? []);
 
+  let thinkingLevelMap: NonNullable<Model<Api>["thinkingLevelMap"]> | undefined;
+  if (reasoning) {
+    const supported = new Set(efforts);
+    const pick = (effort: XaiEffort) => (supported.has(effort) ? effort : null);
+    // Without configurable efforts only `off` remains selectable; its mapping stays
+    // unset so the request wrapper can omit the reasoning control entirely.
+    thinkingLevelMap = {
+      ...(efforts.length ? { off: pick("none") } : {}),
+      minimal: null,
+      low: pick("low"),
+      medium: pick("medium"),
+      high: pick("high"),
+      xhigh: pick("xhigh"),
+      max: null,
+    };
+  }
   return {
     contextWindow,
     maxTokens,
     input,
     reasoning,
-    ...(reasoning ? { thinkingLevelMap: getXaiThinkingLevelMap(efforts) } : {}),
+    thinkingLevelMap,
     cost: cached?.cost ?? bundled?.cost,
   };
+}
+
+function hasSupportedEffort(model: Model<Api>, effort: string) {
+  const map = model.thinkingLevelMap;
+  if (!map) return false;
+  for (const key in map) {
+    if (map[key as keyof typeof map] === effort) return true;
+  }
+  return false;
+}
+
+// Applied after the caller's payload hooks so they cannot reintroduce stored
+// responses, an unsupported effort, or drop encrypted reasoning.
+function normalizeXaiPayload(payload: unknown, model: Model<Api>): unknown {
+  const request = asRecord(payload);
+  if (!request) return payload;
+  const normalized: Record<string, unknown> = { ...request, store: false };
+
+  // A level whose mapping is unset (the no-override `off`) makes the adapter send
+  // `effort: "none"`; omit any effort the model does not advertise instead.
+  const effort = asRecord(normalized.reasoning)?.effort;
+  if (
+    normalized.reasoning !== undefined &&
+    (!model.reasoning || typeof effort !== "string" || !hasSupportedEffort(model, effort))
+  ) {
+    delete normalized.reasoning;
+  }
+  if (!model.reasoning) return normalized;
+  const include = Array.isArray(normalized.include) ? (normalized.include as unknown[]) : [];
+  normalized.include = include.includes(ENCRYPTED_REASONING)
+    ? include
+    : [...include, ENCRYPTED_REASONING];
+  return normalized;
+}
+
+export function streamXai(
+  model: Model<Api>,
+  context: TranscriptContext,
+  options: SimpleStreamOptions = {},
+): AssistantMessageEventStream {
+  if (!XAI_RESPONSES_API) {
+    throw new Error("Pi's OpenAI Responses adapter is unavailable for this xAI entry");
+  }
+  const { onPayload } = options;
+  const upstreamFetch = options.fetch ?? globalThis.fetch;
+  return XAI_RESPONSES_API.streamSimple(model, context, {
+    ...options,
+    onPayload: async (payload, payloadModel) => {
+      const replacement = await onPayload?.(payload, payloadModel);
+      return normalizeXaiPayload(replacement ?? payload, payloadModel);
+    },
+    // Request-scoped: rejects redirects and keeps client functions named web_search or
+    // x_search local by opting out of Sub2API's Free-account mixed-tool cache route.
+    fetch: (input, init) => {
+      const request = input instanceof Request ? input : undefined;
+      const headers = new Headers(init?.headers ?? request?.headers);
+      headers.set(GROK_CLIENT_TOOL_CACHE_HEADER, "off");
+      return upstreamFetch(input, { ...init, headers, redirect: "error" });
+    },
+  });
 }

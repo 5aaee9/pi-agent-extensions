@@ -1,6 +1,5 @@
 import { getModelApi, getModelMetadataIds } from "./model-metadata.ts";
-import { isGrokMediaModel, pickXaiReasoning, toInputModalities } from "./xai.ts";
-import { EXCLUDED, OPENAI, REASONING, THINKING_LEVELS } from "./types.ts";
+import { EXCLUDED, OPENAI, REASONING, THINKING_LEVELS, THINKING_LEVEL_SET } from "./types.ts";
 import type { DiscoveredModel, RelayConfig } from "./types.ts";
 import {
   asRecord,
@@ -10,13 +9,15 @@ import {
   firstPositiveInteger,
   isSafeModelId,
   sanitizeDisplayString,
+  toInputModalities,
   toPositiveInteger,
 } from "./util.ts";
+import { isGrokMediaModel, pickXaiReasoning } from "./xai.ts";
 
-function pickRemoteContextWindow(model: Record<string, unknown>) {
+function pickRemoteLimits(model: Record<string, unknown>, collectAllMax: boolean) {
   const limit = asRecord(model.limit);
   const limits = asRecord(model.limits);
-  return firstPositiveInteger(
+  const contextWindow = firstPositiveInteger(
     model.context_window,
     model.contextWindow,
     model.context_length,
@@ -25,12 +26,7 @@ function pickRemoteContextWindow(model: Record<string, unknown>) {
     limit?.context,
     limits?.context,
   );
-}
-
-function remoteMaxTokenAliases(model: Record<string, unknown>) {
-  const limit = asRecord(model.limit);
-  const limits = asRecord(model.limits);
-  return [
+  const rawMax = [
     model.max_tokens,
     model.maxTokens,
     model.max_output_tokens,
@@ -38,25 +34,26 @@ function remoteMaxTokenAliases(model: Record<string, unknown>) {
     limit?.output,
     limits?.output,
   ];
-}
-
-function pickRemoteMaxTokens(model: Record<string, unknown>) {
-  return firstPositiveInteger(...remoteMaxTokenAliases(model));
+  if (!collectAllMax) return { contextWindow, maxTokens: firstPositiveInteger(...rawMax) };
+  const remoteMaxTokens: number[] = [];
+  for (const value of rawMax) {
+    const parsed = toPositiveInteger(value);
+    if (parsed !== undefined) remoteMaxTokens.push(parsed);
+  }
+  return { contextWindow, maxTokens: remoteMaxTokens[0], remoteMaxTokens };
 }
 
 function pickRemoteThinkingLevels(model: Record<string, unknown>) {
   const raw = model.supported_reasoning_levels ?? model.supportedReasoningLevels;
   if (!Array.isArray(raw)) return undefined;
-
   const supported = new Set<string>();
   let recognized = raw.length === 0;
   for (const value of raw) {
     const effort = typeof value === "string" ? value : asRecord(value)?.effort;
     if (typeof effort !== "string") continue;
     const normalized = effort.trim().toLowerCase();
-    if (normalized === "none") {
-      recognized = true;
-    } else if ((THINKING_LEVELS as readonly string[]).includes(normalized)) {
+    if (normalized === "none") recognized = true;
+    else if (THINKING_LEVEL_SET.has(normalized)) {
       supported.add(normalized);
       recognized = true;
     }
@@ -64,15 +61,9 @@ function pickRemoteThinkingLevels(model: Record<string, unknown>) {
   return recognized ? THINKING_LEVELS.filter((level) => supported.has(level)) : undefined;
 }
 
-function mergeSupportedThinkingLevels(...levels: (string[] | undefined)[]) {
-  const supported = new Set(levels.flatMap((values) => values ?? []));
-  if (!levels.some((values) => values !== undefined)) return undefined;
-  return THINKING_LEVELS.filter((level) => supported.has(level));
-}
-
-async function fetchModelInventory(relay: RelayConfig): Promise<DiscoveredModel[]> {
-  const result = await fetchText(`${relay.baseUrl}/models`, {
-    headers: { Authorization: `Bearer ${relay.apiKey}`, Accept: "application/json" },
+async function fetchJsonRecord(url: string, apiKey: string, missingBodyLabel: string) {
+  const result = await fetchText(url, {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
   });
   if (!result) throw new Error("request failed");
   if (!result.response.ok) {
@@ -80,50 +71,49 @@ async function fetchModelInventory(relay: RelayConfig): Promise<DiscoveredModel[
     throw new Error(`HTTP ${result.response.status} ${result.response.statusText}`.trim());
   }
   if ("bodyError" in result) throw result.bodyError;
-  if (!("text" in result)) throw new Error("model response body is unavailable");
+  if (!("text" in result)) throw new Error(`${missingBodyLabel} response body is unavailable`);
+  return asRecord(JSON.parse(result.text) as unknown);
+}
 
-  const payload = asRecord(JSON.parse(result.text) as unknown);
+async function fetchModelInventory(relay: RelayConfig): Promise<DiscoveredModel[]> {
+  const payload = await fetchJsonRecord(`${relay.baseUrl}/models`, relay.apiKey, "model");
   if (!Array.isArray(payload?.data)) {
     if (relay.xai) throw new Error("model inventory must contain a data array");
     return [];
   }
 
   const seen = new Set<string>();
-  const models = payload.data
-    .map(asRecord)
-    .filter((model): model is Record<string, unknown> => Boolean(model))
-    .filter((model): model is Record<string, unknown> & { id: string } => {
-      if (!isSafeModelId(model.id) || seen.has(model.id)) return false;
-      seen.add(model.id);
-      return true;
-    })
+  const models: DiscoveredModel[] = [];
+  for (const raw of payload.data) {
+    const model = asRecord(raw);
+    if (!model || !isSafeModelId(model.id) || seen.has(model.id)) continue;
+    seen.add(model.id);
     // Sub2API lists Grok image/video generators beside chat models. Excluding every
     // non-chat ID here lets an inventory without chat models fail visibly.
-    .filter((model) => !relay.xai || !(isGrokMediaModel(model.id) || EXCLUDED.test(model.id)))
-    .map((model): DiscoveredModel => {
-      const displayName =
-        typeof model.display_name === "string"
-          ? sanitizeDisplayString(model.display_name)
-          : typeof model.name === "string"
-            ? sanitizeDisplayString(model.name)
-            : "";
-      return {
-        id: model.id,
-        name: displayName || model.id,
-        contextWindow: pickRemoteContextWindow(model),
-        maxTokens: pickRemoteMaxTokens(model),
-        ...(relay.xai
-          ? {
-              // Every valid alias, so one that does not fit the context falls through.
-              remoteMaxTokens: remoteMaxTokenAliases(model)
-                .map(toPositiveInteger)
-                .filter((value) => value !== undefined),
-              input: toInputModalities(model.input_modalities),
-              xaiReasoning: pickXaiReasoning(model),
-            }
-          : { supportedThinkingLevels: pickRemoteThinkingLevels(model) }),
-      };
+    if (relay.xai && (isGrokMediaModel(model.id) || EXCLUDED.test(model.id))) continue;
+
+    const rawName =
+      typeof model.display_name === "string"
+        ? model.display_name
+        : typeof model.name === "string"
+          ? model.name
+          : "";
+    const { contextWindow, maxTokens, remoteMaxTokens } = pickRemoteLimits(model, relay.xai);
+    models.push({
+      id: model.id,
+      name: (rawName ? sanitizeDisplayString(rawName) : "") || model.id,
+      contextWindow,
+      maxTokens,
+      ...(relay.xai
+        ? {
+            // Every valid alias, so one that does not fit the context falls through.
+            remoteMaxTokens,
+            input: toInputModalities(model.input_modalities),
+            xaiReasoning: pickXaiReasoning(model),
+          }
+        : { supportedThinkingLevels: pickRemoteThinkingLevels(model) }),
     });
+  }
   if (relay.xai && models.length === 0) {
     throw new Error("model inventory contains no valid chat model IDs");
   }
@@ -131,51 +121,73 @@ async function fetchModelInventory(relay: RelayConfig): Promise<DiscoveredModel[
 }
 
 async function fetchCodexManifest(relay: RelayConfig) {
-  const models = new Map<string, DiscoveredModel>();
-  const result = await fetchText(`${relay.anthropicBaseUrl}/backend-api/codex/models`, {
-    headers: { Authorization: `Bearer ${relay.apiKey}`, Accept: "application/json" },
-  });
-  if (!result) throw new Error("request failed");
-  if (!result.response.ok) {
-    discardResponse(result.response);
-    throw new Error(`HTTP ${result.response.status} ${result.response.statusText}`.trim());
-  }
-  if ("bodyError" in result) throw result.bodyError;
-  if (!("text" in result)) throw new Error("Codex manifest response body is unavailable");
-
-  const payload = asRecord(JSON.parse(result.text) as unknown);
-  if (!Array.isArray(payload?.models))
+  const payload = await fetchJsonRecord(
+    `${relay.anthropicBaseUrl}/backend-api/codex/models`,
+    relay.apiKey,
+    "Codex manifest",
+  );
+  if (!Array.isArray(payload?.models)) {
     throw new Error("Codex manifest must contain a models array");
+  }
+
+  const models = new Map<string, DiscoveredModel>();
   for (const value of payload.models) {
     const model = asRecord(value);
     if (!model || !isSafeModelId(model.slug) || models.has(model.slug)) continue;
     const supportedThinkingLevels = pickRemoteThinkingLevels(model);
-    const input = Array.isArray(model.input_modalities)
-      ? model.input_modalities.filter(
-          (value): value is "text" | "image" => value === "text" || value === "image",
-        )
-      : [];
     const displayName =
       typeof model.display_name === "string" ? sanitizeDisplayString(model.display_name) : "";
+    const { contextWindow, maxTokens } = pickRemoteLimits(model, false);
+    const serviceTiers = Array.isArray(model.service_tiers)
+      ? model.service_tiers
+          .map((tier) => asRecord(tier)?.id)
+          .filter((id): id is "priority" | "ultrafast" => id === "priority" || id === "ultrafast")
+      : undefined;
     models.set(model.slug, {
       id: model.slug,
       name: displayName || model.slug,
-      contextWindow: pickRemoteContextWindow(model),
-      maxTokens: pickRemoteMaxTokens(model),
+      contextWindow,
+      maxTokens,
       supportedThinkingLevels,
-      serviceTiers: Array.isArray(model.service_tiers)
-        ? model.service_tiers
-            .map((tier) => asRecord(tier)?.id)
-            .filter((id) => id === "priority" || id === "ultrafast")
-        : undefined,
+      serviceTiers,
       reasoning: Boolean(supportedThinkingLevels?.length),
-      input: input.length ? [...new Set(input)] : ["text"],
+      input: toInputModalities(model.input_modalities) ?? ["text"],
     });
   }
   return models;
 }
 
-type ModelDiscovery = { ok: true; models: DiscoveredModel[] } | { ok: false; error: Error };
+function enrichFromManifest(model: DiscoveredModel, manifest: Map<string, DiscoveredModel>) {
+  if (!OPENAI.test(model.id)) return model;
+  let contextWindow = model.contextWindow;
+  let supported =
+    model.supportedThinkingLevels !== undefined
+      ? new Set(model.supportedThinkingLevels)
+      : undefined;
+  let matched = false;
+  const maxCandidates: (number | undefined)[] = [model.maxTokens];
+  for (const id of getModelMetadataIds(model.id)) {
+    const entry = manifest.get(id);
+    if (!entry) continue;
+    matched = true;
+    contextWindow ??= toPositiveInteger(entry.contextWindow);
+    maxCandidates.push(entry.maxTokens);
+    if (entry.supportedThinkingLevels !== undefined) {
+      supported ??= new Set();
+      for (const level of entry.supportedThinkingLevels) supported.add(level);
+    }
+  }
+  if (!matched) return model;
+  return {
+    ...model,
+    serviceTiers: manifest.get(model.id)?.serviceTiers,
+    contextWindow,
+    maxTokens: firstMaxTokensWithinContext(contextWindow, ...maxCandidates),
+    supportedThinkingLevels: supported
+      ? THINKING_LEVELS.filter((level) => supported.has(level))
+      : undefined,
+  };
+}
 
 async function discoverModels(relay: RelayConfig): Promise<DiscoveredModel[]> {
   if (relay.api === "openai-codex-responses") {
@@ -198,42 +210,18 @@ async function discoverModels(relay: RelayConfig): Promise<DiscoveredModel[]> {
 
   // The manifest only enriches an inventory that already succeeded. A manifest
   // failure keeps that inventory instead of failing discovery.
-  let manifest: Awaited<ReturnType<typeof fetchCodexManifest>>;
+  let manifest: Map<string, DiscoveredModel>;
   try {
     manifest = await fetchCodexManifest(relay);
   } catch {
     return models;
   }
-  if (!manifest.size) return models;
-  return models.map((model) => {
-    if (!OPENAI.test(model.id)) return model;
-    const metadata = getModelMetadataIds(model.id)
-      .map((candidate) => manifest.get(candidate))
-      .filter((limits): limits is DiscoveredModel => limits !== undefined);
-    if (!metadata.length) return model;
-    const contextWindow =
-      model.contextWindow ??
-      firstPositiveInteger(...metadata.map((limits) => limits.contextWindow));
-    const maxTokens = firstMaxTokensWithinContext(
-      contextWindow,
-      model.maxTokens,
-      ...metadata.map((limits) => limits.maxTokens),
-    );
-    const supportedThinkingLevels = mergeSupportedThinkingLevels(
-      model.supportedThinkingLevels,
-      ...metadata.map((limits) => limits.supportedThinkingLevels),
-    );
-    return {
-      ...model,
-      serviceTiers: manifest.get(model.id)?.serviceTiers,
-      contextWindow,
-      maxTokens,
-      supportedThinkingLevels,
-    };
-  });
+  return manifest.size ? models.map((model) => enrichFromManifest(model, manifest)) : models;
 }
 
-export async function fetchModels(relay: RelayConfig): Promise<ModelDiscovery> {
+export async function fetchModels(
+  relay: RelayConfig,
+): Promise<{ ok: true; models: DiscoveredModel[] } | { ok: false; error: Error }> {
   try {
     return { ok: true, models: await discoverModels(relay) };
   } catch (error) {

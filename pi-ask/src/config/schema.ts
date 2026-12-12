@@ -1,10 +1,25 @@
-import { type Static, Type } from "typebox";
+import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 
-const AskAnswerModelPreferenceSchema = Type.Object({
-  id: Type.String(),
-  provider: Type.String(),
-});
+const OptionalKeyBindingSchema = Type.Optional(
+  Type.Union([Type.String(), Type.Array(Type.String())]),
+);
+
+const EMPTY_EDITOR_NAV_KEYS = [
+  "close",
+  "nextOptionWhenEmpty",
+  "nextTabWhenEmpty",
+  "previousOptionWhenEmpty",
+  "previousTabWhenEmpty",
+] as const;
+
+function keymapSection(keys: readonly string[]) {
+  const properties: Record<string, typeof OptionalKeyBindingSchema> = {};
+  for (const key of keys) {
+    properties[key] = OptionalKeyBindingSchema;
+  }
+  return Type.Object(properties);
+}
 
 const AskNotificationChannelSchema = Type.Union([
   Type.Literal("bell"),
@@ -18,54 +33,13 @@ const AskNotificationChannelSchema = Type.Union([
   }),
 ]);
 
-const AskKeyBindingSchema = Type.Union([Type.String(), Type.Array(Type.String())]);
-
-const AskConfigKeymapsSchema = Type.Object({
-  global: Type.Object({
-    dismiss: Type.Optional(AskKeyBindingSchema),
-    settings: Type.Optional(AskKeyBindingSchema),
-  }),
-  main: Type.Object({
-    cancel: Type.Optional(AskKeyBindingSchema),
-    changeQuestionType: Type.Optional(AskKeyBindingSchema),
-    confirm: Type.Optional(AskKeyBindingSchema),
-    nextOption: Type.Optional(AskKeyBindingSchema),
-    nextTab: Type.Optional(AskKeyBindingSchema),
-    optionNote: Type.Optional(AskKeyBindingSchema),
-    previousOption: Type.Optional(AskKeyBindingSchema),
-    previousTab: Type.Optional(AskKeyBindingSchema),
-    questionNote: Type.Optional(AskKeyBindingSchema),
-    toggle: Type.Optional(AskKeyBindingSchema),
-  }),
-  editor: Type.Object({
-    close: Type.Optional(AskKeyBindingSchema),
-    nextOptionWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    nextTabWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    previousOptionWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    previousTabWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    submit: Type.Optional(AskKeyBindingSchema),
-  }),
-  noteEditor: Type.Object({
-    close: Type.Optional(AskKeyBindingSchema),
-    nextOptionWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    nextTabWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    previousOptionWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    previousTabWhenEmpty: Type.Optional(AskKeyBindingSchema),
-    save: Type.Optional(AskKeyBindingSchema),
-  }),
-  settingsModal: Type.Object({
-    close: Type.Optional(AskKeyBindingSchema),
-    nextOption: Type.Optional(AskKeyBindingSchema),
-    previousOption: Type.Optional(AskKeyBindingSchema),
-    toggle: Type.Optional(AskKeyBindingSchema),
-  }),
-});
-
 const AskConfigFileV5Schema = Type.Object({
   schemaVersion: Type.Literal(5),
   answer: Type.Optional(
     Type.Object({
-      extractionModels: Type.Optional(Type.Array(AskAnswerModelPreferenceSchema)),
+      extractionModels: Type.Optional(
+        Type.Array(Type.Object({ id: Type.String(), provider: Type.String() })),
+      ),
       extractionRetries: Type.Optional(Type.Number()),
       extractionTimeoutMs: Type.Optional(Type.Number()),
     }),
@@ -79,7 +53,26 @@ const AskConfigFileV5Schema = Type.Object({
       showFooterHints: Type.Optional(Type.Boolean()),
     }),
   ),
-  keymaps: Type.Optional(AskConfigKeymapsSchema),
+  keymaps: Type.Optional(
+    Type.Object({
+      global: keymapSection(["dismiss", "settings"]),
+      main: keymapSection([
+        "cancel",
+        "changeQuestionType",
+        "confirm",
+        "nextOption",
+        "nextTab",
+        "optionNote",
+        "previousOption",
+        "previousTab",
+        "questionNote",
+        "toggle",
+      ]),
+      editor: keymapSection([...EMPTY_EDITOR_NAV_KEYS, "submit"]),
+      noteEditor: keymapSection([...EMPTY_EDITOR_NAV_KEYS, "save"]),
+      settingsModal: keymapSection(["close", "nextOption", "previousOption", "toggle"]),
+    }),
+  ),
   notifications: Type.Optional(
     Type.Object({
       channels: Type.Optional(Type.Array(AskNotificationChannelSchema)),
@@ -88,63 +81,37 @@ const AskConfigFileV5Schema = Type.Object({
   ),
 });
 
-export type AskConfigFileV5 = Static<typeof AskConfigFileV5Schema>;
-
-interface AskAnswerModelPreference {
-  id: string;
-  provider: string;
-}
-
 export type AskNotificationChannel =
   | "bell"
   | "osc9"
   | "osc777"
   | { command: string; type: "command" };
 
+type EmptyEditorNavKey = (typeof EMPTY_EDITOR_NAV_KEYS)[number];
+
 export interface AskConfigKeymaps {
-  editor: {
-    close: string[];
-    nextOptionWhenEmpty: string[];
-    nextTabWhenEmpty: string[];
-    previousOptionWhenEmpty: string[];
-    previousTabWhenEmpty: string[];
-    submit: string[];
-  };
-  global: {
-    dismiss: string[];
-    settings: string[];
-  };
-  main: {
-    cancel: string[];
-    changeQuestionType: string[];
-    confirm: string[];
-    nextOption: string[];
-    nextTab: string[];
-    optionNote: string[];
-    previousOption: string[];
-    previousTab: string[];
-    questionNote: string[];
-    toggle: string[];
-  };
-  noteEditor: {
-    close: string[];
-    nextOptionWhenEmpty: string[];
-    nextTabWhenEmpty: string[];
-    previousOptionWhenEmpty: string[];
-    previousTabWhenEmpty: string[];
-    save: string[];
-  };
-  settingsModal: {
-    close: string[];
-    nextOption: string[];
-    previousOption: string[];
-    toggle: string[];
-  };
+  editor: Record<EmptyEditorNavKey | "submit", string[]>;
+  global: Record<"dismiss" | "settings", string[]>;
+  main: Record<
+    | "cancel"
+    | "changeQuestionType"
+    | "confirm"
+    | "nextOption"
+    | "nextTab"
+    | "optionNote"
+    | "previousOption"
+    | "previousTab"
+    | "questionNote"
+    | "toggle",
+    string[]
+  >;
+  noteEditor: Record<EmptyEditorNavKey | "save", string[]>;
+  settingsModal: Record<"close" | "nextOption" | "previousOption" | "toggle", string[]>;
 }
 
 export interface AskConfig {
   answer: {
-    extractionModels: AskAnswerModelPreference[];
+    extractionModels: Array<{ id: string; provider: string }>;
     extractionRetries: number;
     extractionTimeoutMs: number;
   };
@@ -162,4 +129,24 @@ export interface AskConfig {
   };
 }
 
-export const validateAskConfigFileV5 = Compile(AskConfigFileV5Schema);
+type KeyBindingInput = string | string[];
+
+export interface AskConfigFileV5 {
+  schemaVersion: 5;
+  answer?: Partial<AskConfig["answer"]>;
+  behaviour?: Partial<AskConfig["behaviour"]>;
+  keymaps?: {
+    [C in keyof AskConfigKeymaps]: Partial<Record<keyof AskConfigKeymaps[C], KeyBindingInput>>;
+  };
+  notifications?: {
+    channels?: Array<AskNotificationChannel | "osc7501">;
+    enabled?: boolean;
+  };
+}
+
+let validator: ReturnType<typeof Compile<typeof AskConfigFileV5Schema>> | undefined;
+
+export function isAskConfigFileV5(value: unknown): value is AskConfigFileV5 {
+  validator ??= Compile(AskConfigFileV5Schema);
+  return validator.Check(value);
+}

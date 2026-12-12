@@ -14,12 +14,15 @@ interface ProviderClaim {
   runtime?: object;
 }
 
-function claims(): Set<ProviderClaim> {
-  const host = globalThis as typeof globalThis & { [CLAIMS]?: Set<ProviderClaim> };
-  return (host[CLAIMS] ??= new Set());
-}
+type ClaimHost = typeof globalThis & {
+  [CLAIMS]?: Set<ProviderClaim>;
+  [REGISTER_HOOK]?: true;
+};
 
-function forgetUnboundClaims(except: ProviderClaim | undefined): void {
+const claimHost = globalThis as ClaimHost;
+const claims = () => (claimHost[CLAIMS] ??= new Set());
+
+function forgetUnboundClaims(except: ProviderClaim | undefined) {
   const live = claims();
   for (const other of live) {
     if (other !== except && other.runtime === undefined) live.delete(other);
@@ -29,20 +32,20 @@ function forgetUnboundClaims(except: ProviderClaim | undefined): void {
 // The host flushes queued registrations by calling ModelRuntime.registerProvider.
 // That is the first moment a load is attached to a runtime; a factory that never
 // reaches it must not keep a relay alive for anyone else.
-function ensureRegisterHook(): void {
-  const host = globalThis as typeof globalThis & { [REGISTER_HOOK]?: true };
-  if (host[REGISTER_HOOK]) return;
-  host[REGISTER_HOOK] = true;
+function ensureRegisterHook() {
+  if (claimHost[REGISTER_HOOK]) return;
+  claimHost[REGISTER_HOOK] = true;
   const original = ModelRuntime.prototype.registerProvider;
   ModelRuntime.prototype.registerProvider = function (
     this: ModelRuntime,
     ...args: Parameters<ModelRuntime["registerProvider"]>
-  ): ReturnType<ModelRuntime["registerProvider"]> {
+  ) {
     const config = args[1];
-    if (config && typeof config === "object") {
-      const claim = (config as { [REGISTRATION_CLAIM]?: ProviderClaim })[REGISTRATION_CLAIM];
-      if (claim) bindProviderClaim(claim, this);
-    }
+    const claim =
+      config && typeof config === "object"
+        ? (config as { [REGISTRATION_CLAIM]?: ProviderClaim })[REGISTRATION_CLAIM]
+        : undefined;
+    if (claim) bindProviderClaim(claim, this);
     return original.apply(this, args);
   };
 }
@@ -54,13 +57,13 @@ export function claimProviders(providers: readonly string[]): ProviderClaim {
   return claim;
 }
 
-export function attachRegistrationClaim(config: ProviderConfig, claim: ProviderClaim): void {
+export function attachRegistrationClaim(config: ProviderConfig, claim: ProviderClaim) {
   Object.defineProperty(config, REGISTRATION_CLAIM, { value: claim });
 }
 
 // Session start repeats the bind for a host that flushed registrations without
 // going through ModelRuntime.registerProvider.
-export function bindProviderClaim(claim: ProviderClaim, runtime: object | undefined): void {
+export function bindProviderClaim(claim: ProviderClaim, runtime: object | undefined) {
   if (runtime !== undefined && claim.runtime === undefined) claim.runtime = runtime;
   if (claim.runtime === undefined) return;
   forgetUnboundClaims(claim);
@@ -76,16 +79,6 @@ export function modelRuntimeOf(ctx: ExtensionContext): object | undefined {
   return typeof runtime === "object" && runtime !== null ? runtime : undefined;
 }
 
-function holdsProvider(
-  claim: ProviderClaim,
-  provider: string,
-  runtime: object | undefined,
-): boolean {
-  if (claim.runtime === undefined || !claim.providers.has(provider)) return false;
-  if (runtime === undefined) return true;
-  return claim.runtime === runtime;
-}
-
 // Providers no other live instance still holds on this runtime. A second
 // shutdown is a no-op so the handler can run again. Claims that never reached
 // a runtime are dropped here so a discovery load cannot outlive the process.
@@ -97,15 +90,16 @@ export function releaseProviderClaim(
   const live = claims();
   forgetUnboundClaims(claim);
   if (!live.delete(claim)) return [];
+
+  const relevant: ProviderClaim[] = [];
+  for (const other of live) {
+    if (other.runtime !== undefined && (runtime === undefined || other.runtime === runtime)) {
+      relevant.push(other);
+    }
+  }
   const unregister: string[] = [];
   for (const provider of claim.providers) {
-    let held = false;
-    for (const other of live) {
-      if (!holdsProvider(other, provider, runtime)) continue;
-      held = true;
-      break;
-    }
-    if (!held) unregister.push(provider);
+    if (!relevant.some((other) => other.providers.has(provider))) unregister.push(provider);
   }
   return unregister;
 }

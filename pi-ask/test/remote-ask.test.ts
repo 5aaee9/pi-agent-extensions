@@ -6,7 +6,7 @@ import {
   PI_ASK_STARTED_EVENT,
   type RemoteAskStartedEvent,
 } from "../src/remote-ask.ts";
-import { createInitialState } from "../src/state/create.ts";
+import { createInitialState } from "../src/state/transitions.ts";
 
 const UNKNOWN_APPROVE_VALUE_RE = /Unknown option value "approve"/;
 

@@ -1,25 +1,35 @@
 import type { ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
-import { cacheKey } from "./cache.ts";
 import { resolveConfigValue, toProviderValue } from "./config.ts";
-import { parseDiscoveredModel, pickCost, pickInputTypes } from "./model-metadata.ts";
+import { inputTypesFromModalities, parseModelList, pickCostRecord } from "./model-metadata.ts";
 import {
   OLLAMA_SHOW_CONCURRENCY,
   OLLAMA_THINKING_LEVELS,
   streamOllamaChatSimple,
 } from "./ollama.ts";
-import { readExplicitThinkingMap } from "./thinking.ts";
-import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, MAX_RESPONSE_BYTES } from "./types.ts";
-import type { CacheDocument, DiscoveredModel, JsonRecord, ProviderDefinition } from "./types.ts";
-import { asRecord, fetchJson, mergeCompat, toPositiveInteger } from "./util.ts";
+import { parseThinkingLevelMap } from "./thinking.ts";
+import type {
+  CacheDocument,
+  DiscoveredModel,
+  JsonRecord,
+  ProviderDefinition,
+  ThinkingLevelMap,
+} from "./types.ts";
+import { asRecord, fetchJson, hasHeader, mergeCompat, toPositiveInteger } from "./util.ts";
 
-async function discoveryHeaders(provider: ProviderDefinition, signal?: AbortSignal) {
+const DEFAULT_CONTEXT_WINDOW = 128_000;
+const DEFAULT_MAX_TOKENS = 16_384;
+
+async function discoveryHeaders(
+  provider: ProviderDefinition,
+  signal?: AbortSignal,
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(provider.headers)) {
     headers[key] = (await resolveConfigValue(value, signal)) ?? value;
   }
   const apiKey = await resolveConfigValue(provider.apiKey, signal);
-  if (apiKey && !Object.keys(headers).some((key) => key.toLowerCase() === provider.authHeader)) {
+  if (apiKey && !hasHeader(headers, provider.authHeader)) {
     if (provider.authHeader === "x-api-key") headers["x-api-key"] = apiKey;
     else headers.Authorization = `Bearer ${apiKey}`;
   }
@@ -28,26 +38,26 @@ async function discoveryHeaders(provider: ProviderDefinition, signal?: AbortSign
   return headers;
 }
 
-async function fetchModels(provider: ProviderDefinition, signal: AbortSignal) {
-  const payload = await fetchJson(
-    provider.modelsURL,
-    signal,
-    await discoveryHeaders(provider, signal),
-    MAX_RESPONSE_BYTES,
-  );
-  const root = asRecord(payload);
-  const values = Array.isArray(payload) ? payload : (root?.data ?? root?.models);
+async function fetchModels(
+  provider: ProviderDefinition,
+  signal: AbortSignal,
+): Promise<DiscoveredModel[]> {
+  const headers = await discoveryHeaders(provider, signal);
+  const payload = await fetchJson(provider.modelsURL, signal, headers);
+  const values = Array.isArray(payload)
+    ? payload
+    : (asRecord(payload)?.data ?? asRecord(payload)?.models);
   if (!Array.isArray(values)) throw new Error("model response must contain a data or models array");
-  const records = values.map((value) => asRecord(value) ?? {});
-  const enriched =
-    provider.api === "ollama-chat" ? await enrichOllamaModels(provider, records, signal) : records;
-  const seen = new Set<string>();
-  return enriched.flatMap((value) => {
-    const model = parseDiscoveredModel(value, provider.api);
-    if (!model || seen.has(model.id)) return [];
-    seen.add(model.id);
-    return [model];
-  });
+  const entries =
+    provider.api === "ollama-chat"
+      ? await enrichOllamaModels(
+          provider,
+          values.map((value) => asRecord(value) ?? {}),
+          headers,
+          signal,
+        )
+      : values;
+  return parseModelList(entries, provider.api);
 }
 
 /**
@@ -60,10 +70,10 @@ async function fetchModels(provider: ProviderDefinition, signal: AbortSignal) {
 async function enrichOllamaModels(
   provider: ProviderDefinition,
   records: JsonRecord[],
+  headers: Record<string, string>,
   signal: AbortSignal,
 ): Promise<JsonRecord[]> {
-  const showURL = `${provider.ollamaBaseURL}/api/show`;
-  const headers = await discoveryHeaders(provider, signal);
+  const showURL = `${provider.requestBaseURL}/api/show`;
   const result = Array.from<JsonRecord>({ length: records.length });
   let cursor = 0;
   const worker = async () => {
@@ -75,13 +85,7 @@ async function enrichOllamaModels(
       if (typeof name !== "string" || !name.trim()) continue;
       try {
         const shown = asRecord(
-          await fetchJson(
-            showURL,
-            signal,
-            headers,
-            MAX_RESPONSE_BYTES,
-            JSON.stringify({ model: name }),
-          ),
+          await fetchJson(showURL, signal, headers, undefined, JSON.stringify({ model: name })),
         );
         if (shown) result[index] = mergeOllamaShowRecord(record, shown);
       } catch (error) {
@@ -98,26 +102,32 @@ async function enrichOllamaModels(
 
 function mergeOllamaShowRecord(tag: JsonRecord, shown: JsonRecord): JsonRecord {
   const merged: JsonRecord = { ...tag };
-  const capabilities = Array.isArray(shown.capabilities)
-    ? shown.capabilities.filter((value): value is string => typeof value === "string")
-    : undefined;
-  if (capabilities && capabilities.length > 0) {
-    merged.reasoning = capabilities.some((capability) => capability.toLowerCase() === "thinking");
-    if (capabilities.some((capability) => capability.toLowerCase() === "vision")) {
-      merged.input_modalities = ["text", "image"];
+  if (Array.isArray(shown.capabilities)) {
+    let hasCapabilities = false;
+    let thinking = false;
+    let vision = false;
+    for (const value of shown.capabilities) {
+      if (typeof value !== "string") continue;
+      hasCapabilities = true;
+      const lower = value.toLowerCase();
+      if (lower === "thinking") thinking = true;
+      else if (lower === "vision") vision = true;
     }
-    // Ollama thinking-capable models accept effort strings low/medium/high/max.
-    if (merged.reasoning) merged.supported_reasoning_levels = [...OLLAMA_THINKING_LEVELS];
+    if (hasCapabilities) {
+      merged.reasoning = thinking;
+      if (vision) merged.input_modalities = ["text", "image"];
+      // Ollama thinking-capable models accept effort strings low/medium/high/max.
+      if (thinking) merged.supported_reasoning_levels = [...OLLAMA_THINKING_LEVELS];
+    }
   }
   const modelInfo = asRecord(shown.model_info);
   if (modelInfo) {
     for (const [key, value] of Object.entries(modelInfo)) {
-      if (key.toLowerCase().endsWith(".context_length")) {
-        const context = toPositiveInteger(value);
-        if (context !== undefined) {
-          merged.context_window ??= context;
-          break;
-        }
+      if (!key.toLowerCase().endsWith(".context_length")) continue;
+      const context = toPositiveInteger(value);
+      if (context !== undefined) {
+        merged.context_window ??= context;
+        break;
       }
     }
   }
@@ -126,39 +136,37 @@ function mergeOllamaShowRecord(tag: JsonRecord, shown: JsonRecord): JsonRecord {
 
 /**
  * Apply provider-level heuristics after upstream parsing and models.dev
- * enrichment. These fill fields the upstream/catalog did not provide:
- * `reasoningPattern` marks models reasoning-capable by id, and `modelDefaults`
- * fills any field that is still unprovided. `thinkingLevelMap` defaults apply
- * only to reasoning models.
+ * enrichment: `reasoningPattern` marks models reasoning-capable by id, and
+ * `modelDefaults` fills any field still unprovided (`thinkingLevelMap` defaults
+ * apply only to reasoning models).
  */
 export function applyProviderHeuristics(
   provider: ProviderDefinition,
   model: DiscoveredModel,
 ): DiscoveredModel {
-  let result = model;
-  if (!result.reasoningProvided && provider.reasoningPattern?.test(result.id)) {
-    result = { ...result, reasoning: true, reasoningProvided: true };
-  }
+  const patternMatched = !model.reasoningProvided && provider.reasoningPattern?.test(model.id);
   const defaults = provider.modelDefaults;
-  if (!defaults) return result;
+  if (!patternMatched && !defaults) return model;
 
-  const next = { ...result };
+  const next = { ...model };
+  if (patternMatched) {
+    next.reasoning = true;
+    next.reasoningProvided = true;
+  }
+  if (!defaults) return next;
+
   if (!next.reasoningProvided && typeof defaults.reasoning === "boolean") {
     next.reasoning = defaults.reasoning;
     next.reasoningProvided = true;
   }
   if (!next.inputProvided && Array.isArray(defaults.input)) {
-    next.input = pickInputTypes({ input: defaults.input });
+    next.input = inputTypesFromModalities(defaults.input);
     next.inputProvided = true;
   }
-  if (next.contextWindow === undefined) {
-    next.contextWindow = toPositiveInteger(defaults.contextWindow ?? defaults.context_window);
-  }
-  if (next.maxTokens === undefined) {
-    next.maxTokens = toPositiveInteger(defaults.maxTokens ?? defaults.max_tokens);
-  }
+  next.contextWindow ??= toPositiveInteger(defaults.contextWindow ?? defaults.context_window);
+  next.maxTokens ??= toPositiveInteger(defaults.maxTokens ?? defaults.max_tokens);
   if (!next.costProvided) {
-    const picked = pickCost({ cost: defaults.cost });
+    const picked = pickCostRecord(asRecord(defaults.cost));
     if (picked.provided) {
       next.cost = picked.cost;
       next.costProvided = true;
@@ -166,7 +174,7 @@ export function applyProviderHeuristics(
     }
   }
   if (next.reasoning && !next.thinkingLevelMapProvided) {
-    const map = readExplicitThinkingMap({ thinkingLevelMap: defaults.thinkingLevelMap });
+    const map = parseThinkingLevelMap(defaults.thinkingLevelMap);
     if (map) {
       next.thinkingLevelMap = map;
       next.thinkingLevelMapProvided = true;
@@ -179,109 +187,68 @@ export function applyProviderHeuristics(
   ) {
     next.rank = defaults.rank;
   }
-  if (next.label === undefined && typeof defaults.label === "string" && defaults.label.trim()) {
-    next.label = defaults.label.trim();
+  if (next.label === undefined && typeof defaults.label === "string") {
+    const label = defaults.label.trim();
+    if (label) next.label = label;
   }
   next.compat = mergeCompat(asRecord(defaults.compat), next.compat);
   return next;
-}
-
-function applyModelOverride(model: DiscoveredModel, override: JsonRecord | undefined) {
-  if (!override) return model;
-  const result = { ...model } as DiscoveredModel & JsonRecord;
-  for (const key of [
-    "name",
-    "reasoning",
-    "contextWindow",
-    "maxTokens",
-    "input",
-    "cost",
-    "thinkingLevelMap",
-    "compat",
-    "rank",
-    "label",
-  ]) {
-    if (override[key] !== undefined) (result as JsonRecord)[key] = structuredClone(override[key]);
-  }
-  result.compat = mergeCompat(model.compat, asRecord(override.compat));
-  if (override.name !== undefined) result.nameProvided = true;
-  if (override.reasoning !== undefined) result.reasoningProvided = true;
-  if (override.thinkingLevelMap !== undefined) result.thinkingLevelMapProvided = true;
-  if (override.input !== undefined) result.inputProvided = true;
-  if (override.cost !== undefined) {
-    result.costProvided = true;
-    const cost = asRecord(override.cost);
-    if (cost) {
-      result.costFields = {
-        input: cost.input !== undefined,
-        output: cost.output !== undefined,
-        cacheRead: cost.cacheRead !== undefined,
-        cacheWrite: cost.cacheWrite !== undefined,
-      };
-    }
-  }
-  if (typeof result.name !== "string" || !result.name.trim()) result.name = model.name;
-  if (typeof result.reasoning !== "boolean") result.reasoning = model.reasoning;
-  if (!Array.isArray(result.input)) result.input = model.input;
-  if (!asRecord(result.cost)) result.cost = model.cost;
-  if (typeof result.rank !== "number" || !Number.isFinite(result.rank)) {
-    result.rank = model.rank;
-  }
-  result.label =
-    typeof result.label === "string" && result.label.trim() ? result.label.trim() : model.label;
-  return result;
 }
 
 export function modelConfigForProvider(
   provider: ProviderDefinition,
   discovered: DiscoveredModel,
 ): Extract<ProviderModelConfig, { reasoning: boolean }> {
-  const model = applyModelOverride(discovered, provider.modelOverrides[discovered.id]);
-  const contextWindow = model.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
-  const maxTokens = Math.min(model.maxTokens ?? DEFAULT_MAX_TOKENS, contextWindow);
-  const api = provider.api;
+  const override = provider.modelOverrides[discovered.id];
+  const overrideCompat = asRecord(override?.compat);
+  const contextWindow =
+    (typeof override?.contextWindow === "number"
+      ? override.contextWindow
+      : discovered.contextWindow) ?? DEFAULT_CONTEXT_WINDOW;
+  const maxTokens = Math.min(
+    (typeof override?.maxTokens === "number" ? override.maxTokens : discovered.maxTokens) ??
+      DEFAULT_MAX_TOKENS,
+    contextWindow,
+  );
+  const rank =
+    typeof override?.rank === "number" && Number.isFinite(override.rank)
+      ? override.rank
+      : discovered.rank;
+  const label = (typeof override?.label === "string" && override.label.trim()) || discovered.label;
   return {
-    id: model.id,
-    name: model.name,
-    api,
-    baseUrl:
-      api === "anthropic-messages"
-        ? provider.anthropicBaseURL
-        : api === "ollama-chat"
-          ? provider.ollamaBaseURL
-          : provider.openaiBaseURL,
-    reasoning: model.reasoning,
-    thinkingLevelMap: model.thinkingLevelMap,
-    input: model.input,
-    cost: model.cost,
+    id: discovered.id,
+    name:
+      typeof override?.name === "string" && override.name.trim() ? override.name : discovered.name,
+    api: provider.api,
+    baseUrl: provider.requestBaseURL,
+    reasoning: typeof override?.reasoning === "boolean" ? override.reasoning : discovered.reasoning,
+    thinkingLevelMap:
+      override?.thinkingLevelMap !== undefined
+        ? structuredClone(override.thinkingLevelMap as ThinkingLevelMap)
+        : discovered.thinkingLevelMap,
+    input: Array.isArray(override?.input)
+      ? structuredClone(override.input as ("text" | "image")[])
+      : discovered.input,
+    cost: asRecord(override?.cost)
+      ? structuredClone(override!.cost as ProviderModelConfig["cost"])
+      : discovered.cost,
     contextWindow,
     maxTokens,
-    compat: mergeCompat(provider.compat, model.compat),
-    ...(model.rank !== undefined ? { rank: model.rank } : {}),
-    ...(model.label !== undefined ? { label: model.label } : {}),
+    compat: mergeCompat(
+      provider.compat,
+      discovered.compat,
+      overrideCompat ? structuredClone(overrideCompat) : undefined,
+    ),
+    ...(rank !== undefined ? { rank } : {}),
+    ...(label !== undefined ? { label } : {}),
   };
-}
-
-function registeredApiKey(value: string | undefined) {
-  return value === undefined ? undefined : toProviderValue(value);
-}
-
-function registeredHeaders(headers: Record<string, string>) {
-  return Object.fromEntries(
-    Object.entries(headers).map(([key, value]) => [key, toProviderValue(value)]),
-  );
 }
 
 export function credentialApiKey(credential: unknown): string | undefined {
   const record = asRecord(credential);
-  if (!record) return undefined;
-  if (record.type === "api_key" && typeof record.key === "string" && record.key.trim()) {
-    return record.key;
-  }
-  if (record.type === "oauth" && typeof record.access === "string" && record.access.trim()) {
-    return record.access;
-  }
-  return undefined;
+  const value =
+    record?.type === "api_key" ? record.key : record?.type === "oauth" ? record.access : undefined;
+  return typeof value === "string" && value.trim() ? value : undefined;
 }
 
 export function providerConfig(
@@ -289,30 +256,25 @@ export function providerConfig(
   models: DiscoveredModel[],
   refreshModels?: ProviderConfig["refreshModels"],
 ): ProviderConfig {
-  const configs = models.map((model) => modelConfigForProvider(provider, model));
-  const headers = registeredHeaders(provider.headers);
-  const usesAuthorizationHeader = provider.useAuthorizationHeader;
-  const hasAuthorizationHeader = Object.keys(headers).some(
-    (key) => key.toLowerCase() === "authorization",
-  );
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(provider.headers)) {
+    headers[key] = toProviderValue(value);
+  }
   return {
     name: provider.name,
-    baseUrl:
-      provider.api === "anthropic-messages"
-        ? provider.anthropicBaseURL
-        : provider.api === "ollama-chat"
-          ? provider.ollamaBaseURL
-          : provider.openaiBaseURL,
+    baseUrl: provider.requestBaseURL,
     // Always register the key: pi's availability check only counts apiKey/oauth,
     // so a key hidden inside headers leaves the provider "unconfigured" and its
     // models are filtered out of the model list entirely. authHeader tells pi
     // to also send Authorization: Bearer <apiKey> at request time (it would
     // clobber a user-configured Authorization header, so skip it there).
-    apiKey: registeredApiKey(provider.apiKey),
+    apiKey: provider.apiKey === undefined ? undefined : toProviderValue(provider.apiKey),
     api: provider.api,
-    ...(usesAuthorizationHeader && !hasAuthorizationHeader ? { authHeader: true } : {}),
+    ...(provider.useAuthorizationHeader && !hasHeader(headers, "authorization")
+      ? { authHeader: true }
+      : {}),
     headers,
-    models: configs,
+    models: models.map((model) => modelConfigForProvider(provider, model)),
     ...(provider.api === "ollama-chat" ? { streamSimple: streamOllamaChatSimple } : {}),
     ...(refreshModels ? { refreshModels } : {}),
   };
@@ -330,7 +292,7 @@ export function cachedProviderModels(
   const cached = cache.providers[provider.name];
   if (
     !provider.cache.enabled ||
-    cached?.cacheKey !== cacheKey(provider) ||
+    cached?.cacheKey !== provider.cacheKey ||
     !Array.isArray(cached.models) ||
     !Number.isFinite(cached.fetchedAt)
   ) {
@@ -348,7 +310,7 @@ export async function discoverProvider(
   persist: () => Promise<void>,
   signal: AbortSignal,
   forceRefresh: boolean,
-) {
+): Promise<DiscoveredModel[]> {
   const cached = cachedProviderModels(provider, cache);
   if (!forceRefresh && cached && !cached.expired) return cached.models;
 
@@ -362,7 +324,7 @@ export async function discoverProvider(
     }
     if (provider.cache.enabled) {
       cache.providers[provider.name] = {
-        cacheKey: cacheKey(provider),
+        cacheKey: provider.cacheKey,
         fetchedAt: Date.now(),
         models,
       };
@@ -370,17 +332,11 @@ export async function discoverProvider(
     }
     return models;
   } catch (error) {
-    if (cached) {
+    if (cached || provider.fallbackModels.length > 0) {
       console.warn(
-        `[custom-provider:${provider.name}] model discovery failed; using cached models`,
+        `[custom-provider:${provider.name}] model discovery failed; using ${cached ? "cached models" : "fallbackModels"}`,
       );
-      return cached.models;
-    }
-    if (provider.fallbackModels.length > 0) {
-      console.warn(
-        `[custom-provider:${provider.name}] model discovery failed; using fallbackModels`,
-      );
-      return provider.fallbackModels;
+      return cached ? cached.models : provider.fallbackModels;
     }
     console.error(`[custom-provider:${provider.name}] failed to fetch models:`, error);
     return [];
