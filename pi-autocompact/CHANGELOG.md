@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+### Patch Changes
+
+- Avoid retrying a failed summary in the same turn when another extension saves session metadata. The next turn can still retry.
+
 ## 0.3.2
 
 ### Patch Changes

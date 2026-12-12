@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+### Patch Changes
+
+- Keep completed tasks hidden by the row limit available when you expand the todo panel on the next turn.
+
 ## 0.1.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+### Patch Changes
+
+- Show the active countdown and the next idle period’s settings separately in /idle-compression when you disable idle compression or change its duration.
+
 ## 0.1.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.46
+
+### Patch Changes
+
+- Keep the cursor directly after the slash when completing a directory that starts with $ and no skill matches.
+
 ## 0.1.45
 
 ### Patch Changes

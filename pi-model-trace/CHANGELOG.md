@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+### Patch Changes
+
+- Keep all /model-trace probes and retries at the thinking level in effect when the batch starts, even if you change it mid-run.
+
 ## 0.2.0
 
 ### Minor Changes
