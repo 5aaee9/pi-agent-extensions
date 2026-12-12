@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.5
+
+### Patch Changes
+
+- Keep thinking `off` unavailable for Codex models such as GPT-6.3 Astra that reject the `none` reasoning effort. Selecting `minimal` still sends `low`.
+
 ## 0.8.4
 
 ### Patch Changes

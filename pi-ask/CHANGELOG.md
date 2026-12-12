@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+### Patch Changes
+
+- Keep the system prompt's model name up to date when you switch models while a tool is running.
+
 ## 0.2.4
 
 ### Patch Changes

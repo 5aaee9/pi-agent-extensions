@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+### Patch Changes
+
+- After switching models, you can use `/continue` again if Pi closes unexpectedly during a retry.
+
 ## 0.2.0
 
 ### Minor Changes
