@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+### Minor Changes
+
+- Use Shift+Tab after max for Persistent mode on GPT-6.3 Astra when the Codex relay advertises it. Remove /toggle-ultra and Ultra reasoning. Ultrafast service tiers remain available.
+
 ## 0.8.6
 
 ### Patch Changes
