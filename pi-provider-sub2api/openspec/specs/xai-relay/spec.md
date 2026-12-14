@@ -177,7 +177,7 @@ Every xAI generation request SHALL send `X-Sub2API-Grok-Client-Tool-Cache: off` 
 
 ### Requirement: xAI session behavior
 
-The xAI entry SHALL support Pi’s ordinary textual compaction through its selected model. Omitted/null `compress_model` and `compress_service_tier` SHALL be accepted and non-null values rejected. `/toggle-ultra` and `/openai-compress` SHALL reject an xAI selection without state changes or generation requests. The footer SHALL show entry-local usage and no inactive ultra indicator.
+The xAI entry SHALL support Pi’s ordinary textual compaction through its selected model. Omitted/null `compress_model` and `compress_service_tier` SHALL be accepted and non-null values rejected. `/openai-compress` SHALL reject an xAI selection without state changes or generation requests. The footer SHALL show entry-local usage and no Persistent indicator.
 
 #### Scenario: Session switches to xAI
 

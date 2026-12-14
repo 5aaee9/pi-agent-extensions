@@ -59,7 +59,6 @@ export const REGISTRATIONS: Readonly<Record<string, Registration>> = {
   "pi-provider-sub2api": {
     commands: [
       "openai-compress",
-      "toggle-ultra",
       "toggle-fast",
       "toggle-ultrafast",
       "toggle-daybreak",

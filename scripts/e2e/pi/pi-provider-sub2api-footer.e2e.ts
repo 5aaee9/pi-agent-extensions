@@ -12,7 +12,7 @@ import { PACKAGE } from "./pi-provider-sub2api-support.ts";
 const MANIFEST = manifestOf([
   {
     slug: "gpt-e2e-footer",
-    supported_reasoning_levels: ["low", "max", "ultra"],
+    supported_reasoning_levels: ["low", "max"],
     service_tiers: [{ id: "priority" }, { id: "ultrafast" }],
   },
   { slug: "gpt-5.4", supported_reasoning_levels: ["low"] },
@@ -127,12 +127,9 @@ scenario(
     await runSlash(term, "/toggle-fast", `${USAGE_ROW} [FAST]`);
     await runSlash(term, "/toggle-daybreak", `${USAGE_ROW} [FAST] [DAYBREAK]`);
     await runSlash(term, "/toggle-ultrafast", `${USAGE_ROW} [ULTRAFAST] [DAYBREAK]`);
-    await runSlash(term, "/toggle-ultra", `${USAGE_ROW} [ULTRA ENABLED] [ULTRAFAST] [DAYBREAK]`);
     const usageBefore = relay.at("/usage").length;
     term.send("/model gpt-5.4\r");
-    await waitForRow(term, "relay", `${USAGE_ROW} [ULTRA ENABLED]`);
     await relay.waitFor("/usage", usageBefore + 1);
-    await runSlash(term, "/toggle-ultra", "Ultra reasoning disabled");
     await waitForRow(term, "relay", USAGE_ROW);
   },
 );
@@ -183,7 +180,7 @@ scenario(
 );
 
 scenario(
-  "an xAI model shows its own usage row with no mode or ultra badges from another provider",
+  "an xAI model shows its own usage row with no mode badges from another provider",
   PACKAGE,
   async ({ server, terminal, world }) => {
     const { promise: never } = Promise.withResolvers<void>();
@@ -209,9 +206,8 @@ scenario(
     });
     const term = terminal(terminalArgs(world.sessionDir, "relay", "gpt-e2e-relay"));
     await waitForRow(term, "relay", "relay · loading…");
-    await runSlash(term, "/toggle-ultra", "Ultra reasoning enabled");
     await runSlash(term, "/toggle-fast", "Fast mode enabled");
-    await waitForRow(term, "relay", "relay · loading… [ULTRA ENABLED] [FAST]");
+    await waitForRow(term, "relay", "relay · loading… [FAST]");
     term.send("/model grok-e2e\r");
     await waitForRow(term, "grok", "grok · loading…");
   },

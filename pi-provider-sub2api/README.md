@@ -150,12 +150,12 @@ Requests go through Pi's own Responses adapter, so streaming, tool calls, cancel
 
 Pi's ordinary function tools work, including local tools named `web_search` or `x_search`. Sub2API routes known Grok Free OAuth accounts that send client tools through a mixed native/client-tool cache route, which can add native searches or turn those functions into native ones. Every xAI generation request therefore sends `X-Sub2API-Grok-Client-Tool-Cache: off`, overriding any value from other headers, so local tools stay local. On Free accounts this gives up that cache-capable route and can raise prompt costs. The extension registers no search tool and calls no search endpoint for xAI entries.
 
-| Feature                                                                                   | xAI entry                                                                             |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `/compact`, threshold and overflow compaction                                             | Pi's ordinary textual summary through the selected Grok model                         |
-| `/toggle-fast`, `/toggle-ultrafast`, `/toggle-daybreak`, `/sub2api-save`, `/toggle-ultra` | Rejected for the selected xAI model; nothing changes in memory or on disk             |
-| `/openai-compress`                                                                        | Rejected; native Codex compaction is for Codex models only                            |
-| Usage footer                                                                              | The entry's own usage; no `[FAST]`, `[ULTRAFAST]`, `[DAYBREAK]`, or `[ULTRA ENABLED]` |
+| Feature                                                                  | xAI entry                                                                          |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `/compact`, threshold and overflow compaction                            | Pi's ordinary textual summary through the selected Grok model                      |
+| `/toggle-fast`, `/toggle-ultrafast`, `/toggle-daybreak`, `/sub2api-save` | Rejected for the selected xAI model; nothing changes in memory or on disk          |
+| `/openai-compress`                                                       | Rejected; native Codex compaction is for Codex models only                         |
+| Usage footer                                                             | The entry's own usage; no `[FAST]`, `[ULTRAFAST]`, `[DAYBREAK]`, or `[PERSISTENT]` |
 
 The same rules apply to every model of the entry, whatever its ID. Other entries keep their own request modes and toggles when you switch to and from an xAI model.
 
@@ -212,7 +212,7 @@ Save explicitly with `/sub2api-save`:
 /sub2api-save provider
 ```
 
-Without an argument it writes the selected model's current effective modes to `modelRequestModes["<model>"]`. With `provider` it writes them to that provider's `requestModes`. Either form replaces only the target object with every field that currently resolves to a value, including inherited ones, so the saved scope pins them; with `provider` this includes values from the current model's own `modelRequestModes` entry; with nothing set it saves `{}`. Saving the provider defaults does not remove model entries, so existing model-specific preferences, including the current model's, still take precedence. Other models' unsaved toggles, `/toggle-ultra`, and compaction settings are never saved, and nothing is saved automatically.
+Without an argument it writes the selected model's current effective modes to `modelRequestModes["<model>"]`. With `provider` it writes them to that provider's `requestModes`. Either form replaces only the target object with every field that currently resolves to a value, including inherited ones, so the saved scope pins them; with `provider` this includes values from the current model's own `modelRequestModes` entry; with nothing set it saves `{}`. Saving the provider defaults does not remove model entries, so existing model-specific preferences, including the current model's, still take precedence. Other models' unsaved toggles, Persistent and compaction settings are never saved, and nothing is saved automatically.
 
 A save rereads `sub2api.json`, changes only the target object, and atomically replaces the file (the target of a symlink) while keeping its permissions; credential expressions such as `${VAR}` and `!command` are written back literally and never executed by a save. The file is rewritten as JSON with two-space indentation, so custom formatting is not preserved. Saves within one extension instance run one at a time; saves from two instances (for example across `/reload`) or two Pi processes at the same moment are last-writer-wins. A missing or invalid file or provider fails the save without writing and leaves unsaved toggles in effect.
 
@@ -448,11 +448,17 @@ For reasoning models, the Codex manifest's `supported_reasoning_levels` determin
 
 On Codex, `off` sends `reasoning.effort: "none"`. If Pi's catalog explicitly disables `off` for a model, as it does for GPT-6.3 Astra, you can't select it. Plain OpenAI Responses reasoning models never offer `off`.
 
-Pi has one highest UI level, `max`; by default it sends the upstream `max` effort when advertised. Run `/toggle-ultra` to switch the current session into ultra mode: the command selects Pi's `max` level, remaps it to the upstream `ultra` effort for models that advertise it, and adds `[ULTRA ENABLED]` to the usage footer. Run it again to restore the normal `max` wire value. This lets models such as `gpt-5.6` use their highest `gpt-5.6-sol` effort without adding a Pi-only level name.
-
-OpenAI Responses and Chat Completions models use pi's built-in implementations and call `/v1/responses` and `/v1/chat/completions`, respectively.
+Pi's highest ordinary thinking level, `max`, sends the upstream `max` effort when advertised. OpenAI Responses and Chat Completions models use pi's built-in implementations and call `/v1/responses` and `/v1/chat/completions`, respectively.
 
 Every relay request adds `type: "string"` to tool parameters whose `enum` holds only strings and has no type, because Kimi rejects the whole request over such a parameter. The enum already limits the values, so the type changes nothing for other models. Enums of other types, including mixed ones, are sent as they are.
+
+## Persistent mode on GPT-6.3 Astra
+
+Select `gpt-6.3-astra` on a Sub2API Codex Responses relay. In Pi's main editor, press `Shift+Tab` at `max` to enter **[PERSISTENT]**. Press it again to return to `low`. If you remapped `app.thinking.cycle`, use your configured key. The Sub2API footer shows the active mode. Pi's own thinking picker still shows `max` while Persistent is active. Changing the level or model, replacing the footer, or reloading clears the mode.
+
+The relay's Codex manifest must list `persistent` under `supported_reasoning_levels`. Run `/sub2api-refresh` after upgrading to refresh an older cache. Group policy can still cap or reject the effort.
+
+Following [Codex's effort mapping](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/protocol/src/openai_models/reasoning_effort.rs), the extension sends `reasoning.effort: "disabled"` with Pi-specific developer guidance for sustained work and verification. Each new task gets a 24-hour UTC deadline, renewed on the next request after 12 hours. Tool calls share that budget. This can increase token use. The deadline guides the model and does not schedule work or restart a finished turn.
 
 ## Quota reporting
 
@@ -460,12 +466,12 @@ The price multiplier comes from Sub2API's API-key billing endpoint, `GET /v1/sub
 
 For the active provider, the extension also probes a root `/usage` compatibility route and then Sub2API's official `GET /v1/usage` endpoint. A recognized response may contain key quotas, `rate_limits`, subscription daily/weekly/monthly usage, `daily_usage`, and `usage.today`/`usage.total` data; camelCase aliases are accepted for compatible relays.
 
-Usage refreshes run in the background on `session_start`, `model_select`, and `turn_end`. The extension registers `/toggle-ultra`, `/toggle-fast`, `/toggle-ultrafast`, `/toggle-daybreak`, `/sub2api-save`, and `/sub2api-refresh`, and installs a custom footer that keeps the project path first, followed by pi's token/model statistics and other extension statuses, then adds usage as its own final row. Keeping usage outside the shared status row prevents it from being joined with MCP and similar extension statuses:
+Usage refreshes run in the background on `session_start`, `model_select`, and `turn_end`. The extension registers `/toggle-fast`, `/toggle-ultrafast`, `/toggle-daybreak`, `/sub2api-save`, and `/sub2api-refresh`, and installs a custom footer that keeps the project path first, followed by pi's token/model statistics and other extension statuses, then adds usage as its own final row. Keeping usage outside the shared status row prevents it from being joined with MCP and similar extension statuses:
 
 ```text
 my-relay · loading…
 my-relay · d 24% · w 11% · m 7%
-my-relay · d $200.74 · 317.7m tok [ULTRA ENABLED] [FAST]
+my-relay · d $200.74 · 317.7m tok [FAST]
 my-relay · d $200.74 · 317.7m tok [ULTRAFAST] [DAYBREAK]
 ```
 
@@ -480,7 +486,7 @@ Additional behavior:
 - Models whose IDs start with `gpt-image` are excluded.
 - Outside explicit Codex manifest discovery, IDs containing `claude`, `codex`, `gpt-5`, or `gpt-6` are exposed as reasoning models.
 - For automatically routed and non-Codex providers, `GET /v1/models` remains the authoritative model inventory. When an OpenAI model is missing token limits or reasoning-effort capabilities, the extension best-effort merges metadata for the same model ID from Sub2API's `GET /backend-api/codex/models` manifest; manifest-only models are not registered in this mode. The `gpt-5.6` inventory alias uses `gpt-5.6-sol` metadata.
-- Remote model metadata accepts `context_window`, `contextWindow`, `context_length`, `max_context_tokens`, `max_input_tokens`, `limit.context`, and `limits.context` for context size. Output limits accept `max_tokens`, `maxTokens`, `max_output_tokens`, `max_completion_tokens`, `limit.output`, and `limits.output`; the first valid positive integer is used, so an invalid earlier alias does not hide a valid later one. Supported thinking efforts are read from `supported_reasoning_levels` or `supportedReasoningLevels`, accepting both Codex object entries such as `{ "effort": "ultra" }` and string values.
+- Remote model metadata accepts `context_window`, `contextWindow`, `context_length`, `max_context_tokens`, `max_input_tokens`, `limit.context`, and `limits.context` for context size. Output limits accept `max_tokens`, `maxTokens`, `max_output_tokens`, `max_completion_tokens`, `limit.output`, and `limits.output`; the first valid positive integer is used, so an invalid earlier alias does not hide a valid later one. Supported thinking efforts are read from `supported_reasoning_levels` or `supportedReasoningLevels`, accepting both Codex object entries such as `{ "effort": "persistent" }` and string values.
 - Missing context windows are filled from pi's catalog for the selected API (`anthropic`, `openai-codex`, or `openai`). For output limits, a valid relay value takes precedence over the catalog value for the same model ID. Both must fit the resolved context window. Catalog context windows describe model capacity, not a guarantee that every relay account supports it; Claude context windows are not inferred from Sub2API's generated Codex manifest. When the host SDK supports it, the extension restores Pi's locally cached runtime catalog offline to pick up newly added models and updated limits/prices, then falls back to the bundled static catalog. This does not refresh catalogs over the network or add models absent from the relay inventory. If runtime metadata is unavailable, the extension uses the bundled catalog. Only fields still unavailable after remote and catalog lookup fall back to a 200,000-token context window and a model-family-specific output limit.
 - By default, Pi sends `max_output_tokens` on Codex turns. It starts with the registered output limit (relay, then catalog, then the model-specific default, capped to the context window), clamps it per turn to the remaining context room, and floors it at 16.
 - Each Codex remote compaction attempt has a five-minute timeout. Attempts reject redirects, cap the SSE response at 32 MiB, and retain at most 64,000 estimated message tokens or 16 MiB of replay messages so native checkpoints remain bounded.

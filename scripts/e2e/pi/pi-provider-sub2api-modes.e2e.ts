@@ -204,7 +204,7 @@ const reasoningOf = (relay: Relay): unknown => {
 };
 
 scenario(
-  "/toggle-ultra remaps max to ultra on the Codex wire, with the relay's own endpoint and token",
+  "Codex max stays max with Fast and uses the relay's own endpoint and token",
   PACKAGE,
   async ({ rpc, server, world }) => {
     const relay = await startRelay(server, {
@@ -224,20 +224,15 @@ scenario(
     await client.prompt("max by default");
     assert.equal(reasoningOf(relay), "max", "max must not silently send ultra");
 
-    await runCommand(client, "/toggle-ultra", "Ultra reasoning enabled");
     await runCommand(client, "/toggle-fast", "Fast mode enabled");
-    await client.prompt("ultra");
-    assert.equal(reasoningOf(relay), "ultra");
+    await client.prompt("max with fast");
+    assert.equal(reasoningOf(relay), "max");
     const turn = relay.turns().at(-1);
     assert.equal(headerOf(turn, "authorization"), "Bearer RELAY-TOKEN");
     assert.equal(headerOf(turn, "chatgpt-account-id"), undefined);
     assert.ok(turn !== undefined);
     assert.equal(turn.url, "/v1/responses");
     assert.equal(bodyOf(turn)["service_tier"], "priority");
-
-    await runCommand(client, "/toggle-ultra", "Ultra reasoning disabled");
-    await client.prompt("max again");
-    assert.equal(reasoningOf(relay), "max");
   },
 );
 

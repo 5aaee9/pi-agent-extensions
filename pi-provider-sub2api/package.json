@@ -29,6 +29,7 @@
     "index.ts",
     "model-cache.ts",
     "model-metadata.ts",
+    "persistent.ts",
     "prompt-replacements.ts",
     "provider-ownership.ts",
     "quota.ts",

@@ -32,6 +32,8 @@ import {
 const DISCOVERY_CACHE_FILENAME = "sub2api-models.json";
 const DISCOVERY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const CACHE_VERSION = 1;
+// Accept pre-Persistent inventories offline. parseUniqueSubset returns only current levels.
+const CACHED_LEVELS = new Set([...THINKING_LEVEL_SET, "ultra"]);
 
 interface StoredEntry {
   baseUrl: string;
@@ -90,6 +92,7 @@ function parseModel(value: unknown): DiscoveredModel | undefined {
   const name = sanitizeDisplayString(model.name);
   if (!name) return undefined;
   const parsed: DiscoveredModel = { id: model.id, name };
+  if (model.supportsPersistent === true) parsed.supportsPersistent = true;
   if (Array.isArray(model.serviceTiers)) {
     parsed.serviceTiers = model.serviceTiers.filter(
       (id) => id === "priority" || id === "ultrafast",
@@ -109,7 +112,7 @@ function parseModel(value: unknown): DiscoveredModel | undefined {
     optionalField("contextWindow", toPositiveInteger) &&
     optionalField("maxTokens", toPositiveInteger) &&
     optionalField("supportedThinkingLevels", (v) =>
-      parseUniqueSubset(v, THINKING_LEVEL_SET, THINKING_LEVELS),
+      parseUniqueSubset(v, CACHED_LEVELS, THINKING_LEVELS),
     ) &&
     optionalField("reasoning", (v) => (typeof v === "boolean" ? v : undefined)) &&
     optionalField("input", parseStrictInput) &&

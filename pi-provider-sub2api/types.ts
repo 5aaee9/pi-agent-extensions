@@ -10,15 +10,7 @@ export const OPENAI = /^(?:chatgpt(?:-|$)|codex(?:-|$)|gpt(?:-|$)|o\d(?:-|$))/i;
 // Models that support extended thinking / reasoning.
 export const REASONING = /(claude|codex|gpt-[56])/i;
 // Codex manifest efforts Pi can represent. `none` is not a selectable level.
-export const THINKING_LEVELS = [
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "ultra",
-] as const;
+export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export const THINKING_LEVEL_SET = new Set<string>(THINKING_LEVELS);
 
 export const SUPPORTED_APIS = [
@@ -89,6 +81,7 @@ export interface DiscoveredModel {
   contextWindow?: number;
   maxTokens?: number;
   supportedThinkingLevels?: string[];
+  supportsPersistent?: boolean;
   serviceTiers?: ("priority" | "ultrafast")[];
   reasoning?: boolean;
   input?: ("text" | "image")[];

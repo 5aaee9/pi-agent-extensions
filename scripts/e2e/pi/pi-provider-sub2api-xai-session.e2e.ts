@@ -60,7 +60,6 @@ const COMMANDS = [
   ["toggle-fast", "/toggle-fast"],
   ["toggle-ultrafast", "/toggle-ultrafast"],
   ["toggle-daybreak", "/toggle-daybreak"],
-  ["toggle-ultra", "/toggle-ultra"],
   ["sub2api-save", "/sub2api-save provider"],
 ] as const;
 
@@ -85,13 +84,6 @@ scenario(
       assert.equal(body["service_tier"], undefined, model);
       assert.equal(body["access_programs"], undefined, model);
     });
-    const state = await client.send({ type: "get_state" });
-    assert.ok(isRecord(state["data"]));
-    assert.notEqual(
-      state["data"]["thinkingLevel"],
-      "max",
-      "/toggle-ultra must not change the level",
-    );
     assert.equal(readFileSync(configPath, "utf8"), before);
   },
 );

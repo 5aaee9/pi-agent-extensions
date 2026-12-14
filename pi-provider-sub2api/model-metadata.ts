@@ -87,7 +87,6 @@ export function getThinkingLevelMap(
   reasoning: boolean,
   api: SupportedApi,
   supportedThinkingLevels?: string[],
-  ultraEnabled = false,
   builtinThinkingLevelMap?: Model<Api>["thinkingLevelMap"],
 ) {
   if (!reasoning) return undefined;
@@ -107,7 +106,7 @@ export function getThinkingLevelMap(
     medium: pick("medium"),
     high: pick("high"),
     xhigh: pick("xhigh"),
-    max: ultraEnabled && supported.has("ultra") ? "ultra" : (pick("max") ?? pick("ultra")),
+    max: pick("max"),
   };
 }
 

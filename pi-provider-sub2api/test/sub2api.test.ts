@@ -168,7 +168,7 @@ describe("Anthropic builtin thinkingLevelMap and compat", () => {
   it("preserves Claude 4.6 builtin thinkingLevelMap and compat", () => {
     const meta = BUILTIN_MODEL_METADATA.get("anthropic")?.get("claude-opus-4-6");
     expect(
-      getThinkingLevelMap(true, "anthropic-messages", undefined, false, meta?.thinkingLevelMap),
+      getThinkingLevelMap(true, "anthropic-messages", undefined, meta?.thinkingLevelMap),
     ).toEqual({ xhigh: "max", max: "max" });
     expect(getModelCompat("claude-opus-4-6", "anthropic-messages", meta?.compat)).toEqual({
       forceAdaptiveThinking: true,
@@ -179,7 +179,7 @@ describe("Anthropic builtin thinkingLevelMap and compat", () => {
   it("preserves Claude 5.5 off/xhigh mapping and supportsTemperature: false", () => {
     const meta = BUILTIN_MODEL_METADATA.get("anthropic")?.get("claude-opus-5-5");
     expect(
-      getThinkingLevelMap(true, "anthropic-messages", undefined, false, meta?.thinkingLevelMap),
+      getThinkingLevelMap(true, "anthropic-messages", undefined, meta?.thinkingLevelMap),
     ).toEqual({
       off: null,
       minimal: null,
@@ -212,7 +212,7 @@ describe("Anthropic builtin thinkingLevelMap and compat", () => {
     });
     expect("allowedFallbackModels" in (compat ?? {})).toBe(false);
     expect(
-      getThinkingLevelMap(true, "anthropic-messages", undefined, false, meta?.thinkingLevelMap),
+      getThinkingLevelMap(true, "anthropic-messages", undefined, meta?.thinkingLevelMap),
     ).toEqual({ off: null, xhigh: "xhigh", max: "max" });
   });
 
@@ -226,7 +226,7 @@ describe("Anthropic builtin thinkingLevelMap and compat", () => {
 
   it("leaves non-Anthropic thinkingLevelMap and compat unchanged", () => {
     expect(
-      getThinkingLevelMap(true, "openai-codex-responses", ["low", "high", "ultra"], true, {
+      getThinkingLevelMap(true, "openai-codex-responses", ["low", "high", "ultra"], {
         max: "max",
       }),
     ).toEqual({
@@ -236,7 +236,7 @@ describe("Anthropic builtin thinkingLevelMap and compat", () => {
       medium: null,
       high: "high",
       xhigh: null,
-      max: "ultra",
+      max: null,
     });
     expect(
       getModelCompat("gpt-5.5", "openai-codex-responses", {

@@ -45,20 +45,27 @@ function pickRemoteLimits(model: Record<string, unknown>, collectAllMax: boolean
 
 function pickRemoteThinkingLevels(model: Record<string, unknown>) {
   const raw = model.supported_reasoning_levels ?? model.supportedReasoningLevels;
-  if (!Array.isArray(raw)) return undefined;
+  if (!Array.isArray(raw)) return {};
   const supported = new Set<string>();
   let recognized = raw.length === 0;
+  let supportsPersistent = false;
   for (const value of raw) {
     const effort = typeof value === "string" ? value : asRecord(value)?.effort;
     if (typeof effort !== "string") continue;
     const normalized = effort.trim().toLowerCase();
-    if (normalized === "none") recognized = true;
+    if (normalized === "persistent") supportsPersistent = true;
+    else if (normalized === "none") recognized = true;
     else if (THINKING_LEVEL_SET.has(normalized)) {
       supported.add(normalized);
       recognized = true;
     }
   }
-  return recognized ? THINKING_LEVELS.filter((level) => supported.has(level)) : undefined;
+  return {
+    supportedThinkingLevels: recognized
+      ? THINKING_LEVELS.filter((level) => supported.has(level))
+      : undefined,
+    supportsPersistent: supportsPersistent || undefined,
+  };
 }
 
 async function fetchJsonRecord(url: string, apiKey: string, missingBodyLabel: string) {
@@ -111,7 +118,7 @@ async function fetchModelInventory(relay: RelayConfig): Promise<DiscoveredModel[
             input: toInputModalities(model.input_modalities),
             xaiReasoning: pickXaiReasoning(model),
           }
-        : { supportedThinkingLevels: pickRemoteThinkingLevels(model) }),
+        : { supportedThinkingLevels: pickRemoteThinkingLevels(model).supportedThinkingLevels }),
     });
   }
   if (relay.xai && models.length === 0) {
@@ -134,7 +141,7 @@ async function fetchCodexManifest(relay: RelayConfig) {
   for (const value of payload.models) {
     const model = asRecord(value);
     if (!model || !isSafeModelId(model.slug) || models.has(model.slug)) continue;
-    const supportedThinkingLevels = pickRemoteThinkingLevels(model);
+    const { supportedThinkingLevels, supportsPersistent } = pickRemoteThinkingLevels(model);
     const displayName =
       typeof model.display_name === "string" ? sanitizeDisplayString(model.display_name) : "";
     const { contextWindow, maxTokens } = pickRemoteLimits(model, false);
@@ -149,6 +156,7 @@ async function fetchCodexManifest(relay: RelayConfig) {
       contextWindow,
       maxTokens,
       supportedThinkingLevels,
+      supportsPersistent,
       serviceTiers,
       reasoning: Boolean(supportedThinkingLevels?.length),
       input: toInputModalities(model.input_modalities) ?? ["text"],
@@ -181,6 +189,7 @@ function enrichFromManifest(model: DiscoveredModel, manifest: Map<string, Discov
   return {
     ...model,
     serviceTiers: manifest.get(model.id)?.serviceTiers,
+    supportsPersistent: manifest.get(model.id)?.supportsPersistent,
     contextWindow,
     maxTokens: firstMaxTokensWithinContext(contextWindow, ...maxCandidates),
     supportedThinkingLevels: supported
@@ -204,7 +213,7 @@ async function discoverModels(relay: RelayConfig): Promise<DiscoveredModel[]> {
         model.contextWindow === undefined ||
         model.maxTokens === undefined ||
         model.maxTokens > model.contextWindow ||
-        (REASONING.test(model.id) && !model.supportedThinkingLevels?.includes("ultra"))),
+        (REASONING.test(model.id) && !model.supportedThinkingLevels?.includes("max"))),
   );
   if (!needsCodexMetadata) return models;
 

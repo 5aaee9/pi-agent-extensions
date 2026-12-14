@@ -45,7 +45,7 @@ async function assertAstra(client: RpcClient): Promise<void> {
     medium: null,
     high: "high",
     xhigh: null,
-    max: "ultra",
+    max: null,
   });
 }
 

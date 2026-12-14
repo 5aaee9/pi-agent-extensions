@@ -22,6 +22,7 @@ import {
   scaleModelCost,
   XAI_RESPONSES_API,
 } from "./model-metadata.ts";
+import { createPersistentMode } from "./persistent.ts";
 import { applyPromptReplacements } from "./prompt-replacements.ts";
 import {
   attachRegistrationClaim,
@@ -111,7 +112,6 @@ export default async function (pi: ExtensionAPI) {
   const generation = nextExtensionGeneration();
   const lifecycleController = new AbortController();
   let active = true;
-  let ultraEnabled = false;
   const isCurrent = () =>
     active && isExtensionGeneration(generation) && !lifecycleController.signal.aborted;
   // Offline suppresses every automatic request. /sub2api-refresh and model requests still go out.
@@ -188,6 +188,7 @@ export default async function (pi: ExtensionAPI) {
   const discoveredModelsByProvider = new Map<string, readonly DiscoveredModel[]>(
     providers.map(({ relay, models }) => [relay.provider, models]),
   );
+  const persistent = createPersistentMode(pi, discoveredModelsByProvider);
   const requestModes = createRequestModeState(discoveredModelsByProvider);
   const saveRequestModes = createRequestModeStore(configPath);
 
@@ -254,7 +255,6 @@ export default async function (pi: ExtensionAPI) {
           reasoning,
           api,
           model.supportedThinkingLevels,
-          ultraEnabled,
           builtin?.thinkingLevelMap,
         ),
         input: model.input ?? ["text", "image"],
@@ -321,7 +321,7 @@ export default async function (pi: ExtensionAPI) {
 
   const footer = createUsageFooter({
     getActiveModes: (model) => requestModes.active(model),
-    isUltraVisible: (model) => ultraEnabled && !isXaiModel(model),
+    persistent,
     canRefreshUsage: () => !offline && isCurrent(),
     refreshQuota: refreshRelayQuota,
     refreshBilling: async (relay) => {
@@ -334,7 +334,6 @@ export default async function (pi: ExtensionAPI) {
     },
   });
 
-  // xAI entries do not take part in ultra reasoning or request modes.
   const rejectXaiSelection = (ctx: ExtensionContext, command: string) => {
     if (!isXaiModel(ctx.model)) return false;
     ctx.ui.notify(
@@ -343,21 +342,6 @@ export default async function (pi: ExtensionAPI) {
     );
     return true;
   };
-
-  pi.registerCommand("toggle-ultra", {
-    description: "Toggle upstream ultra reasoning for max thinking requests",
-    handler: async (_args, ctx) => {
-      if (rejectXaiSelection(ctx, "toggle-ultra")) return;
-      ultraEnabled = !ultraEnabled;
-      for (const relay of relays) {
-        const models = discoveredModelsByProvider.get(relay.provider);
-        if (models) registerRelayProvider(relay, models);
-      }
-      pi.setThinkingLevel("max");
-      footer.requestRender();
-      ctx.ui.notify(ultraEnabled ? "Ultra reasoning enabled" : "Ultra reasoning disabled", "info");
-    },
-  });
 
   const toggleServiceTier = (
     ctx: ExtensionContext,
@@ -494,6 +478,7 @@ export default async function (pi: ExtensionAPI) {
       }
       if (!isCurrent()) return undefined;
       discoveredModelsByProvider.set(relay.provider, discovery.models);
+      persistent.refresh();
       registerRelayProvider(relay, discovery.models);
       footer.requestRender();
       refreshed.push(`${relay.provider} (${discovery.models.length})`);
@@ -570,6 +555,7 @@ export default async function (pi: ExtensionAPI) {
       if (serviceTier) payload = addServiceTier(payload, model, serviceTier) ?? payload;
       if (daybreak) payload = addDaybreakProgram(payload, model, daybreak) ?? payload;
       payload = applyPromptReplacements(payload, model) ?? payload;
+      payload = persistent.apply(payload, model) ?? payload;
     }
     // After replacements, so a rule still sees the original system role. This
     // renames that role on every Codex Responses model and does not write instructions.

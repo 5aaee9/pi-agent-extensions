@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionContext, ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
+import type { createPersistentMode } from "./persistent.ts";
 import { quotaByProvider, relaysByProvider } from "./types.ts";
 import type {
   BillingRefreshResult,
@@ -152,6 +153,7 @@ function renderFooterStats(
   footerData: ReadonlyFooterDataProvider,
   width: number,
   theme: FooterTheme,
+  persistent: boolean,
 ) {
   const totals = collectFooterUsage(ctx);
   const parts: string[] = [];
@@ -187,9 +189,12 @@ function renderFooterStats(
   const leftWidth = visibleWidth(left);
 
   const modelName = ctx.model?.id ?? "no-model";
-  const modelWithThinking = ctx.model?.reasoning
-    ? `${modelName} • ${ctx.thinkingLevel === "off" ? "thinking off" : ctx.thinkingLevel}`
-    : modelName;
+  const level = persistent
+    ? "[PERSISTENT]"
+    : ctx.thinkingLevel === "off"
+      ? "thinking off"
+      : ctx.thinkingLevel;
+  const modelWithThinking = ctx.model?.reasoning ? `${modelName} • ${level}` : modelName;
   let right = theme.fg("dim", modelWithThinking);
   if (footerData.getAvailableProviderCount() > 1 && ctx.model) {
     const withProvider = theme.fg("dim", `(${ctx.model.provider}) ${modelWithThinking}`);
@@ -211,7 +216,7 @@ export function renderUsageFooter(
   footerData: ReadonlyFooterDataProvider,
   theme: FooterTheme,
   usageLine: UsageFooterLine | undefined,
-  ultraEnabled: boolean,
+  persistent: boolean,
   fastEnabled: boolean,
   width: number,
   ultrafastEnabled = false,
@@ -225,7 +230,7 @@ export function renderUsageFooter(
 
   const lines = [
     theme.fg("dim", truncateToWidth(cwd, width, "...")),
-    renderFooterStats(ctx, footerData, width, theme),
+    renderFooterStats(ctx, footerData, width, theme, persistent),
   ];
   const statuses = footerData.getExtensionStatuses();
   if (statuses.size > 0) {
@@ -238,7 +243,7 @@ export function renderUsageFooter(
     }
   }
   if (usageLine) {
-    let text = ultraEnabled ? `${usageLine.text} [ULTRA ENABLED]` : usageLine.text;
+    let text = usageLine.text;
     if (ultrafastEnabled) text += " [ULTRAFAST]";
     else if (fastEnabled) text += " [FAST]";
     if (daybreakEnabled) text += " [DAYBREAK]";
@@ -249,7 +254,7 @@ export function renderUsageFooter(
 
 export function createUsageFooter(deps: {
   getActiveModes: (model: ExtensionContext["model"]) => RequestModes;
-  isUltraVisible: (model: ExtensionContext["model"]) => boolean;
+  persistent: ReturnType<typeof createPersistentMode>;
   canRefreshUsage: () => boolean;
   refreshQuota: (relay: RelayConfig) => Promise<QuotaRefreshResult>;
   refreshBilling: (relay: RelayConfig) => Promise<BillingRefreshResult>;
@@ -289,8 +294,10 @@ export function createUsageFooter(deps: {
         const render = () => tui.requestRender();
         requestRender = render;
         const unsubscribe = footerData.onBranchChange(render);
+        const stopListening = deps.persistent.listen(ctx, tui);
         return {
           dispose() {
+            stopListening?.();
             unsubscribe();
             if (requestRender === render) requestRender = undefined;
           },
@@ -302,7 +309,7 @@ export function createUsageFooter(deps: {
               footerData,
               theme,
               usageLine,
-              deps.isUltraVisible(ctx.model),
+              deps.persistent.active(ctx.model),
               modes.serviceTier === "fast",
               width,
               modes.serviceTier === "ultrafast",
