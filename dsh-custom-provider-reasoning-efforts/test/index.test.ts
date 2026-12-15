@@ -178,8 +178,11 @@ describe("the load-time pass on the real service graph", () => {
       expect(
         modelField(host.providers(), "magpie", "ollama-cloud/kimi-k3", "reasoningEfforts"),
       ).toEqual({ low: "low", high: "high" });
+      // The settings change can be visible before the load-time pass logs its result.
+      expect(host.logs.some((line) => line.startsWith("info reasoning-efforts: applied"))).toBe(
+        true,
+      );
     });
-    expect(host.logs.some((line) => line.startsWith("info reasoning-efforts: applied"))).toBe(true);
   });
 
   it("runs immediately when no readiness signal is provided", async () => {
