@@ -74,6 +74,38 @@ scenario(
   },
 );
 
+for (const highest of ["high", "off"]) {
+  scenario(
+    `a Codex model without max can enter Persistent from ${highest}`,
+    PACKAGE,
+    async ({ server, terminal, world }) => {
+      const slug = "relay-research";
+      const efforts = highest === "off" ? ["persistent"] : ["low", "high", "persistent"];
+      const relay = await startRelay(server, {
+        manifest: manifestOf([{ slug, supported_reasoning_levels: efforts }]),
+      });
+      world.writeAgentFile("sub2api.json", {
+        relay: { baseURL: relay.v1, token: "tok", api: CODEX },
+      });
+      const term = terminal(["--provider", "relay", "--model", slug, "--thinking", highest]);
+      await term.waitForText("relay · usage unavailable");
+      term.send(cycle);
+      await term.waitForText(`${slug} • [PERSISTENT]`);
+      term.send("research task\r");
+      await term.waitForText("pong");
+      const body = bodyOf(relay.turns()[0] ?? assert.fail());
+      assert.ok(isRecord(body["reasoning"]));
+      assert.equal(body["reasoning"]["effort"], "disabled");
+      assert.match(JSON.stringify(body["input"]), /<persistent_mode>/u);
+      term.send(cycle);
+      term.send("ordinary task\r");
+      await relay.waitFor("/v1/responses", 2);
+      const ordinary = bodyOf(relay.turns()[1] ?? assert.fail());
+      assert.doesNotMatch(JSON.stringify(ordinary["input"]), /persistent_mode/u);
+    },
+  );
+}
+
 scenario(
   "old caches containing ultra still select Astra and cycle normally without a Persistent grant",
   PACKAGE,

@@ -194,7 +194,8 @@ function renderFooterStats(
     : ctx.thinkingLevel === "off"
       ? "thinking off"
       : ctx.thinkingLevel;
-  const modelWithThinking = ctx.model?.reasoning ? `${modelName} • ${level}` : modelName;
+  const modelWithThinking =
+    persistent || ctx.model?.reasoning ? `${modelName} • ${level}` : modelName;
   let right = theme.fg("dim", modelWithThinking);
   if (footerData.getAvailableProviderCount() > 1 && ctx.model) {
     const withProvider = theme.fg("dim", `(${ctx.model.provider}) ${modelWithThinking}`);

@@ -1,3 +1,4 @@
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, isKeyRelease } from "@earendil-works/pi-tui";
@@ -56,10 +57,17 @@ export function createPersistentMode(
   function eligible(model: Model) {
     return (
       model?.api === "openai-codex-responses" &&
-      model.id === "gpt-6.3-astra" &&
       inventory
         .get(model.provider)
         ?.some((entry) => entry.id === model.id && entry.supportsPersistent) === true
+    );
+  }
+
+  function atPersistentEntry(model: Model) {
+    return (
+      model !== undefined &&
+      eligible(model) &&
+      pi.getThinkingLevel() === getSupportedThinkingLevels(model).at(-1)
     );
   }
 
@@ -67,8 +75,8 @@ export function createPersistentMode(
     return (
       enabled &&
       model?.provider === selected?.provider &&
-      eligible(model) &&
-      pi.getThinkingLevel() === "max"
+      model?.id === selected?.id &&
+      atPersistentEntry(model)
     );
   }
 
@@ -98,8 +106,7 @@ export function createPersistentMode(
         if (
           isKeyRelease(data) ||
           !getKeybindings().matches(data, "app.thinking.cycle") ||
-          pi.getThinkingLevel() !== "max" ||
-          !eligible(selected) ||
+          !atPersistentEntry(selected) ||
           tui.hasOverlay() ||
           !(tui.getFocusedComponent?.() instanceof CustomEditor)
         ) {

@@ -452,11 +452,13 @@ Pi's highest ordinary thinking level, `max`, sends the upstream `max` effort whe
 
 Every relay request adds `type: "string"` to tool parameters whose `enum` holds only strings and has no type, because Kimi rejects the whole request over such a parameter. The enum already limits the values, so the type changes nothing for other models. Enums of other types, including mixed ones, are sent as they are.
 
-## Persistent mode on GPT-6.3 Astra
+## Persistent mode
 
-Select `gpt-6.3-astra` on a Sub2API Codex Responses relay. In Pi's main editor, press `Shift+Tab` at `max` to enter **[PERSISTENT]**. Press it again to return to `low`. If you remapped `app.thinking.cycle`, use your configured key. The Sub2API footer shows the active mode. Pi's own thinking picker still shows `max` while Persistent is active. Changing the level or model, replacing the footer, or reloading clears the mode.
+Any Sub2API Codex Responses model that lists `persistent` under `supported_reasoning_levels` in the relay's Codex manifest can use this mode. Run `/sub2api-refresh` to update an older cache. Group policy can still cap or reject the effort.
 
-The relay's Codex manifest must list `persistent` under `supported_reasoning_levels`. Run `/sub2api-refresh` after upgrading to refresh an older cache. Group policy can still cap or reject the effort.
+In Pi's main editor, press `Shift+Tab` at the model's highest available thinking level to enter **[PERSISTENT]**. For models with `max`, the cycle stays `max` → **[PERSISTENT]** → `low`. Pi clamps `low` to an available level if needed. If you remapped `app.thinking.cycle`, use your configured key.
+
+The Sub2API footer shows the active mode. Pi's thinking picker stays at the underlying level. Changing the level or model, replacing the footer, or reloading clears the mode.
 
 Following [Codex's effort mapping](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/protocol/src/openai_models/reasoning_effort.rs), the extension sends `reasoning.effort: "disabled"` with Pi-specific developer guidance for sustained work and verification. Each new task gets a 24-hour UTC deadline, renewed on the next request after 12 hours. Tool calls share that budget. This can increase token use. The deadline guides the model and does not schedule work or restart a finished turn.
 
