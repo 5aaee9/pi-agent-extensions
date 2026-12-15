@@ -23,7 +23,7 @@ describe("settings.general.item in the live General tab", () => {
     expect(row.switchLabel).toBe(copy.switch);
     // The host renders its own Switch and really styles it: the primitive's CSS
     // module class and this package's injected sheet both reach the live DOM.
-    expect(row.switchClass).toMatch(/_switch_[0-9a-z]+_[0-9a-z]+/u);
+    expect(row.switchClass).toMatch(/_switch(?:\s|$)/u);
     expect(row.styleLength).toBeGreaterThan(0);
     await harness.closePages();
   }, 120_000);

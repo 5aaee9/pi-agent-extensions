@@ -43,13 +43,12 @@ export async function readRow(page: Page): Promise<RowSnapshot> {
   return JSON.parse(String(raw)) as RowSnapshot;
 }
 
-/** The host's primitives ship CSS-module class names such as `_switch_1ik0f_5`. */
+/** Match the local CSS module name independently of the generated hash. */
 export function hasPrimitiveToken(className: string, component: string): boolean {
-  const pattern = new RegExp(`^_${component}_[0-9a-z]+_[0-9a-z]+$`);
   return className
     .trim()
     .split(/\s+/)
-    .some((token) => pattern.test(token));
+    .some((token) => token.endsWith(`_${component}`));
 }
 
 const switchOf = (page: Page) => page.locator(`${ROW} [role=switch]`).first();

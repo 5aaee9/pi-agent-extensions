@@ -16,8 +16,9 @@ import {
   createToolResultMessage,
   createUserMessage,
 } from "@deepseek-ai/dsh-llm";
-import { SessionStore } from "@deepseek-ai/dsh-session";
-import type { Session } from "@deepseek-ai/dsh-session";
+import PersistedSessionDataService from "@deepseek-ai/dsh-session-data-persisted";
+import SessionStore from "@deepseek-ai/dsh-session-store";
+import { SessionId, type Session } from "@deepseek-ai/dsh-session";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { TokenMeter } from "@deepseek-ai/dsh-token-meter";
 import type { TokenMeasurement } from "@deepseek-ai/dsh-token-meter";
@@ -27,10 +28,21 @@ import { needsCompaction, selectCompactableRange } from "../compaction.ts";
 async function createSession(): Promise<{ ctx: Context; session: Session }> {
   const ctx = new Context();
   onTestFinished(() => ctx.fiber.dispose());
+  await ctx.plugin(PersistedSessionDataService).await();
   await ctx.plugin(SessionStore).await();
   await ctx.plugin(SessionProjectionRegistry).await();
   await ctx.plugin(TokenMeter).await();
-  return { ctx, session: ctx.sessions.create() };
+  return { ctx, session: await openSession(ctx, "main") };
+}
+
+async function openSession(ctx: Context, id: string): Promise<Session> {
+  const data = await ctx.sessionData.create(SessionId(id));
+  ctx.effect(() => () => data.close(), "close test session data");
+  const session = ctx.sessions.prepare(data, { mode: "create" });
+  await data.flush();
+  ctx.effect(() => ctx.sessions.enter(session), "detach test session");
+  ctx.sessions.announce(session);
+  return session;
 }
 
 function appendText(session: Session, text: string): void {
@@ -139,7 +151,7 @@ describe("surface range selection", () => {
     const pair = measure(ctx, session);
     expect(selectCompactableRange(session, pair, pair.totalTokens)).toBeUndefined();
 
-    const empty = ctx.sessions.create();
+    const empty = await openSession(ctx, "empty");
     expect(selectCompactableRange(empty, measure(ctx, empty), 100)).toBeUndefined();
   });
 
@@ -147,7 +159,7 @@ describe("surface range selection", () => {
     const { ctx, session } = await createSession();
     appendText(session, "a".repeat(40));
     appendText(session, "b".repeat(40));
-    const other = ctx.sessions.create();
+    const other = await openSession(ctx, "other");
     appendText(other, "c".repeat(40));
     const foreign = measure(ctx, other);
 

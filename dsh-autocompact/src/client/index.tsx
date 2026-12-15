@@ -36,7 +36,7 @@ import { AutocompactStatus } from "./status-dock.tsx";
  * `remote.settings` is declared because this page writes the bundle row's
  * `modelLimits` through that namespace: declaring it makes Cordis hold this
  * plugin until the namespace is mounted, and it is what authorizes the
- * namespace face. `remote.session` is read opportunistically for the model
+ * namespace face. `remote.models` is read opportunistically for the model
  * catalog, so it stays out of `inject` — the page works without it (manual
  * route entry).
  */

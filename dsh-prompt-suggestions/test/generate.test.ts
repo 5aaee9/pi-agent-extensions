@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type { LlmResolvedModelInfo } from "@deepseek-ai/dsh-llm";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
 
 import {
   generateSuggestion,
@@ -9,7 +9,15 @@ import {
   resolveSuggestionRoute,
 } from "../src/host/generate.ts";
 import { SUGGESTION_INSTRUCTIONS, SUGGESTION_TIMEOUT_MS } from "../src/host/constants.ts";
-import { createLlmPlane, LOCAL_KEY, MODEL, PLAIN_MODEL, PROVIDER, until } from "./host-plane.ts";
+import {
+  addRequestHeader,
+  createLlmPlane,
+  LOCAL_KEY,
+  MODEL,
+  PLAIN_MODEL,
+  PROVIDER,
+  until,
+} from "./host-plane.ts";
 import { replyText, type Responder } from "./model-server.ts";
 
 const route = { provider: PROVIDER, model: MODEL, reasoningEffort: ReasoningEffortId("low") };
@@ -87,7 +95,10 @@ describe("suggestion request through the real adapter and a local endpoint", () 
     expect(messages).toHaveLength(2);
     expect(["system", "developer"]).toContain(messages[0]?.role);
     expect(messages[0]?.content).toBe(SUGGESTION_INSTRUCTIONS);
-    expect(messages[1]).toEqual({ role: "user", content: "recent conversation" });
+    expect(messages[1]).toEqual({
+      role: "user",
+      content: [{ type: "text", text: "recent conversation" }],
+    });
   });
 
   it("assembles deltas and ignores reasoning", async () => {
@@ -173,53 +184,35 @@ describe("suggestion request through the real adapter and a local endpoint", () 
 });
 
 describe("conversation route resolution", () => {
-  function sessionWithRoute(provider = PROVIDER, model = MODEL): Session {
-    const session = Session.create(SessionId("route-test"));
-    session.append("request/header", {
-      reason: "initial",
-      header: { config: { provider, model } },
-    });
-    return session;
-  }
-
   it("leaves the adapter default for a model that advertises no reasoning", async () => {
-    const { ctx } = await createLlmPlane();
+    const { ctx, session } = await createLlmPlane();
+    addRequestHeader(session, PROVIDER, PLAIN_MODEL);
     await expect(
-      resolveSuggestionRoute(
-        ctx.llm,
-        sessionWithRoute(PROVIDER, PLAIN_MODEL),
-        new AbortController().signal,
-      ),
+      resolveSuggestionRoute(ctx.llm, session, new AbortController().signal),
     ).resolves.toEqual({ provider: PROVIDER, model: PLAIN_MODEL, reasoningEffort: undefined });
   });
 
   it("keeps the working route when the real capability lookup fails", async () => {
-    const { ctx } = await createLlmPlane();
+    const { ctx, session } = await createLlmPlane();
+    addRequestHeader(session, "vendor", "big");
     // No adapter serves "vendor", so the real catalog lookup throws; the route
     // must still be used with the adapter's own reasoning default.
     await expect(
-      resolveSuggestionRoute(
-        ctx.llm,
-        sessionWithRoute("vendor", "big"),
-        new AbortController().signal,
-      ),
+      resolveSuggestionRoute(ctx.llm, session, new AbortController().signal),
     ).resolves.toEqual({ provider: "vendor", model: "big" });
   });
 
   it("stays off before any request header and obeys cancellation", async () => {
-    const { ctx, calls } = await createLlmPlane();
+    const { ctx, calls, session } = await createLlmPlane();
     await expect(
-      resolveSuggestionRoute(
-        ctx.llm,
-        Session.create(SessionId("no-header")),
-        new AbortController().signal,
-      ),
+      resolveSuggestionRoute(ctx.llm, session, new AbortController().signal),
     ).resolves.toBeUndefined();
+    addRequestHeader(session);
     const controller = new AbortController();
     controller.abort(new Error("turn changed"));
-    await expect(
-      resolveSuggestionRoute(ctx.llm, sessionWithRoute(), controller.signal),
-    ).rejects.toThrow("turn changed");
+    await expect(resolveSuggestionRoute(ctx.llm, session, controller.signal)).rejects.toThrow(
+      "turn changed",
+    );
     expect(calls).toHaveLength(0);
   });
 });

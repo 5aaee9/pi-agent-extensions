@@ -19,14 +19,9 @@ dsh plugin --profile web add ./dsh-autocompact
 Build output is Git-ignored. Local `link:` installs read that output directly;
 `npm pack` builds it automatically before creating a published package.
 
-It is built and tested against dsh `0.2.2-alpha.2` and declares that range as
-`engines.dsh` (`>=0.2.0-rc.2 <0.3.0-0`), which the plugin market reads before it
-installs: on a harness outside it the market refuses the install instead of
-installing something that breaks. That range includes `0.2.1-rc.2`. Preset
-backends are resolved with `agentPresets.serviceFor`, which both registry
-versions provide; `0.2.1-rc.2` no longer exports `serviceForAgent`, and importing
-that name prevents the plugin from activating. Node `22.19.0` or newer is
-required as well.
+This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.2`.
+The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
+`@indexyz/dsh-autocompact@0.2.2`.
 
 ```text
 /autocompact 300k    # 300,000 tokens, current session/model only
@@ -78,7 +73,7 @@ The client half reaches that namespace as its own Cordis service
 (`remote.settings`, declared in `inject`) rather than as a property of the
 `remote` service: Cordis resolves a nested service only for a context that
 declares it, and reading it otherwise throws. The model catalog is read
-opportunistically from `remote.session`, so a deployment without it still gets
+opportunistically from `remote.models`, so a deployment without it still gets
 the manual route field. The section also carries its own error boundary, so a
 crash shows its message and stack in place instead of leaving an empty page.
 
@@ -181,7 +176,7 @@ event time:
 
 1. `ctx.get("agentPresets")?.serviceFor(agent, "compaction")` — the
    preset-mounted instance. This is `AgentPresetRegistry#serviceFor` from
-   `@deepseek-ai/dsh-agent-preset-registry` (dsh 0.2.0-rc.2 and 0.2.1-rc.2).
+   `@deepseek-ai/dsh-agent-preset-registry`.
 2. `ctx.get("compaction")` — the Host-plane instance, for compositions such as
    the headless, ACP, and SDK bundles that mount it there.
 
@@ -219,8 +214,7 @@ configuration. The Settings page above writes `modelLimits`, `defaultLimit`, and
 ## Behavior and limitations
 
 - The mounted backend must support explicit region compaction
-  (`compactRegion` on the backend, shipped by `dsh-compaction` 0.2.0-rc.2 and
-  newer). Otherwise the command reports the missing capability and the hook is
+  (`compactRegion` on the backend). Otherwise the command reports the missing capability and the hook is
   inert.
 - A backend that publishes `config.auto === false` disables automatic compaction;
   the plugin respects that and refuses to set a threshold.
@@ -265,7 +259,7 @@ workspace formatter and linter skip it).
 | ------------------------------------- | ------------------------------------------------------------------------ |
 | `index.tsx`                           | `inject` + `apply`: the registration the loader materializes             |
 | `contracts.ts`                        | the Host, locale, slot, and Remote-namespace shapes this half depends on |
-| `services.ts`                         | access to those services (`remote.settings`, `remote.session`)           |
+| `services.ts`                         | access to those services (`remote.settings`, `remote.models`)            |
 | `state.ts`                            | the page's state shapes and the pure derivations over them               |
 | `limits.ts`                           | the `300k` threshold grammar and count formatting                        |
 | `dictionary.ts`, `styles.ts`          | this half's localized strings and section styles                         |

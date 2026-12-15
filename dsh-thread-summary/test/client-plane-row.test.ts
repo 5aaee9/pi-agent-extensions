@@ -52,9 +52,7 @@ describe("thread summary row in the running web app", { timeout: TEST_TIMEOUT },
     // The host's own CSS module must actually style the element: the class token
     // appears in an injected sheet, and the computed values come from it.
     const proof: unknown = await page.evaluate((className: string) => {
-      const token = className
-        .split(/\s+/)
-        .find((name) => /^_primary_[0-9a-z]+_[0-9a-z]+$/.test(name));
+      const token = className.split(/\s+/).find((name) => name.endsWith("_primary"));
       let rules = 0;
       for (const sheet of Array.from(document.styleSheets)) {
         let entries: CSSRuleList | undefined;

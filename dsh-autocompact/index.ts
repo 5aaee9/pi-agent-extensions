@@ -19,12 +19,15 @@
  * @module @indexyz/dsh-autocompact
  */
 import z from "@deepseek-ai/schemastery";
-import { CommandDefinitionId } from "@deepseek-ai/dsh-commands/brand";
+import {
+  CommandDefinitionId,
+  type CommandInvocation,
+  type CommandResult,
+} from "@deepseek-ai/dsh-commands";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { AgentPresetRegistry } from "@deepseek-ai/dsh-agent-preset-registry";
 import type { CompactionEngine } from "@deepseek-ai/dsh-compaction";
-import type { CommandInvocation, CommandResult } from "@deepseek-ai/dsh-commands";
 import type { Session } from "@deepseek-ai/dsh-session";
 import { needsCompaction, selectCompactableRange } from "./compaction.ts";
 import {
@@ -146,12 +149,8 @@ export function targetOf(agent: Agent): Target | undefined {
  * Resolve the compaction backend serving one Agent.
  *
  * A preset-mounted backend is isolated to that Agent's preset realm, so the
- * Agent's own identity is the only key that reaches it. Both dsh 0.2.0-rc.2 and
- * 0.2.1-rc.2 expose that lookup as {@link AgentPresetRegistry.serviceFor} on the
- * `agentPresets` service. The 0.2.1 line dropped the free `serviceForAgent`
- * export; a static import of the missing name fails module evaluation and the
- * plugin never activates. Compositions that mount a backend on the Host plane
- * are served by the direct lookup instead.
+ * Agent's own identity is the key for {@link AgentPresetRegistry.serviceFor}.
+ * Compositions that mount a backend on the Host plane use the direct lookup.
  *
  * @param ctx - this plugin's Host-plane context.
  * @param agent - the Agent whose backend is requested.
@@ -314,7 +313,7 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
       if (!supportsRegions(backend)) {
         return {
           kind: "error",
-          text: "Autocompact requires a compaction backend that supports compactRegion (dsh-compaction 0.2.0-rc.2 or newer)",
+          text: "Autocompact requires a compaction backend that supports compactRegion",
         };
       }
       const nativeOff = !nativeAutoEnabled(backend);

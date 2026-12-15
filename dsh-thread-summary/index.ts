@@ -3,6 +3,8 @@ import type { Context } from "@deepseek-ai/cordis";
 import { BlockAssembler, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { normalizeSessionTitle, SessionTitleProviderId } from "@deepseek-ai/dsh-session-title";
 import type { SessionTitleProvider } from "@deepseek-ai/dsh-session-title";
+// Registers the session-title request purpose in dsh-llm.
+import type {} from "@deepseek-ai/dsh-session-title-llm";
 import { deadline } from "@deepseek-ai/dsh-timeout";
 import type { ContextFormed } from "@deepseek-ai/dsh-llm";
 

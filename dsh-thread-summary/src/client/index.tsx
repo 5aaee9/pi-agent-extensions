@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Button, Menu, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 import { summaryStyles } from "./styles.ts";
 
-export const inject = ["slots", "locale", "remote.settings", "remote.session"] as const;
+export const inject = ["slots", "locale", "remote.settings", "remote.models"] as const;
 const NS = "thread-summary";
 const DICT = {
   en: {
@@ -73,8 +73,8 @@ type ModelCatalog = {
   default?: { provider: string; model: string };
   groups: ModelGroup[];
 };
-type SessionFace = {
-  modelCatalog(): Promise<RemoteResult<ModelCatalog>>;
+type ModelsFace = {
+  catalog(): Promise<RemoteResult<ModelCatalog>>;
 };
 type ClientContext = {
   get<T = unknown>(service: string): T | undefined;
@@ -104,10 +104,10 @@ function settingsFace(): SettingsFace | undefined {
   }
 }
 
-function sessionFace(): SessionFace | undefined {
+function modelsFace(): ModelsFace | undefined {
   try {
-    const face = pluginCtx?.get<SessionFace>("remote.session");
-    return typeof face?.modelCatalog === "function" ? face : undefined;
+    const face = pluginCtx?.get<ModelsFace>("remote.models");
+    return typeof face?.catalog === "function" ? face : undefined;
   } catch {
     return undefined;
   }
@@ -236,7 +236,7 @@ export function SummaryItem(): JSX.Element {
         if (!face) throw new Error(t("failed"));
         const [settings, catalog] = await Promise.allSettled([
           face.describe(),
-          sessionFace()?.modelCatalog() ?? Promise.reject(new Error(t("unavailable"))),
+          modelsFace()?.catalog() ?? Promise.reject(new Error(t("unavailable"))),
         ]);
         if (disposed) return;
         if (settings.status === "rejected") throw settings.reason;

@@ -43,17 +43,21 @@
     "prepack": "npm run check"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.0.6-alpha.1",
-    "@deepseek-ai/dsh": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-agent": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-llm": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-session": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-session-projection": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-session-title": "0.2.2-alpha.2",
-    "@deepseek-ai/dsh-timeout": "0.2.2-alpha.2",
-    "@deepseek-ai/schemastery": "3.18.6-alpha.1",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-title": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-title-llm": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-timeout": "0.3.0-rc.2",
+    "@deepseek-ai/schemastery": "3.20.0",
     "@types/node": "^24.0.0",
     "@types/react": "^18.3.31",
     "playwright": "1.64.1",
@@ -69,6 +73,7 @@
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-session-title": "*",
+    "@deepseek-ai/dsh-session-title-llm": "*",
     "@deepseek-ai/dsh-timeout": "*",
     "@deepseek-ai/schemastery": "*"
   },
@@ -76,7 +81,7 @@
     "smoke": "test/smoke-release.ts"
   },
   "engines": {
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0",
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0",
     "node": ">=22.19.0"
   },
   "dsh": {

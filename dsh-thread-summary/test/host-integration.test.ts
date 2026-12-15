@@ -2,7 +2,9 @@ import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { Context } from "@deepseek-ai/cordis";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
-import { Session, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId, type Session } from "@deepseek-ai/dsh-session";
+import PersistedSessionDataService from "@deepseek-ai/dsh-session-data-persisted";
+import SessionStore, { Session as StoredSession } from "@deepseek-ai/dsh-session-store";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SessionTitleService } from "@deepseek-ai/dsh-session-title";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -20,6 +22,7 @@ import { streamText } from "./model-server.ts";
 async function createHost(config = { enabled: true, model: LOCAL_MODEL }) {
   const ctx = new Context();
   onTestFinished(() => ctx.fiber.dispose());
+  await ctx.plugin(PersistedSessionDataService).await();
   await ctx.plugin(SessionStore).await();
   await ctx.plugin(SessionProjectionRegistry).await();
   await ctx.plugin(AgentRegistry).await();
@@ -32,7 +35,13 @@ async function createHost(config = { enabled: true, model: LOCAL_MODEL }) {
     .await();
   const { server, calls } = await mountLlmPlane(ctx);
   const fiber = await ctx.plugin({ apply, inject: [...inject] }, config).await();
-  return { ctx, calls, server, fiber, session: ctx.sessions.create() };
+  const data = await ctx.sessionData.create(SessionId("summary-test"));
+  ctx.effect(() => () => data.close(), "close test session data");
+  const session = ctx.sessions.prepare(data, { mode: "create" });
+  await data.flush();
+  ctx.effect(() => ctx.sessions.enter(session), "detach test session");
+  ctx.sessions.announce(session);
+  return { ctx, calls, server, fiber, session };
 }
 
 /** Wait until `condition` holds, letting real I/O run between checks. */
@@ -118,7 +127,9 @@ describe("thread summary with Harness services", () => {
     expect(titleEvents(session)).toHaveLength(2);
     expect(ctx.sessionTitle.get(session)).toEqual(accepted);
 
-    const replay = Session.create(session.id, session.snapshotEvents(), session.header);
+    const data = await ctx.sessionData.create(session.header, { seed: session.snapshotEvents() });
+    ctx.effect(() => () => data.close(), "close replay data");
+    const replay = StoredSession.fromData(data, { mode: "restore" });
     expect(ctx.sessionTitle.get(replay)).toEqual(accepted);
     expect(ctx.sessionProjections.snapshot(replay).values.title).toBe("Fix login redirects");
   });

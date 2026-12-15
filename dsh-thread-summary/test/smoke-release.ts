@@ -147,8 +147,8 @@ async function checkRenderedClient(installed: string): Promise<void> {
       "row description from the registered locale",
     );
     assert.ok(row.styleLength > 0, "the row must ship its own styles");
-    assert.match(row.switchClass, /_switch_[0-9a-z]+_[0-9a-z]+/, "host Switch primitive");
-    assert.match(row.saveClass, /_button_[0-9a-z]+_[0-9a-z]+/, "host Button primitive");
+    assert.match(row.switchClass, /_switch(?:\s|$)/, "host Switch primitive");
+    assert.match(row.saveClass, /_button(?:\s|$)/, "host Button primitive");
     assert.equal(row.switchChecked, "true", "a freshly installed package starts enabled");
     assert.deepEqual(
       row.triggers,

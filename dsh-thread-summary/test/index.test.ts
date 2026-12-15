@@ -1,6 +1,5 @@
 import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
-import { Session, SessionId, SessionSeq } from "@deepseek-ai/dsh-session";
-import type { SessionTitleProviderRequest } from "@deepseek-ai/dsh-session-title";
+import { SessionSeq } from "@deepseek-ai/dsh-session";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildSummaryPrompt,
@@ -30,17 +29,6 @@ import { MODEL_API_KEY, streamText } from "./model-server.ts";
  * request's signal surfaces as the signal's reason before any finish chunk).
  */
 
-function request(
-  text = "Fix login",
-  signal = new AbortController().signal,
-): SessionTitleProviderRequest {
-  return {
-    session: Session.create(SessionId("summary-test")),
-    messages: [{ seq: SessionSeq(7), text }],
-    signal,
-  };
-}
-
 function promptOf(options: GenerateOptions): string {
   return options.messages
     .flatMap((message) => message.content)
@@ -67,7 +55,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("thread summary provider", () => {
   it("uses the configured auxiliary route and only the first source message on refresh", async () => {
-    const { ctx, server, calls } = await createLlmPlane();
+    const { ctx, server, calls, request } = await createLlmPlane();
     server.enqueue(streamText([' "Fix login" ']));
     const provider = createTitleProvider(ctx.llm, config);
     const input = request();
@@ -114,7 +102,7 @@ describe("thread summary provider", () => {
   it.each(["x", "漢", "🚀", '"\\\n\u0000'])(
     "bounds actual requests for %j without corrupting JSON or Unicode",
     async (unit) => {
-      const { ctx, server, calls } = await createLlmPlane();
+      const { ctx, server, calls, request } = await createLlmPlane();
       server.enqueue(streamText(["Bounded title"]));
       await createTitleProvider(ctx.llm, config).generate(request(unit.repeat(200_000)));
       const options = calls[0]!;
@@ -131,7 +119,7 @@ describe("thread summary provider", () => {
   );
 
   it("reads volatile settings for each call", async () => {
-    const { ctx, server, calls } = await createLlmPlane();
+    const { ctx, server, calls, request } = await createLlmPlane();
     let model = LOCAL_MODEL;
     let enabled = true;
     const provider = createTitleProvider(ctx.llm, {
@@ -153,7 +141,7 @@ describe("thread summary provider", () => {
   it.each(["", "bad", "provider/", "/model"])(
     "rejects missing or malformed route %j before calling the model",
     async (model) => {
-      const { ctx, server, calls } = await createLlmPlane();
+      const { ctx, server, calls, request } = await createLlmPlane();
       await expect(createTitleProvider(ctx.llm, { model }).generate(request())).rejects.toThrow(
         "not configured",
       );
@@ -163,7 +151,7 @@ describe("thread summary provider", () => {
   );
 
   it("rejects empty input and already-cancelled requests before starting a stream", async () => {
-    const { ctx, server, calls } = await createLlmPlane();
+    const { ctx, server, calls, request } = await createLlmPlane();
     const provider = createTitleProvider(ctx.llm, config);
     await expect(provider.generate(request("  "))).rejects.toThrow("no user input");
     await expect(provider.generate({ ...request(), messages: [] })).rejects.toThrow(
@@ -179,7 +167,7 @@ describe("thread summary provider", () => {
   });
 
   it("assembles completed text blocks without duplicating deltas or exposing reasoning", async () => {
-    const { ctx, server } = await createLlmPlane();
+    const { ctx, server, request } = await createLlmPlane();
     server.enqueue((reply) => {
       reply.send({ reasoning_content: "private reasoning" });
       reply.send({ content: "Fix " });
@@ -206,7 +194,7 @@ describe("thread summary provider", () => {
       },
     ],
   ] as const)("rejects %s even if some title text exists", async (kind, finishReason, delta) => {
-    const { ctx, server } = await createLlmPlane();
+    const { ctx, server, request } = await createLlmPlane();
     server.enqueue((reply) => {
       reply.send(delta);
       reply.send({}, finishReason);
@@ -216,7 +204,7 @@ describe("thread summary provider", () => {
   });
 
   it("rejects a stream without a finish reason and reasoning-only output", async () => {
-    const { ctx, server } = await createLlmPlane();
+    const { ctx, server, request } = await createLlmPlane();
     const provider = createTitleProvider(ctx.llm, config);
     server.enqueue((reply) => {
       reply.send({ content: "incomplete" });
@@ -234,7 +222,7 @@ describe("thread summary provider", () => {
   });
 
   it("aborts a stalled endpoint at the deadline and closes its connection", async () => {
-    const { ctx, server, calls } = await createLlmPlane();
+    const { ctx, server, calls, request } = await createLlmPlane();
     let stalled = (): void => {};
     const reachedStall = new Promise<void>((resolve) => {
       stalled = resolve;
@@ -263,7 +251,7 @@ describe("thread summary provider", () => {
   });
 
   it("propagates cancellation and ignores a late successful stream", async () => {
-    const { ctx, server } = await createLlmPlane();
+    const { ctx, server, request } = await createLlmPlane();
     const controller = new AbortController();
     server.enqueue((reply) => {
       reply.send({ content: "Late title" });
@@ -295,9 +283,9 @@ describe("thread summary provider", () => {
       reply.status(503, { error: { message: "offline" } });
     });
     vi.useFakeTimers(fakeClock);
-    await expect(createTitleProvider(plane.ctx.llm, config).generate(request())).rejects.toThrow(
-      "offline",
-    );
+    await expect(
+      createTitleProvider(plane.ctx.llm, config).generate(plane.request()),
+    ).rejects.toThrow("offline");
     await expectReleasedDeadline(plane);
   });
 });

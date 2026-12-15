@@ -479,7 +479,7 @@ export async function createHost(options: HostOptions = {}): Promise<Host> {
     startedBundles: [],
     cwd: process.cwd(),
     home,
-    overlays: [],
+    overlayPaths: [],
     telemetryDisabledEnv: undefined,
   };
 

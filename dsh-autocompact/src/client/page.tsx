@@ -15,7 +15,7 @@ import { publishView } from "./config-store.ts";
 import type { CatalogGroup, NamespaceView, SettingsOp, Translate } from "./contracts.ts";
 import { NS } from "./contracts.ts";
 import { messageOf, parseLimit } from "./limits.ts";
-import { pickNamespace, settingsFace, sessionFace } from "./services.ts";
+import { modelsFace, pickNamespace, settingsFace } from "./services.ts";
 import {
   addKeyOf,
   defaultChanged,
@@ -105,12 +105,12 @@ export function AutocompactPage(props: { readonly t: Translate }): React.ReactEl
   }, [load]);
 
   React.useEffect(() => {
-    const session = sessionFace();
-    if (session === undefined) return;
+    const models = modelsFace();
+    if (models === undefined) return;
     let cancelled = false;
     void (async () => {
       try {
-        const response = await session.modelCatalog();
+        const response = await models.catalog();
         if (!cancelled && response.ok) setCatalog(response.value);
       } catch {
         // The manual route field below stays available.

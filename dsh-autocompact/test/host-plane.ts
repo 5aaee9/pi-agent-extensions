@@ -41,7 +41,8 @@ import { CompactionEngine } from "@deepseek-ai/dsh-compaction";
 import type { CompactionResult } from "@deepseek-ai/dsh-compaction";
 import { LlmAdapter, LlmRuntime, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from "@deepseek-ai/dsh-llm";
-import { SessionStore } from "@deepseek-ai/dsh-session";
+import PersistedSessionDataService from "@deepseek-ai/dsh-session-data-persisted";
+import SessionStore from "@deepseek-ai/dsh-session-store";
 import type { Session, SessionSeq } from "@deepseek-ai/dsh-session";
 import { SessionId } from "@deepseek-ai/dsh-session/types";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
@@ -209,6 +210,7 @@ export async function mountRuntime(
   // Any mount below may throw (a host contract change, an invalid row); the
   // half-built graph is disposed before the failure propagates.
   try {
+    await ctx.plugin(PersistedSessionDataService).await();
     await ctx.plugin(SessionStore).await();
     await ctx.plugin(SessionProjectionRegistry).await();
     await ctx.plugin(TokenMeter).await();

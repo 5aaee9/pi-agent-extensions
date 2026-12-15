@@ -7,8 +7,8 @@
 import type {
   ClientContext,
   LayoutFace,
+  ModelsNamespace,
   NamespaceView,
-  SessionNamespace,
   SettingsDescribe,
   SettingsNamespace,
   SlotsFace,
@@ -53,10 +53,10 @@ export function settingsFace(): SettingsNamespace | undefined {
   return typeof face?.describe === "function" ? face : undefined;
 }
 
-/** The `session` Remote namespace face, or `undefined` while it is not mounted. */
-export function sessionFace(): SessionNamespace | undefined {
-  const face = clientService<SessionNamespace>("remote.session");
-  return typeof face?.modelCatalog === "function" ? face : undefined;
+/** The optional model catalog service. Manual route entry works without it. */
+export function modelsFace(): ModelsNamespace | undefined {
+  const face = clientService<ModelsNamespace>("remote.models");
+  return typeof face?.catalog === "function" ? face : undefined;
 }
 
 /**

@@ -20,9 +20,12 @@
  */
 
 import z from "@deepseek-ai/schemastery";
-import { CommandDefinitionId } from "@deepseek-ai/dsh-commands/brand";
+import {
+  CommandDefinitionId,
+  type CommandInvocation,
+  type CommandResult,
+} from "@deepseek-ai/dsh-commands";
 import type { Context } from "@deepseek-ai/cordis";
-import type { CommandInvocation, CommandResult } from "@deepseek-ai/dsh-commands";
 import type { SettingsDescriptor } from "@deepseek-ai/dsh-settings";
 
 import type { ProviderDescriptor, SettingsSeam } from "./apply.ts";

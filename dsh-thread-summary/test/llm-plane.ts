@@ -10,6 +10,10 @@ import { Context } from "@deepseek-ai/cordis";
 import { LlmRuntime } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import * as PiAi from "@deepseek-ai/dsh-llm-pi-ai";
+import { SessionId, SessionSeq } from "@deepseek-ai/dsh-session";
+import PersistedSessionDataService from "@deepseek-ai/dsh-session-data-persisted";
+import { Session } from "@deepseek-ai/dsh-session-store";
+import type { SessionTitleProviderRequest } from "@deepseek-ai/dsh-session-title";
 import { onTestFinished, vi } from "vitest";
 import {
   localProviders,
@@ -43,9 +47,21 @@ export async function mountLlmPlane(ctx: Context): Promise<LlmPlane> {
   return { ctx, server, calls };
 }
 
-/** A fresh root context carrying only the LLM plane. */
-export async function createLlmPlane(): Promise<LlmPlane> {
+/** Give provider calls a real detached session without automatic title scheduling. */
+export async function createLlmPlane() {
   const ctx = new Context();
   onTestFinished(() => ctx.fiber.dispose());
-  return mountLlmPlane(ctx);
+  await ctx.plugin(PersistedSessionDataService).await();
+  const data = await ctx.sessionData.create(SessionId("summary-test"));
+  ctx.effect(() => () => data.close(), "close test session data");
+  const session = Session.fromData(data, { mode: "create" });
+  return {
+    ...(await mountLlmPlane(ctx)),
+    request(
+      text = "Fix login",
+      signal = new AbortController().signal,
+    ): SessionTitleProviderRequest {
+      return { session, messages: [{ seq: SessionSeq(7), text }], signal };
+    },
+  };
 }

@@ -213,7 +213,7 @@ async function checkRenderedClient(installed: string): Promise<void> {
     assert.equal(row.description, copy.description, "row description from the registered locale");
     assert.equal(row.hint, copy.hint, "the row shows its enabled hint");
     assert.ok(row.styleLength > 0, "the row must ship its own styles");
-    assert.match(row.switchClass, /_switch_[0-9a-z]+_[0-9a-z]+/u, "host Switch primitive");
+    assert.match(row.switchClass, /_switch(?:\s|$)/u, "host Switch primitive");
     assert.equal(row.switchChecked, "true", "a freshly installed package starts enabled");
 
     // The row writes through the host's real settings service, and a second page

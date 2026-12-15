@@ -31,8 +31,9 @@ import LocalCredentialProvider from "@deepseek-ai/dsh-credentials-local";
 import { createAssistantMessage, createUserMessage, LlmRuntime } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import * as PiAi from "@deepseek-ai/dsh-llm-pi-ai";
-import { SessionStore } from "@deepseek-ai/dsh-session";
-import type { Session } from "@deepseek-ai/dsh-session";
+import PersistedSessionDataService from "@deepseek-ai/dsh-session-data-persisted";
+import SessionStore from "@deepseek-ai/dsh-session-store";
+import { SessionId, type Session } from "@deepseek-ai/dsh-session";
 import { onTestFinished, vi } from "vitest";
 
 import { apply, Config, inject } from "../index.ts";
@@ -138,6 +139,7 @@ async function mountBase(responder: Responder | undefined): Promise<BasePlane> {
       watch: false,
     })
     .await();
+  await ctx.plugin(PersistedSessionDataService).await();
   await ctx.plugin(SessionStore).await();
   await ctx.plugin(LlmRuntime).await();
   // The adapter's schema validates the plain table into its live `providers` field.
@@ -166,7 +168,7 @@ export async function createHostPlane(
   await plugin.await();
   const handler = ctx.connection.createSharedFetchHandler("/api");
   const peer = ctx.connection.createPeer({ principal: { kind: "owner" } });
-  const session = ctx.sessions.create();
+  const session = await openSession(ctx);
   const dispatch = (request: Request): Promise<Response> => handler.fetch(request, peer);
   return {
     ctx,
@@ -304,8 +306,19 @@ async function querySuggestion(
   return body.result.value;
 }
 
+async function openSession(ctx: Context): Promise<Session> {
+  const data = await ctx.sessionData.create(SessionId("suggestion-test"));
+  ctx.effect(() => () => data.close(), "close test session data");
+  const session = ctx.sessions.prepare(data, { mode: "create" });
+  await data.flush();
+  ctx.effect(() => ctx.sessions.enter(session), "detach test session");
+  ctx.sessions.announce(session);
+  return session;
+}
+
 /** A real pinned LLM service with the real adapter over a local endpoint. */
 interface LlmPlane {
+  readonly session: Session;
   readonly ctx: Context;
   readonly calls: GenerateOptions[];
   readonly server: ModelServer;
@@ -318,7 +331,8 @@ interface LlmPlane {
  * @returns the mounted plane; disposed after the test.
  */
 export async function createLlmPlane(responder?: Responder): Promise<LlmPlane> {
-  return await mountBase(responder);
+  const plane = await mountBase(responder);
+  return { ...plane, session: await openSession(plane.ctx) };
 }
 
 /** A real engine over the real session service, without the plugin's route wiring. */
@@ -339,6 +353,6 @@ export async function createEnginePlane(
 ): Promise<EnginePlane> {
   const { ctx } = await mountBase(undefined);
   const engine = new SuggestionEngine(ctx, config);
-  const session = ctx.sessions.create();
+  const session = await openSession(ctx);
   return { ctx, engine, session };
 }

@@ -190,7 +190,7 @@ export interface LayoutFace {
   selectPanel(panelId: string): void;
 }
 
-/** The `session` Remote namespace face, read only for the model picker. */
-export interface SessionNamespace {
-  modelCatalog(): Promise<RemoteResult<{ readonly groups?: readonly CatalogGroup[] }>>;
+/** The `models` Remote namespace face, read only for the model picker. */
+export interface ModelsNamespace {
+  catalog(): Promise<RemoteResult<{ readonly groups?: readonly CatalogGroup[] }>>;
 }
