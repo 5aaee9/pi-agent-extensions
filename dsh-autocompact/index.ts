@@ -28,7 +28,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { AgentPresetRegistry } from "@deepseek-ai/dsh-agent-preset-registry";
 import type { CompactionEngine } from "@deepseek-ai/dsh-compaction";
-import type { Session } from "@deepseek-ai/dsh-session";
+import type { Session, SessionSeq } from "@deepseek-ai/dsh-session";
 import { needsCompaction, selectCompactableRange } from "./compaction.ts";
 import {
   defaultLimits,
@@ -115,9 +115,16 @@ function liveValue<T>(field: T | VolatileField<T> | undefined, fallback: T): T {
   return field as T;
 }
 
+interface BlockedPressure {
+  readonly key: string;
+  readonly limit: number;
+  readonly nodes: readonly SessionSeq[];
+}
+
 interface SessionState {
   readonly overrides: Map<string, number | null>;
   readonly warned: Set<string>;
+  blocked?: BlockedPressure;
 }
 
 interface RouteInfo {
@@ -204,6 +211,23 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
     return state;
   };
 
+  const sameSurface = (left: readonly SessionSeq[], right: readonly SessionSeq[]): boolean =>
+    left.length === right.length && left.every((seq, index) => seq === right[index]);
+
+  const pressureBlocked = (session: Session, key: string, limit: number): boolean => {
+    const blocked = stateOf(session).blocked;
+    return (
+      blocked !== undefined &&
+      blocked.key === key &&
+      blocked.limit === limit &&
+      sameSurface(blocked.nodes, session.surface.nodes)
+    );
+  };
+
+  const blockPressure = (session: Session, key: string, limit: number): void => {
+    stateOf(session).blocked = { key, limit, nodes: [...session.surface.nodes] };
+  };
+
   const warnOnce = (session: Session, message: string): void => {
     const { warned } = stateOf(session);
     if (warned.has(message)) return;
@@ -256,10 +280,10 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
       key,
       defaultLimitNow(),
     );
-    if (limit === undefined) return;
+    if (limit === undefined || pressureBlocked(agent.session, key, limit)) return;
     const backend = backendFor(ctx, agent);
     if (backend === undefined || !nativeAutoEnabled(backend)) return;
-    const measurement = ctx.tokenMeter.measure(agent.session);
+    let measurement = ctx.tokenMeter.measure(agent.session);
     if (!needsCompaction(measurement, limit)) return;
     if (!supportsRegions(backend)) {
       warnOnce(
@@ -278,12 +302,29 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
     }
     if (signal.aborted) return;
     validateLimit(limit, route.contextWindow, route.retainTokens);
-    const range = selectCompactableRange(agent.session, measurement, route.retainTokens);
-    if (range === undefined) return;
-    ctx.logger.info(
-      `autocompact: compacting ${key} above ${limit.toLocaleString("en-US")} tokens (${measurement.totalTokens.toLocaleString("en-US")} measured)`,
-    );
-    await backend.compactRegion(range.start, range.end, agent, signal);
+    for (let attempt = 0; attempt < 2 && needsCompaction(measurement, limit); attempt += 1) {
+      const before = [...agent.session.surface.nodes];
+      const range = selectCompactableRange(agent.session, measurement, route.retainTokens);
+      if (range === undefined) {
+        blockPressure(agent.session, key, limit);
+        return;
+      }
+      ctx.logger.info(
+        `autocompact: compacting ${key} above ${limit.toLocaleString("en-US")} tokens (${measurement.totalTokens.toLocaleString("en-US")} measured)`,
+      );
+      try {
+        await backend.compactRegion(range.start, range.end, agent, signal);
+      } catch (error) {
+        if (!signal.aborted) blockPressure(agent.session, key, limit);
+        throw error;
+      }
+      const after = agent.session.surface.nodes;
+      if (sameSurface(before, after)) {
+        blockPressure(agent.session, key, limit);
+        return;
+      }
+      measurement = ctx.tokenMeter.measure(agent.session);
+    }
   };
 
   ctx.on("agent/pre-step", async ({ agent, signal }, next) => {

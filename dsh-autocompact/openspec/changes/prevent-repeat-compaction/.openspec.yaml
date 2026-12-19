@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-20
+goal: Prevent repeated compaction attempts when retained context cannot be
+  reduced below the configured threshold.

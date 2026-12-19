@@ -231,8 +231,11 @@ configuration. The Settings page above writes `modelLimits`, `defaultLimit`, and
   compaction.
 - The backend's automatic threshold is untouched, so a plugin threshold above it
   never delays compaction.
-- Summary generation consumes model tokens. Failures leave context intact and are
-  not retried at the same boundary; a subsequent step can try again.
+- Summary generation consumes model tokens. A failed or no-progress compaction leaves
+  context intact and suppresses retries while the model-visible surface is unchanged.
+  New content, a route change, or a threshold change makes another attempt eligible.
+  A successful compaction may make one bounded follow-up attempt when pressure remains
+  above the threshold.
 
 ## Development
 

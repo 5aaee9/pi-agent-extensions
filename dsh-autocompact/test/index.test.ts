@@ -211,7 +211,7 @@ describe("session-only thresholds", () => {
     expect(warnings(h.ctx).some((line) => line.includes("no context capacity"))).toBe(true);
   });
 
-  it("contains a backend failure, warns once, and still reaches the next step", async () => {
+  it("does not retry a failed compaction on an unchanged surface", async () => {
     const h = await harness();
     appendUserMessages(h.session, 8);
     await runCommand(h.ctx, h.agent, "/autocompact 100");
@@ -224,7 +224,28 @@ describe("session-only thresholds", () => {
 
     await step(h.ctx, h.agent);
     expect(warnings(h.ctx).filter((line) => line.includes("transport error"))).toHaveLength(1);
+    expect(h.backend.calls).toHaveLength(0);
+
+    appendUserMessages(h.session, 1);
+    await step(h.ctx, h.agent);
     expect(h.backend.calls).toHaveLength(1);
+  });
+
+  it("does not retry a successful compaction that made no surface progress", async () => {
+    const h = await harness();
+    appendUserMessages(h.session, 8);
+    await runCommand(h.ctx, h.agent, "/autocompact 100");
+    if (h.backend === undefined) throw new Error("the harness mounted no backend");
+
+    await step(h.ctx, h.agent);
+    expect(h.backend.calls).toHaveLength(1);
+
+    await step(h.ctx, h.agent);
+    expect(h.backend.calls).toHaveLength(1);
+
+    appendUserMessages(h.session, 1);
+    await step(h.ctx, h.agent);
+    expect(h.backend.calls).toHaveLength(2);
   });
 
   it("applies the deployment default to a model without its own threshold", async () => {
