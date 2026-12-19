@@ -1,7 +1,8 @@
 # autocompact-compaction Specification
 
 ## Purpose
-TBD - created by archiving change prevent-repeat-compaction. Update Purpose after archive.
+
+Describe how automatic pressure compaction stops retrying when the mounted backend cannot make further progress on the current model-visible surface.
 
 ## Requirements
 
