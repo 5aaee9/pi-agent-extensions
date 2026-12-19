@@ -204,11 +204,22 @@ answers with its own error status, is reported. `ultra` is not a pi-ai thinking
 level, so it is dropped from a discovered declaration — declare `max: ultra` in
 the route's own `providers` entry to wire the `max` level to it.
 
-Discovery is on by default and runs once after startup (see `applyOnLoad` and
-`discover` below); `/reasoning-efforts discover` runs it on demand. Every
-interrogation failure is contained to a warning and one line in the command's
-answer — a gateway that is down never blocks startup or a declaration that does
-not need the network.
+### Adding models while dsh is running
+
+Save a model in **Settings → Models**. By default the plugin checks the affected
+provider in the background and fills only newly added model IDs, including the
+first models of a new provider. Once the gateway returns its levels, select the
+model and open **Effort** in the composer. You can keep the session open.
+
+The plugin combines rapid saves. If dsh stores the API key just after a probe
+starts, a matching credential update within five seconds allows one more probe.
+Reordering models, editing existing fields and clearing levels do not trigger a
+new scan. For a changed endpoint, a later key update or a failed request, run
+`/reasoning-efforts discover` to check all eligible providers again. If the
+gateway omits levels, declare them explicitly and run `/reasoning-efforts apply`.
+
+Startup still checks all eligible routes. Discovery failures appear as warnings
+and in the command output. A failed probe leaves explicit declarations usable.
 
 ## Configuration
 
@@ -216,10 +227,10 @@ not need the network.
 | ---------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `providers`      | `{}`        | Reasoning declarations keyed by provider route and then by exact model id; each value is an effort table or `false`.            |
 | `vision`         | `{}`        | Vision declarations keyed by provider route and then by exact model id; each value is a modality array such as `[text, image]`. |
-| `discover`       | `true`      | Whether the load-time pass interrogates endpoints as well as applying declarations.                                             |
+| `discover`       | `true`      | Probe endpoints at startup and on model additions. Off still applies explicit declarations.                                     |
 | `discoverRoutes` | `[]`        | Routes to interrogate instead of the heuristic's own set; empty means the heuristic.                                            |
 | `namespace`      | `llm-pi-ai` | The configurable namespace whose `providers` field is written.                                                                  |
-| `applyOnLoad`    | `true`      | Whether the plugin writes at load. Off leaves `/reasoning-efforts` as the only writer.                                          |
+| `applyOnLoad`    | `true`      | Apply automatically at startup and on model additions. Off leaves `/reasoning-efforts` as the only writer.                      |
 
 ## Behavior and limitations
 

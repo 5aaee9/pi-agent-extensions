@@ -11,6 +11,7 @@
  * @module @indexyz/dsh-custom-provider-reasoning-efforts/runtime
  */
 
+import { isDeepStrictEqual } from "node:util";
 import type { ProviderDescriptor, SettingsSeam, ApplyResult } from "./apply.ts";
 import { applyIntents } from "./apply.ts";
 import {
@@ -61,7 +62,7 @@ export interface RuntimeOptions {
   readonly declarations: Declarations;
   /** The validated vision declaration table. */
   readonly inputs: InputDeclarations;
-  /** Whether the load-time pass interrogates endpoints. */
+  /** Whether automatic passes interrogate endpoints. */
   readonly discover: boolean;
   /** Routes to interrogate instead of the heuristic's own set. */
   readonly discoverRoutes: readonly string[];
@@ -83,9 +84,15 @@ export interface RunSummary {
   readonly failures: readonly string[];
 }
 
+export interface AutomaticPass {
+  readonly targets?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly onStart?: (descriptor: ProviderDescriptor) => void;
+  readonly onProbe?: (route: string, ref: string) => void;
+}
+
 /** The pass entry point. */
 export interface Runtime {
-  run(mode: RunMode, signal?: AbortSignal): Promise<RunSummary>;
+  run(mode: RunMode, signal?: AbortSignal, automatic?: AutomaticPass): Promise<RunSummary>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -113,6 +120,21 @@ function declaredModelIds(route: Record<string, unknown> | undefined): ReadonlyS
     }
   }
   return ids;
+}
+
+export function profileModels(descriptor: ProviderDescriptor): Map<string, ReadonlySet<string>> {
+  const models = new Map<string, ReadonlySet<string>>();
+  for (const [route, entry] of Object.entries(providersOf(descriptor.user) ?? {})) {
+    if (isRecord(entry)) models.set(route, declaredModelIds(entry));
+  }
+  return models;
+}
+
+function endpoint(descriptor: ProviderDescriptor, route: string) {
+  const entry = providersOf(descriptor.value)?.[route] ?? providersOf(descriptor.user)?.[route];
+  if (!isRecord(entry)) return undefined;
+  const { api, baseURL, apiKeyEnv, headers } = entry;
+  return { api, baseURL, apiKeyEnv, headers };
 }
 
 /** A string-valued record, or `undefined` when the value is not one. */
@@ -323,6 +345,7 @@ async function discoverIntents(
   options: RuntimeOptions,
   descriptor: ProviderDescriptor,
   signal: AbortSignal | undefined,
+  automatic?: AutomaticPass,
 ): Promise<DiscoveryOutcome> {
   const user = providersOf(descriptor.user);
   const effective = providersOf(descriptor.value) ?? user;
@@ -330,6 +353,9 @@ async function discoverIntents(
   const probed: string[] = [];
   const failures: string[] = [];
   for (const route of candidateRoutes(options, user, effective)) {
+    if (signal?.aborted) break;
+    const targets = automatic?.targets;
+    if (targets && !targets.get(route)?.size) continue;
     probed.push(route);
     const userRoute = isRecord(user?.[route]) ? user[route] : undefined;
     const effectiveRoute = isRecord(effective?.[route]) ? effective[route] : undefined;
@@ -348,8 +374,10 @@ async function discoverIntents(
         ? profile["api"]
         : "openai-completions";
     const headers = stringRecord(profile["headers"]);
-    const apiKey = await resolveApiKey(deps, profile["apiKeyEnv"]);
-    const declared = declaredModelIds(userRoute);
+    const ref = profile["apiKeyEnv"];
+    if (typeof ref === "string" && ref) automatic?.onProbe?.(route, ref);
+    const apiKey = await resolveApiKey(deps, ref);
+    const declared = targets?.get(route) ?? declaredModelIds(userRoute);
     const probe: RouteProbe = {
       route,
       baseURL,
@@ -468,6 +496,8 @@ interface AttemptOutcome {
 
 /** How {@link runUntilAvailable} retries, and how it waits. */
 interface RetryOptions {
+  readonly signal?: AbortSignal;
+  readonly automatic?: AutomaticPass;
   readonly attempts?: number;
   readonly delayMs?: number;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -505,7 +535,8 @@ export async function runUntilAvailable(
   let last: AttemptOutcome = {};
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const summary = await runtime.run(mode);
+      if (options.signal?.aborted) break;
+      const summary = await runtime.run(mode, options.signal, options.automatic);
       if (summary.result.kind !== "unavailable") return { summary };
       last = { summary };
     } catch (error) {
@@ -524,38 +555,36 @@ export async function runUntilAvailable(
  * @returns the pass entry point.
  */
 export function createRuntime(options: RuntimeOptions, deps: RuntimeDeps): Runtime {
-  const run = async (mode: RunMode, signal?: AbortSignal): Promise<RunSummary> => {
+  const run: Runtime["run"] = async (mode, signal, automatic) => {
     const namespace = options.namespace;
     const seam = deps.settings?.();
-    if (seam === undefined) {
+    const descriptor = seam?.describe().find((entry) => entry.ns === namespace);
+    if (!seam || !descriptor || (automatic && !seam.writable)) {
       return {
         mode,
         namespace,
-        result: { kind: "unavailable", namespace, changes: [], skipped: [] },
+        result: {
+          kind: descriptor ? "readonly" : "unavailable",
+          namespace,
+          changes: [],
+          skipped: [],
+        },
         intents: 0,
         probed: [],
         failures: [],
       };
     }
+    automatic?.onStart?.(descriptor);
+    const targets = automatic?.targets;
     let intents =
       mode === "clear"
         ? [...removalIntents(options.declarations), ...removalInputIntents(options.inputs)]
         : [...declaredIntents(options.declarations), ...declaredInputIntents(options.inputs)];
+    if (targets) intents = intents.filter(({ route, model }) => targets.get(route)?.has(model));
     let probed: readonly string[] = [];
     let failures: readonly string[] = [];
     if (mode === "discover") {
-      const descriptor = seam.describe().find((entry) => entry.ns === namespace);
-      if (descriptor === undefined) {
-        return {
-          mode,
-          namespace,
-          result: { kind: "unavailable", namespace, changes: [], skipped: [] },
-          intents: 0,
-          probed,
-          failures,
-        };
-      }
-      const discovery = await discoverIntents(deps, options, descriptor, signal);
+      const discovery = await discoverIntents(deps, options, descriptor, signal, automatic);
       intents = mergeIntents(intents, discovery.intents);
       probed = discovery.probed;
       failures = discovery.failures;
@@ -564,6 +593,15 @@ export function createRuntime(options: RuntimeOptions, deps: RuntimeDeps): Runti
       namespace,
       intents,
       dryRun: mode === "status",
+      select(current) {
+        if (signal?.aborted) return [];
+        if (!automatic || current.revision === descriptor.revision) return intents;
+        return intents.filter(
+          ({ route, model }) =>
+            (!targets || targets.get(route)?.has(model)) &&
+            isDeepStrictEqual(endpoint(descriptor, route), endpoint(current, route)),
+        );
+      },
     });
     return { mode, namespace, result, intents: intents.length, probed, failures };
   };

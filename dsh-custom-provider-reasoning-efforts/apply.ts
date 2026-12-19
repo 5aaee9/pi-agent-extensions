@@ -52,6 +52,8 @@ interface ApplyOptions {
   readonly intents: readonly Intent[];
   /** Plan only; report the pending changes without writing. */
   readonly dryRun?: boolean;
+  /** Recheck asynchronous probe results against the revision about to be written. */
+  readonly select?: (descriptor: ProviderDescriptor) => readonly Intent[];
 }
 
 /** Whether an error is the settings service's revision conflict. */
@@ -83,7 +85,9 @@ export async function applyIntents(
   if (descriptor === undefined) {
     return { kind: "unavailable", namespace, changes: [], skipped: [] };
   }
-  let plan = planProviders(descriptor.user, options.intents);
+  const planFor = (current: ProviderDescriptor) =>
+    planProviders(current.user, options.select?.(current) ?? options.intents);
+  let plan = planFor(descriptor);
   if (plan.changes.length === 0) {
     return { kind: "unchanged", namespace, changes: [], skipped: plan.skipped };
   }
@@ -98,7 +102,7 @@ export async function applyIntents(
     if (descriptor === undefined) {
       return { kind: "unavailable", namespace, changes: [], skipped: plan.skipped };
     }
-    plan = planProviders(descriptor.user, options.intents);
+    plan = planFor(descriptor);
     if (plan.changes.length === 0) {
       return { kind: "unchanged", namespace, changes: [], skipped: plan.skipped };
     }

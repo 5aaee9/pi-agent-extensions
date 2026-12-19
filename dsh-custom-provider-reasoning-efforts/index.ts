@@ -28,12 +28,12 @@ import {
 import type { Context } from "@deepseek-ai/cordis";
 import type { SettingsDescriptor } from "@deepseek-ai/dsh-settings";
 
+import { watchModels } from "./live.ts";
 import type { ProviderDescriptor, SettingsSeam } from "./apply.ts";
 import { validateDeclarations, validateInputs, type Declarations } from "./declarations.ts";
 import {
   createRuntime,
   describeResult,
-  runUntilAvailable,
   type CredentialSeam,
   type LoggerSeam,
   type RunMode,
@@ -59,13 +59,13 @@ export interface ReasoningEffortsConfig {
   providers?: Declarations;
   /** Vision declarations keyed by provider route and then by exact model id. */
   vision?: Record<string, Record<string, readonly string[]>>;
-  /** Whether the load-time pass interrogates endpoints (default true). */
+  /** Probe endpoints on startup and when models are added (default true). */
   discover?: boolean;
   /** Routes to interrogate instead of the heuristic's own set (default: none). */
   discoverRoutes?: readonly string[];
   /** The configurable namespace whose `providers` field is written (default `llm-pi-ai`). */
   namespace?: string;
-  /** Whether the load-time pass writes at all (default true). */
+  /** Enable automatic writes at startup and on model additions (default true). */
   applyOnLoad?: boolean;
 }
 
@@ -183,11 +183,9 @@ function parseMode(raw: string): RunMode | undefined {
   return undefined;
 }
 
-/** Log one load-time outcome without ever surfacing it as a load failure. */
-function logLoadOutcome(logger: LoggerSeam, summary: RunSummary): void {
+function logAutomaticOutcome(logger: LoggerSeam, summary: RunSummary): void {
   const text = describeResult(summary);
   if (summary.result.kind === "applied") logger.info(text);
-  else if (summary.result.kind === "pending") logger.debug(text);
   else logger.debug(text);
   for (const failure of summary.failures) {
     logger.warn(`reasoning-efforts: discovery failed for ${failure}`);
@@ -195,7 +193,7 @@ function logLoadOutcome(logger: LoggerSeam, summary: RunSummary): void {
 }
 
 /**
- * Register the `/reasoning-efforts` command and the load-time pass.
+ * Register the `/reasoning-efforts` command and automatic model discovery.
  *
  * @param ctx - Host-plane context carrying the command registry.
  * @param config - validated row configuration; a malformed declaration throws here.
@@ -251,13 +249,9 @@ export function apply(ctx: Context, config: ReasoningEffortsConfig = {}): void {
   ctx.inject(["settings"], (child) => {
     const logger = loggerSeam(child);
     const start = (): void => {
-      const mode: RunMode = discover ? "discover" : "apply";
-      void runUntilAvailable(runtime, mode).then((outcome) => {
-        if (outcome.error !== undefined) {
-          logger.warn(`reasoning-efforts: the load-time pass failed: ${message(outcome.error)}`);
-        }
-        if (outcome.summary !== undefined) logLoadOutcome(logger, outcome.summary);
-      });
+      watchModels(child, runtime, namespace, discover ? "discover" : "apply", (summary) =>
+        logAutomaticOutcome(logger, summary),
+      );
     };
     const ready = appReadyOf(child);
     if (ready === undefined) {

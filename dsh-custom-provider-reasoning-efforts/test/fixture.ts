@@ -239,13 +239,15 @@ interface TestServer {
  * @returns the server, its origin, and the requests it received.
  */
 export async function startServer(
-  replies: Readonly<Record<string, HttpReply>>,
+  replies: Readonly<Record<string, HttpReply | ((request: RecordedRequest) => Promise<HttpReply>)>>,
 ): Promise<TestServer> {
   const requests: RecordedRequest[] = [];
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = request.url ?? "/";
-    requests.push({ url, method: request.method ?? "GET", headers: request.headers });
-    const reply = replies[url];
+    const recorded = { url, method: request.method ?? "GET", headers: request.headers };
+    requests.push(recorded);
+    const handler = replies[url];
+    const reply = typeof handler === "function" ? await handler(recorded) : handler;
     if (reply === undefined) {
       response.writeHead(404, { "content-type": "text/plain", connection: "close" });
       response.end("not found");
@@ -448,6 +450,9 @@ export async function createHost(options: HostOptions = {}): Promise<Host> {
       },
     );
   }
+  if (withRow && namespace !== NAMESPACE) {
+    inserted.push({ id: NAMESPACE, name: row, config: {} });
+  }
   if (withRow) {
     inserted.push({
       id: namespace,
@@ -590,10 +595,9 @@ export function routeProviders(
  * The real settings service as the seam the writer consumes.
  *
  * Boundary: the pinned `SettingsForms.writable` getter returns `true`
- * unconditionally (`@deepseek-ai/dsh-settings` 0.2.2-alpha.2), so no real
- * profile state reaches the writer's readonly branch. The one test that drives
- * that branch overrides `writable` on this seam and nothing else; every read
- * and write still goes to the real service.
+ * unconditionally (`@deepseek-ai/dsh-settings` 0.3.0-rc.2), so no real
+ * profile state reaches the writer's readonly branch. Tests of this branch
+ * override only `writable`. Reads and writes still go to the real service.
  *
  * @param ctx - a context whose pinned settings service is mounted.
  * @returns a seam that delegates every read and write to that service.

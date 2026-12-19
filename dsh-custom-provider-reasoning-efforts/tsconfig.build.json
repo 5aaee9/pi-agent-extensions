@@ -17,6 +17,7 @@
     "discovery.ts",
     "plan.ts",
     "apply.ts",
-    "runtime.ts"
+    "runtime.ts",
+    "live.ts"
   ]
 }
