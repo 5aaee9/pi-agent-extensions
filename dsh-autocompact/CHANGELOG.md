@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Patch Changes
+
+- Stop repeated automatic compaction after the session makes no progress.
+
 ## 0.3.0
 
 ### Minor Changes
