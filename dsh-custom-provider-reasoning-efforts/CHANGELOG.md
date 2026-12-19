@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+### Minor Changes
+
+- Discover reasoning levels, vision support and metadata when you save new provider models in dsh, without restarting or running a command.
+
 ## 0.3.0
 
 ### Minor Changes
