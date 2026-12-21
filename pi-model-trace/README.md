@@ -1,6 +1,6 @@
 # @indexyz/pi-model-trace
 
-Attribute the model actually serving pi via [ModelTrace](https://github.com/xqy2006/ModelTrace) numeric fingerprinting.
+Compare a Pi provider's numeric replies with the bundled [Dubias](https://lm.ikale.io/docs/sdk/) reference set. A match is evidence about these requests, not proof of a model's identity.
 
 ## Install
 
@@ -8,71 +8,38 @@ Attribute the model actually serving pi via [ModelTrace](https://github.com/xqy2
 pi install npm:@indexyz/pi-model-trace
 ```
 
-Releases are published to npm as `@indexyz/pi-model-trace`; each release is tagged `@indexyz/pi-model-trace@<version>`.
-
-Requires Pi 1.5.0 or newer. Probe usage accounting requires Pi 1.8.0 or newer.
-
-To try a repository checkout (after `npm install` at the repository root):
-
-```bash
-pi -e ./pi-model-trace/index.ts
-```
+Releases are tagged `@indexyz/pi-model-trace@<version>`. Requires Pi 1.5.0 or newer. Session usage accounting requires Pi 1.8.0 or newer.
 
 ## Usage
 
-```
-/model-trace                # probe the currently selected model
-/model-trace provider/id    # probe a specific registered model
-```
-
-The command runs **three independent probes** against the target model. Each probe
-is executed in its own **non-persisted pi session** — a fresh `pi -p --no-session
---no-tools -a` child process with an empty context, no session persistence, and all
-tools disabled, so the model has to answer the numeric challenge directly and
-cannot reuse prior context or call tools. Transport-level probe failures are
-retried once. Probes use the current Pi installation and preserve the session's
-thinking level, including `off`; `PI_MODEL_TRACE_BIN` explicitly overrides the
-probe executable. Each probe has a ten-minute timeout and a one-MiB combined
-stdout/stderr limit. Failed or truncated output does not contribute to attribution.
-Switching or closing the session cancels active probes without retries or a late
-report.
-
-Each challenge asks the model to emit ~300 integers between 1 and 355. The raw
-answers are scored locally against the bundled ModelTrace unified fingerprint bank
-(`data/unified_bank.json`, 34 candidates across GPT, Claude, DeepSeek, Doubao,
-Gemini, GLM, Grok, and Kimi), which computes:
-
-```
-0.75 × nuisance-projected Hellinger centroid similarity
-+ 0.25 × ordered-block digit-sequence feature
+```text
+/model-trace                  # current model
+/model-trace provider/id      # registered model
+/model-trace id               # unique available ID
 ```
 
-The three scores are averaged and converted to closed-set model and family
-probabilities through the bank's calibrated temperature. The result is appended
-to the transcript as a `model-trace` message.
+The command waits for Pi to be idle, then sends three concurrent challenges through the current model registry. Each asks for 292–332 integers between 1 and 355. Only that challenge is provided: no conversation history, system prompt, project files or tools. The selected thinking level is adjusted to the target's supported levels and kept across retries. A provider or virtual route can change the actual model or effort. Direct requests skip normal agent hooks, including any session-affinity headers, prompt transformations, service tiers and custom thinking budgets those hooks or session settings provide. A probe may therefore follow a different route than an ordinary chat turn.
 
-## Notes
+The probes consume quota. A provider error, including an HTTP error, retries the same challenge once. A ten-minute deadline or more than 1 MiB of decoded text, thinking and tool arguments ends that attempt without retry. Provider-internal retries and cancellation support vary. Only successful answer text contributes to attribution, not marked commentary, reasoning or failed, cancelled or truncated replies. Reported tokens and costs include billed retries and are attributed to the responding model in `/session` where supported. Local limits count usage already received; charges reported only after cancellation may be missing. Switching or closing a session cancels the batch; idle commands do not necessarily have a Pi abort signal. There is no child process or `PI_MODEL_TRACE_BIN` override.
 
-- Results are closed-set probabilities **within the bundled bank only** — an
-  unlisted model is attributed to its nearest candidate. Treat them as a
-  reference signal, not definitive proof.
-- The model still sees pi's system prompt during probes; providers or harnesses
-  whose prompts differ strongly from the bank's采集环境 can skew attribution.
-- Probe processes load persisted and project resources independently. Providers
-  registered only in the parent session's memory are not available in probes.
-- Probes consume the target model's inference quota. On Pi 1.8.0 and newer,
-  the parent session's token and cost totals include usage reported by each
-  probe, including billed attempts that are retried. `/session` attributes it
-  to the responding model.
-- The fingerprint core and challenge generator are TypeScript ports of upstream
-  `fingerprint-core.mjs` / `fingerprint.py` (MIT License, © 2026 xqy2006).
+## Results and privacy
 
-## Development
+Live counts in Pi’s status area are provisional. Some providers identify commentary only after streaming it, so the final answer count can be lower. The interactive report distinguishes the requested target, provider-reported identities and the closest reference candidates. Three valid replies and matching calibration allow closed-set probabilities. Partial or uncalibrated rankings show scores only. Unscorable replies or sequences unlike reference model behavior receive no ranking. Family totals sum all calibrated candidates and can favor a different family than the first model. Unlisted models can still match a candidate. Different snapshots are not directly comparable.
+
+Reports are local `model-trace` custom entries, not messages sent in future prompts. RPC clients read `get_entries` instead of `get_messages`; entry data contains `model`, `elapsedSeconds`, `decision` and the Chinese `report`. Pi can keep a trace-only session in memory until there is a conversation message. Print mode has no interactive renderer. The extension does not save the raw replies or thinking. It trusts Pi providers for inference, routing and necessary authentication, including credential refresh. It does not restrict unrelated host or provider traffic.
+
+## Offline data and development
+
+The detector uses only packaged data. No install hook, cache, telemetry, download or background update is needed. If local data cannot be verified, reinstall the package; no probes start. Update the plugin to update both the algorithm and reference set.
+
+- `vendor/lmfpd-sdk/`: unmodified [lmfpd-sdk@0.4.0](https://www.npmjs.com/package/lmfpd-sdk/v/0.4.0) ESM entry with embedded WASM, public declarations from `types/sdk/ts/src/` and MIT license. Verify the npm tarball integrity and compare these files byte for byte on update. The vendored files are excluded from source formatting and linting.
+- `data/dubias/`: [lmfpd-data@0.0.1797796594110](https://www.npmjs.com/package/lmfpd-data/v/0.0.1797796594110), MIT, 84 candidates in 16 families. Use its `bundle.json` as `unified_bank.json`, concatenate the listed chunks in order, zstd-decompress once and verify the binary SHA-256 against the manifest. Keep the license. After formatting the JSON, pin both file digests in `detector.ts` (LF for JSON). Verify the installed tarball with an empty cache and no external network access.
+
+From a checkout after `npm install`:
 
 ```bash
+pi -e ./pi-model-trace/index.ts
 npm run check --workspace @indexyz/pi-model-trace
 npm run test:e2e -- --package @indexyz/pi-model-trace
+node --test scripts/e2e/pi/pi-model-trace.e2e.ts
 ```
-
-The command regression tests run real Pi RPC sessions and probe subprocesses
-against a local OpenAI-compatible HTTP endpoint; they need no model credentials.

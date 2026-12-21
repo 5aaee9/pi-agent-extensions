@@ -1,8 +1,8 @@
-// `/model-trace` installed from its tarball: it reads the data bank it shipped
-// with, probes through the real child processes, and answers every command form.
+// Exercise the shipped detector and its private report through the real Pi registry.
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { answers } from "../../../pi-model-trace/test/answers.ts";
 import { isRecord } from "../../release/json.ts";
 import type { RpcClient, RpcEvent } from "./pi.ts";
 import { scenario } from "./scenario.ts";
@@ -12,10 +12,7 @@ import type { ChatReply, ChatScript, LocalServer, RecordedRequest } from "./serv
 import { PROBE_ARGS } from "./world.ts";
 
 const PACKAGES = { packages: ["pi-model-trace"] };
-const NUMBERS = Array.from({ length: 300 }, (_, index) => String(((index * 17) % 355) + 1)).join(
-  ", ",
-);
-const ANSWER: ChatReply = { text: NUMBERS };
+const ANSWER: ChatReply = { text: answers[0] };
 const ATTRIBUTED = "归因结果";
 const ALL_PROBES_VALID = "有效回答 3/3";
 const HOLD_MS = 300;
@@ -61,15 +58,20 @@ const isOutcome = (event: Readonly<RpcEvent>): boolean =>
 async function reportAfter(client: RpcClient, outcome: Readonly<RpcEvent>): Promise<string> {
   const message = String(outcome["message"]);
   assert.ok(message.startsWith("ModelTrace finished"), message);
-  const response = await client.send({ type: "get_messages" });
+  const response = await client.send({ type: "get_entries" });
   const data = response["data"];
-  const messages: unknown = isRecord(data) ? data["messages"] : undefined;
-  const reports = (Array.isArray(messages) ? messages : []).filter(
-    (entry: unknown) => isRecord(entry) && entry["customType"] === "model-trace",
+  const entries: unknown = isRecord(data) ? data["entries"] : undefined;
+  assert.ok(Array.isArray(entries));
+  const entry: unknown = entries.findLast(
+    (item: unknown) => isRecord(item) && item["customType"] === "model-trace",
   );
-  const report: unknown = reports.at(-1);
-  assert.ok(isRecord(report) && typeof report["content"] === "string", "no report in transcript");
-  return report["content"];
+  assert.ok(
+    isRecord(entry) && entry["type"] === "custom" && isRecord(entry["data"]),
+    "missing local report",
+  );
+  const report = entry["data"]["report"];
+  assert.ok(typeof report === "string");
+  return report;
 }
 
 async function trace(client: RpcClient, command: string): Promise<string> {
@@ -95,11 +97,24 @@ scenario(
     const server = await serveModels(context);
     const client = context.rpc(["--no-session", ...PROBE_ARGS]);
     const report = await trace(client, "/model-trace");
-    assert.ok(report.includes("`probe/m`"), report);
+    assert.ok(report.includes("probe/m"), report);
     assert.ok(report.includes(ATTRIBUTED), report);
     assert.ok(report.includes(ALL_PROBES_VALID), report);
     assert.deepEqual(modelsSent(server.requests), ["m", "m", "m"]);
     assert.deepEqual(client.extensionErrors(), []);
+    const messages = await client.send({ type: "get_messages" });
+    assert.ok(isRecord(messages["data"]));
+    assert.deepEqual(messages["data"]["messages"], []);
+    await client.prompt("follow-up");
+    const next = server.requests[3];
+    assert.ok(next);
+    assert.deepEqual(
+      messagesOf(next)
+        .filter((m) => m.role !== "system")
+        .map((m) => m.text),
+      ["follow-up"],
+    );
+    assert.doesNotMatch(JSON.stringify(bodyOf(next)), /模型指纹检测|有效回答|47, 213, 89/u);
   },
 );
 
@@ -110,10 +125,10 @@ scenario(
     const server = await serveModels(context);
     const client = context.rpc(["--no-session", ...PROBE_ARGS]);
     const bareId = await trace(client, "/model-trace solo");
-    assert.ok(bareId.includes("`other/solo`"), bareId);
+    assert.ok(bareId.includes("other/solo"), bareId);
     assert.deepEqual(modelsSent(server.requests), ["solo", "solo", "solo"]);
     const qualified = await trace(client, "/model-trace other/shared");
-    assert.ok(qualified.includes("`other/shared`"), qualified);
+    assert.ok(qualified.includes("other/shared"), qualified);
     assert.deepEqual(modelsSent(server.requests.slice(3)), ["shared", "shared", "shared"]);
   },
 );
@@ -131,7 +146,7 @@ scenario("an ambiguous or unknown id is an error and sends no probe", PACKAGES, 
 });
 
 scenario(
-  "a probe whose process failed is retried once and still counts",
+  "a provider error retries the same challenge once and still counts",
   PACKAGES,
   async (context) => {
     let failed = false;

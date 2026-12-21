@@ -1,7 +1,7 @@
 {
   "name": "@indexyz/pi-model-trace",
   "version": "0.2.2",
-  "description": "Attribute the model actually serving pi via ModelTrace numeric fingerprinting (/model-trace)",
+  "description": "Probe Pi models and score their numeric fingerprints locally with Dubias (/model-trace)",
   "keywords": [
     "fingerprint",
     "llm",
@@ -23,10 +23,16 @@
   },
   "files": [
     "index.ts",
-    "probe-usage.ts",
-    "fingerprint.ts",
-    "challenges.ts",
-    "data/unified_bank.json",
+    "detector.ts",
+    "probe.ts",
+    "report.ts",
+    "data/dubias/unified_bank.json",
+    "data/dubias/shared_detector.bin",
+    "data/dubias/LICENSE",
+    "vendor/lmfpd-sdk/index.js",
+    "vendor/lmfpd-sdk/index.d.ts",
+    "vendor/lmfpd-sdk/types.d.ts",
+    "vendor/lmfpd-sdk/LICENSE",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -43,13 +49,17 @@
     "prepack": "npm run check"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
   },
   "engines": {
     "node": ">=22.19.0"

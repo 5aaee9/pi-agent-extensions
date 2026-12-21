@@ -11,5 +11,12 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["index.ts", "probe-usage.ts", "test/**/*.ts", "vitest.config.ts"]
+  "include": [
+    "index.ts",
+    "detector.ts",
+    "probe.ts",
+    "report.ts",
+    "test/**/*.ts",
+    "vitest.config.ts"
+  ]
 }
