@@ -1,0 +1,12 @@
+schema: spec-driven
+
+context: |
+  Scope: the dsh-better-tps plugin in this directory only (npm package
+  @indexyz/dsh-better-tps). Repository-wide concerns belong to the repository
+  root's openspec/.
+  Constraints: follow ../AGENTS.md, ../docs/conventions.md, and
+  ../docs/dsh/README.md. This directory is excluded from the published package
+  (it is not in "files").
+  Verification for every change: the commands in ../docs/dsh/README.md,
+  "Verify", and a release decision for @indexyz/dsh-better-tps per
+  ../docs/releases.md when published files change.

@@ -1,0 +1,6 @@
+# Host half: folds each session's log into per-model averages and totals, and
+# stores one record per turn. The browser half replaces the composer's built-in
+# activity control.
+- insert:
+    - id: better-tps
+      name: "@indexyz/dsh-better-tps"
