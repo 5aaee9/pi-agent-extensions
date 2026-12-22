@@ -20,6 +20,9 @@ export const UI_TEXT = {
   questionNoteTitle: "Note:",
   reviewTitle: "Review answers",
   unanswered: "→ unanswered",
+  skipped: "→ skipped",
+  cancelReasonTitle: "Cancel and tell the agent why",
+  editorPlaceholderCancelReason: "Reason (optional)...",
   editorPlaceholderInput: "Type answer...",
   editorPlaceholderNote: "Add a note...",
 } as const;

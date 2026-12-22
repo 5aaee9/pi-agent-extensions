@@ -144,8 +144,27 @@ export async function createAskPlane(payloads: readonly unknown[]) {
   }
 }
 
-export async function runAskTool(payloads: readonly unknown[], mode: "json" | "rpc" = "json") {
+/** Answers one dialog Pi asks its RPC client for; nothing leaves the dialog open. */
+export type DialogResponder = (
+  request: Record<string, unknown>,
+  index: number,
+) => Record<string, unknown> | undefined;
+
+/** Runs the tool in JSON mode, or in RPC mode when `rpc` says how its client answers dialogs. */
+export async function runAskTool(
+  payloads: readonly unknown[],
+  rpc?: { respond: DialogResponder; config?: Record<string, unknown> },
+) {
+  const mode = rpc ? "rpc" : "json";
   const plane = await createAskPlane(payloads);
+  if (rpc?.config) {
+    await writeFile(
+      join(plane.agentDir, "pi-ask.json"),
+      JSON.stringify({ schemaVersion: 5, ...rpc.config }),
+    );
+  }
+  const dialogs: Record<string, unknown>[] = [];
+  let pending = "";
   const child = spawn(
     process.execPath,
     [hostCli(), ...plane.args, "--mode", mode, ...(mode === "json" ? ["Ask the questions"] : [])],
@@ -175,6 +194,18 @@ export async function runAskTool(payloads: readonly unknown[], mode: "json" | "r
   });
   child.stdout.on("data", (data: string) => {
     stdout += data;
+    const lines = (pending + data).split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of rpc ? lines : []) {
+      const event = record(JSON.parse(line));
+      if (event.type !== "extension_ui_request" || !("options" in event || "placeholder" in event))
+        continue;
+      const response = rpc?.respond(event, dialogs.push(event) - 1);
+      if (response)
+        child.stdin.write(
+          `${JSON.stringify({ type: "extension_ui_response", id: event.id, ...response })}\n`,
+        );
+    }
     if (mode === "rpc" && stdout.includes('"type":"agent_end"')) child.stdin.end();
   });
   if (mode === "rpc")
@@ -187,7 +218,7 @@ export async function runAskTool(payloads: readonly unknown[], mode: "json" | "r
       .trim()
       .split("\n")
       .map((line) => record(JSON.parse(line)));
-    return { events, requests: plane.requests, entries: await plane.entries(), stderr };
+    return { events, dialogs, requests: plane.requests, entries: await plane.entries(), stderr };
   } finally {
     clearTimeout(timer);
     kill();

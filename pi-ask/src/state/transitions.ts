@@ -80,13 +80,44 @@ export function moveOption(state: AskState, delta: number): AskState {
 }
 
 export function cancelFlow(state: AskState): AskState {
-  return isEditingView(state)
-    ? exitEditingView(state)
-    : { ...state, cancelled: true, completed: true };
+  return isEditingView(state) ? exitEditingView(state) : dismissFlow(state);
 }
 
-export function dismissFlow(state: AskState): AskState {
-  return { ...state, cancelled: true, completed: true };
+/** Cancels with exactly this reason, so a reason drafted and left behind is not sent. */
+export function dismissFlow(state: AskState, reason?: string): AskState {
+  return {
+    ...state,
+    cancelled: true,
+    cancelReason: reason?.trim() || undefined,
+    completed: true,
+  };
+}
+
+export function expireFlow(state: AskState): AskState {
+  return { ...dismissFlow(state), timedOut: true };
+}
+
+export function enterCancelReasonMode(state: AskState): AskState {
+  return { ...state, view: { kind: "cancelReason" } };
+}
+
+/** Skips the current question and moves on, or takes back an earlier skip. */
+export function toggleSkipCurrentQuestion(state: AskState): AskState {
+  const question = getCurrentQuestion(state);
+  if (!question) {
+    return state;
+  }
+  if (state.answers[question.id]?.skipped) {
+    return updateAnswer(state, question.id, (answer) => ({ ...answer, skipped: undefined }));
+  }
+  return advanceToNextTab(
+    updateAnswer(state, question.id, (answer) => ({
+      ...answer,
+      customSelected: undefined,
+      selected: [],
+      skipped: true,
+    })),
+  );
 }
 
 export function enterQuestionNoteMode(state: AskState, questionId: string): AskState {
@@ -108,7 +139,7 @@ export function toggleCurrentMultiOption(state: AskState): AskState {
 export function confirmCurrentSelection(state: AskState): AskState {
   if (isSubmitTab(state)) {
     if (state.activeSubmitActionIndex === 2) {
-      return { ...state, cancelled: true, completed: true };
+      return dismissFlow(state);
     }
     return {
       ...state,
@@ -177,12 +208,15 @@ export function getEditorDraft(state: AskState): string {
       ? (answer?.optionNotes?.[state.view.optionValue] ?? "")
       : (answer?.note ?? "");
   }
-  return "";
+  return state.view.kind === "cancelReason" ? (state.cancelReason ?? "") : "";
 }
 
 export function saveEditorDraft(state: AskState, text: string): AskState {
   if (state.view.kind === "input") {
     return saveCustomAnswer(state, text);
+  }
+  if (state.view.kind === "cancelReason") {
+    return { ...exitEditingView(state), cancelReason: text.trim() ? text : undefined };
   }
   return state.view.kind === "note" ? saveNote(state, text) : state;
 }
@@ -190,6 +224,9 @@ export function saveEditorDraft(state: AskState, text: string): AskState {
 export function submitEditorDraft(state: AskState, text: string): AskState {
   if (state.view.kind === "input") {
     return submitCustomAnswer(state, text);
+  }
+  if (state.view.kind === "cancelReason") {
+    return dismissFlow(exitEditingView(state), text);
   }
   return state.view.kind === "note" ? saveNote(state, text) : state;
 }
@@ -367,9 +404,12 @@ function updateAnswer(
   questionId: string,
   mutate: (answer: AskStateAnswer) => AskStateAnswer,
 ): AskState {
-  const nextAnswer = mutate(state.answers[questionId] ?? { selected: [] });
+  const { skipped, ...mutated } = mutate(state.answers[questionId] ?? { selected: [] });
+  const nextAnswer: AskStateAnswer =
+    skipped && !isAnswerAnswered(mutated) ? { ...mutated, skipped } : mutated;
   const answers = { ...state.answers };
   const isEmpty =
+    !nextAnswer.skipped &&
     nextAnswer.selected.length === 0 &&
     !nextAnswer.customText &&
     !nextAnswer.note &&

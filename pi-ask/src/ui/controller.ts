@@ -8,8 +8,7 @@ import { createQuestionWaitingNotification, notifyQuestionWaiting } from "../not
 import {
   applyRemoteAskResponse,
   type RemoteAskFlowHandle,
-  type RemoteAskRuntime,
-  type RemoteAskSource,
+  type RemoteAskFlowOptions,
 } from "../remote-ask.ts";
 import { toAskResult } from "../result.ts";
 import {
@@ -25,8 +24,10 @@ import {
   createInitialState,
   cycleCurrentQuestionType,
   dismissFlow,
+  enterCancelReasonMode,
   enterOptionNoteMode,
   enterQuestionNoteMode,
+  expireFlow,
   getEditorDraft,
   moveOption,
   moveTab,
@@ -34,9 +35,12 @@ import {
   submitEditorDraft,
   syncStateToSelection,
   toggleCurrentMultiOption,
+  toggleSkipCurrentQuestion,
 } from "../state/transitions.ts";
 import type { AskParams, AskResult, AskState } from "../types.ts";
+import { startAnswerTimer } from "./answer-timer.ts";
 import { maybeAutoSubmitState } from "./auto-submit.ts";
+import { runDialogFlow } from "./dialog-flow.ts";
 import { matchesKeys } from "../constants/keymaps.ts";
 import { getInputCommand } from "./input.ts";
 import { renderAskScreen, renderCollapsedAsk } from "./render.ts";
@@ -58,11 +62,10 @@ interface AskFlowOptions {
   allowFreeform?: boolean;
   initialState?: AskState;
   presentSingleAsMulti?: boolean;
-  remote?: {
-    runtime: RemoteAskRuntime;
-    source: RemoteAskSource;
-    toolCallId?: string;
-  };
+  remote?: RemoteAskFlowOptions;
+  signal?: AbortSignal;
+  /** How long an untouched form waits; 0 or absent waits forever. */
+  timeoutSeconds?: number;
 }
 
 export async function runAskFlow(
@@ -77,8 +80,15 @@ export async function runAskFlow(
       allowFreeform: options.allowFreeform,
       presentSingleAsMulti: options.presentSingleAsMulti ?? config.behaviour.presentSingleAsMulti,
     });
+  const timeoutSeconds = options.timeoutSeconds ?? 0;
   if (ctx.mode !== "tui") {
-    return { ...toAskResult(initialState), cancelled: true };
+    return ctx.hasUI
+      ? runDialogFlow(ctx, initialState, {
+          remote: options.remote,
+          signal: options.signal,
+          timeoutSeconds,
+        })
+      : { ...toAskResult(initialState), cancelled: true };
   }
 
   const firstQuestion = params.questions[0];
@@ -97,6 +107,7 @@ export async function runAskFlow(
         initialState,
         remote: options.remote,
         theme,
+        timeoutSeconds,
         tui,
       }),
     { blocked: { kind: "question", message: waiting.message } },
@@ -111,6 +122,7 @@ function createAskFlowController(args: {
   initialState: AskState;
   remote?: AskFlowOptions["remote"];
   theme: Theme;
+  timeoutSeconds: number;
   tui: Tui;
 }) {
   const { ctx, done, theme, tui } = args;
@@ -146,6 +158,7 @@ function createAskFlowController(args: {
       return;
     }
     notificationLifetime.abort();
+    answerTimer.stop();
     const result = toAskResult(state);
     remoteFlow?.complete(result);
     done(result);
@@ -236,6 +249,12 @@ function createAskFlowController(args: {
     commitState(result.state, { finish: true });
   };
 
+  const answerTimer = startAnswerTimer({
+    seconds: args.timeoutSeconds,
+    onExpire: () => commitState(expireFlow(state), { finish: true, syncSelection: false }),
+    onTick: () => tui.requestRender(),
+  });
+
   const unsubscribeConfig = getAskConfigStore().subscribe((nextConfig) => {
     config = nextConfig;
     configNotice = undefined;
@@ -289,7 +308,7 @@ function createAskFlowController(args: {
       return renderAskScreen({
         config,
         editor,
-        footerNotice: dismissNotice ?? configNotice,
+        footerNotice: answerTimer.notice() ?? dismissNotice ?? configNotice,
         reviewShortcutHint:
           isSubmitTab(state) && config.behaviour.doublePressReviewShortcuts
             ? getReviewShortcutHint(pendingReviewShortcutActionIndex)
@@ -303,6 +322,7 @@ function createAskFlowController(args: {
       editor.invalidate();
     },
     handleInput(data: string) {
+      answerTimer.stop();
       if (matchesKeys(data, config.keymaps.global.collapse)) {
         collapsed = !collapsed;
         tui.requestRender();
@@ -315,9 +335,9 @@ function createAskFlowController(args: {
       const editing = isEditingView(state);
       if (editing) {
         const submitKeys =
-          state.view.kind === "input"
-            ? config.keymaps.editor.submit
-            : config.keymaps.noteEditor.save;
+          state.view.kind === "note"
+            ? config.keymaps.noteEditor.save
+            : config.keymaps.editor.submit;
         editor.disableSubmit = !submitKeys.includes("enter");
       }
       const command = getInputCommand(state, config, data, editing ? editor.getText() : "");
@@ -387,6 +407,14 @@ function createAskFlowController(args: {
           }
           return;
         }
+        case "openCancelReason":
+          clearPending();
+          commitState(enterCancelReasonMode(state), { syncSelection: false });
+          return;
+        case "skipQuestion":
+          clearPending();
+          commitState(toggleSkipCurrentQuestion(state), { finish: true });
+          return;
         case "numberShortcut":
           if (handleReviewShortcutNumber(command.digit)) {
             return;
@@ -426,6 +454,7 @@ function createAskFlowController(args: {
     },
     dispose() {
       notificationLifetime.abort();
+      answerTimer.stop();
       remoteFlow?.dispose();
       unsubscribeConfig();
     },

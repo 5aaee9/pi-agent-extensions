@@ -15,12 +15,18 @@ export function isAnswerAnswered(answer?: AskStateAnswer): boolean {
   );
 }
 
+/** Answered, or deliberately skipped: nothing is left for the user to decide. */
+export function isAnswerResolved(answer?: AskStateAnswer): boolean {
+  return !!answer?.skipped || isAnswerAnswered(answer);
+}
+
 export function hasAnswerNotes(answer?: AskStateAnswer): boolean {
   return !!(answer?.note || answer?.optionNotes);
 }
 
 export function isEditingView(state: AskState): boolean {
-  return state.view.kind === "input" || state.view.kind === "note";
+  const { kind } = state.view;
+  return kind === "input" || kind === "note" || kind === "cancelReason";
 }
 
 export function getCurrentQuestion(state: AskState): AskQuestion | undefined {
@@ -90,6 +96,10 @@ export function getCurrentOption(state: AskState): AskDisplayOption | undefined 
 
 export function isQuestionAnswered(state: AskState, questionId: string): boolean {
   return isAnswerAnswered(state.answers[questionId]);
+}
+
+export function isQuestionSkipped(state: AskState, questionId: string): boolean {
+  return state.answers[questionId]?.skipped === true;
 }
 
 export function isQuestionNoteOpen(state: AskState, questionId: string): boolean {

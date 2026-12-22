@@ -12,6 +12,8 @@ type AskInputCommand =
   | { kind: "confirm" }
   | { kind: "cancel" }
   | { kind: "changeQuestionType" }
+  | { kind: "skipQuestion" }
+  | { kind: "openCancelReason" }
   | { kind: "dismiss" }
   | { kind: "showSettings" }
   | { kind: "numberShortcut"; digit: number }
@@ -42,6 +44,10 @@ export function getInputCommand(
   if (state.view.kind === "note") {
     return getEditorInputCommand(noteEditor, noteEditor.save, data, editingText);
   }
+  if (state.view.kind === "cancelReason") {
+    // The reason belongs to no question, so an empty editor must not move between them.
+    return getTextEditorCommand(editor.submit, editor.close, data) ?? { kind: "delegateToEditor" };
+  }
   return getNavigationInputCommand(main, data);
 }
 
@@ -51,11 +57,9 @@ function getEditorInputCommand(
   data: string,
   editingText: string,
 ): AskInputCommand {
-  if (matchesKeys(data, submitKeys)) {
-    return matchesKey(data, "enter") ? { kind: "delegateToEditor" } : { kind: "editSubmit" };
-  }
-  if (matchesKeys(data, bindings.close)) {
-    return { kind: "editClose" };
+  const command = getTextEditorCommand(submitKeys, bindings.close, data);
+  if (command) {
+    return command;
   }
   if (editingText.length === 0) {
     if (matchesKeys(data, bindings.nextTabWhenEmpty)) {
@@ -72,6 +76,17 @@ function getEditorInputCommand(
     }
   }
   return { kind: "delegateToEditor" };
+}
+
+function getTextEditorCommand(
+  submitKeys: readonly string[],
+  closeKeys: readonly string[],
+  data: string,
+): AskInputCommand | undefined {
+  if (matchesKeys(data, submitKeys)) {
+    return matchesKey(data, "enter") ? { kind: "delegateToEditor" } : { kind: "editSubmit" };
+  }
+  return matchesKeys(data, closeKeys) ? { kind: "editClose" } : undefined;
 }
 
 function getNavigationInputCommand(
@@ -95,6 +110,12 @@ function getNavigationInputCommand(
   }
   if (matchesKeys(data, bindings.changeQuestionType)) {
     return { kind: "changeQuestionType" };
+  }
+  if (matchesKeys(data, bindings.skipQuestion)) {
+    return { kind: "skipQuestion" };
+  }
+  if (matchesKeys(data, bindings.cancelWithReason)) {
+    return { kind: "openCancelReason" };
   }
   if (matchesKeys(data, bindings.confirm)) {
     return { kind: "confirm" };

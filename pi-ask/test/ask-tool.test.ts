@@ -26,40 +26,38 @@ function result(event: Record<string, unknown> | undefined) {
 }
 
 describe("ask through the real Pi host", () => {
-  for (const mode of ["json", "rpc"] as const) {
-    it(`persists valid payloads and returns pending questions in ${mode} mode`, async () => {
-      const run = await runAskTool([params], mode);
-      const event = toolResults(run.events)[0];
-      expect(event?.isError).toBe(false);
-      expect(result(event)).toMatchObject({
-        details: {
-          cancelled: true,
-          mode: "submit",
-          questions: [{ id: "goal", label: "Goal", prompt: question.prompt, type: "single" }],
-          answers: {},
-        },
-        content: [{ type: "text", text: expect.stringContaining("requires interactive TUI mode") }],
-      });
-      expect(JSON.stringify(result(event))).toContain("Speed [speed]");
-      expect(JSON.stringify(result(event))).toContain("Type your own [custom]");
-      expect(run.entries.filter((entry) => entry.customType === "ask:payload")).toEqual([
-        expect.objectContaining({
-          data: expect.objectContaining({
-            version: 1,
-            source: "tool",
-            sourceEntryId: "ask-call-0",
-            params,
-          }),
-        }),
-      ]);
-      expect(run.requests).toHaveLength(2);
-      const request = JSON.stringify(run.requests[0]);
-      expect(request).toContain("grounded preferences");
-      expect(request).toContain("@indexyz/pi-ask");
-      expect(request).not.toContain("@eko24ive/pi-ask");
-      expect(run.stderr).toBe("");
+  it("persists valid payloads and returns pending questions without a UI", async () => {
+    const run = await runAskTool([params]);
+    const event = toolResults(run.events)[0];
+    expect(event?.isError).toBe(false);
+    expect(result(event)).toMatchObject({
+      details: {
+        cancelled: true,
+        mode: "submit",
+        questions: [{ id: "goal", label: "Goal", prompt: question.prompt, type: "single" }],
+        answers: {},
+      },
+      content: [{ type: "text", text: expect.stringContaining("requires interactive TUI or RPC") }],
     });
-  }
+    expect(JSON.stringify(result(event))).toContain("Speed [speed]");
+    expect(JSON.stringify(result(event))).toContain("Type your own [custom]");
+    expect(run.entries.filter((entry) => entry.customType === "ask:payload")).toEqual([
+      expect.objectContaining({
+        data: expect.objectContaining({
+          version: 1,
+          source: "tool",
+          sourceEntryId: "ask-call-0",
+          params,
+        }),
+      }),
+    ]);
+    expect(run.requests).toHaveLength(2);
+    const request = JSON.stringify(run.requests[0]);
+    expect(request).toContain("grounded preferences");
+    expect(request).toContain("@indexyz/pi-ask");
+    expect(request).not.toContain("@eko24ive/pi-ask");
+    expect(run.stderr).toBe("");
+  });
 
   it("prepares missing and blank labels before the host schema validation", async () => {
     const run = await runAskTool([

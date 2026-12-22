@@ -5,7 +5,7 @@ type KeyId = Parameters<typeof matchesKey>[1];
 type AskKeymapContext = keyof AskConfigKeymaps;
 type ModifierName = (typeof MODIFIER_ORDER)[number];
 
-type FooterKeymapContext = "default" | "multi" | "submit" | "input" | "note";
+type FooterKeymapContext = "default" | "multi" | "submit" | "input" | "note" | "cancelReason";
 
 const MODIFIER_ORDER = ["ctrl", "shift", "alt", "super"] as const;
 const BASE_KEY_PATTERN = /^(?:[a-z0-9`\-=[\]\\;'.,/!@#$%^&*()_+|~{}:<>?]|f(?:[1-9]|1[0-2]))$/;
@@ -67,6 +67,13 @@ const BASE_KEY_ALIASES: Record<string, string> = {
   arrowright: "right",
 };
 
+/** Actions a file may leave out or turn off, with the contexts their keys must not clash with. */
+const OPTIONAL_ACTIONS = [
+  { context: "global", action: "collapse", clashes: ["global", "main", "editor", "noteEditor"] },
+  { context: "main", action: "skipQuestion", clashes: ["global", "main"] },
+  { context: "main", action: "cancelWithReason", clashes: ["global", "main"] },
+] as const;
+
 export const DEFAULT_ASK_KEYMAPS: AskConfigKeymaps = {
   global: {
     collapse: ["ctrl+]"],
@@ -76,7 +83,9 @@ export const DEFAULT_ASK_KEYMAPS: AskConfigKeymaps = {
   main: {
     confirm: ["enter"],
     cancel: ["esc"],
+    cancelWithReason: ["c"],
     changeQuestionType: ["t"],
+    skipQuestion: ["s"],
     toggle: ["space"],
     nextTab: ["tab", "right"],
     previousTab: ["shift+tab", "left"],
@@ -151,18 +160,26 @@ export function renderFooterKeymaps(config: AskConfig, context: FooterKeymapCont
   const collapse =
     global.collapse.length > 0 ? ` · ${formatBindingLabel(global.collapse)} collapse` : "";
   const settings = `${formatBindingLabel(global.settings)} settings${collapse}`;
+  const skip =
+    main.skipQuestion.length > 0 ? ` · ${formatBindingLabel(main.skipQuestion)} skip` : "";
+  const reason =
+    main.cancelWithReason.length > 0
+      ? ` · ${formatBindingLabel(main.cancelWithReason)} cancel with reason`
+      : "";
 
   switch (context) {
     case "input":
       return ` ${formatBindingLabel(editor.submit)} submit · ${formatBindingLabel(editor.close)} close · ${settings}`;
     case "note":
       return ` ${formatBindingLabel(noteEditor.save)} save · ${formatBindingLabel(noteEditor.close)} close · ${settings}`;
+    case "cancelReason":
+      return ` ${formatBindingLabel(editor.submit)} cancel the form · ${formatBindingLabel(editor.close)} back · ${settings}`;
     case "submit":
-      return ` 1..9 hotkeys · ${formatBindingLabel(main.confirm)} confirm · ${formatBindingLabel(main.cancel)} cancel · ${settings}`;
+      return ` 1..9 hotkeys · ${formatBindingLabel(main.confirm)} confirm · ${formatBindingLabel(main.cancel)} cancel${reason} · ${settings}`;
     case "multi":
-      return ` ${formatBindingLabel(main.toggle)} toggle · ${main.changeQuestionType.join(" / ")} question type · ${formatBindingLabel(main.confirm)} continue · ${formatBindingLabel(main.optionNote)}/${formatBindingLabel(main.questionNote)} note · ${formatBindingLabel(main.cancel)} dismiss · ${settings}`;
+      return ` ${formatBindingLabel(main.toggle)} toggle · ${main.changeQuestionType.join(" / ")} question type · ${formatBindingLabel(main.confirm)} continue${skip} · ${formatBindingLabel(main.optionNote)}/${formatBindingLabel(main.questionNote)} note · ${formatBindingLabel(main.cancel)} dismiss${reason} · ${settings}`;
     case "default":
-      return ` ${main.changeQuestionType.join(" / ")} question type · ${formatBindingLabel(main.confirm)} confirm · ${formatBindingLabel(main.optionNote)}/${formatBindingLabel(main.questionNote)} note · ${formatBindingLabel(main.cancel)} dismiss · ${settings}`;
+      return ` ${main.changeQuestionType.join(" / ")} question type · ${formatBindingLabel(main.confirm)} confirm${skip} · ${formatBindingLabel(main.optionNote)}/${formatBindingLabel(main.questionNote)} note · ${formatBindingLabel(main.cancel)} dismiss${reason} · ${settings}`;
   }
 }
 
@@ -210,8 +227,16 @@ export function normalizeConfiguredKeymaps(
     }
     normalized[context] = contextResult.keymaps as never;
   }
-  if ((candidate as { global: { collapse?: unknown } }).global.collapse === undefined) {
-    normalized.global.collapse = unboundKeys(normalized, DEFAULT_ASK_KEYMAPS.global.collapse);
+  for (const { context, action, clashes } of OPTIONAL_ACTIONS) {
+    const configured = (candidate as Record<string, Record<string, unknown>>)[context]?.[action];
+    if (configured === undefined) {
+      const actions: Record<string, string[]> = normalized[context];
+      actions[action] = unboundKeys(
+        clashes.map((clash) => normalized[clash]),
+        DEFAULT_ASK_KEYMAPS[context] as Record<string, string[]>,
+        action,
+      );
+    }
   }
 
   const globalDuplicate = validateCrossContextConflicts(normalized);
@@ -221,10 +246,19 @@ export function normalizeConfiguredKeymaps(
 }
 
 /** Files written before an action existed keep their own use of its default key. */
-function unboundKeys(keymaps: AskConfigKeymaps, keys: readonly string[]): string[] {
-  const { global, main, editor, noteEditor } = keymaps;
-  const bound = new Set([global, main, editor, noteEditor].flatMap((c) => Object.values(c).flat()));
-  return keys.filter((key) => !bound.has(key));
+function unboundKeys(
+  contexts: ReadonlyArray<Record<string, string[]>>,
+  defaults: Record<string, string[]>,
+  action: string,
+): string[] {
+  const bound = new Set(contexts.flatMap((actions) => Object.values(actions).flat()));
+  return (defaults[action] ?? []).filter((key) => !bound.has(key));
+}
+
+function isOptionalAction(context: AskKeymapContext, action: string): boolean {
+  return OPTIONAL_ACTIONS.some(
+    (optional) => optional.context === context && optional.action === action,
+  );
 }
 
 function normalizeContextKeymaps(
@@ -237,7 +271,7 @@ function normalizeContextKeymaps(
 
   for (const action of Object.keys(defaults)) {
     const rawValue = rawContext[action];
-    if (action === "collapse" && (rawValue === undefined || isEmptyList(rawValue))) {
+    if (isOptionalAction(context, action) && (rawValue === undefined || isEmptyList(rawValue))) {
       normalized[action] = [];
       continue;
     }
@@ -321,7 +355,10 @@ function validateCrossContextConflicts(keymaps: AskConfigKeymaps): string | unde
   return;
 }
 
-export function normalizeLegacyFlatKeymaps(keymaps: unknown): AskConfigKeymaps | undefined {
+/** Leaves the optional actions out, so that they yield to whatever keys the file already uses. */
+export function normalizeLegacyFlatKeymaps(
+  keymaps: unknown,
+): Record<string, Record<string, string[]>> | undefined {
   if (!(keymaps && typeof keymaps === "object") || "main" in keymaps || "global" in keymaps) {
     return;
   }
@@ -330,7 +367,7 @@ export function normalizeLegacyFlatKeymaps(keymaps: unknown): AskConfigKeymaps |
   const coerce = (value: unknown, fallback: string[]) =>
     typeof value === "string" ? [value] : fallback;
 
-  return {
+  const legacy: Record<string, Record<string, string[]>> = {
     ...defaults,
     global: { ...defaults.global, dismiss: coerce(raw.dismiss, defaults.global.dismiss) },
     main: {
@@ -352,6 +389,10 @@ export function normalizeLegacyFlatKeymaps(keymaps: unknown): AskConfigKeymaps |
       close: coerce(raw.cancel, defaults.noteEditor.close),
     },
   };
+  for (const { context, action } of OPTIONAL_ACTIONS) {
+    delete legacy[context]?.[action];
+  }
+  return legacy;
 }
 
 function normalizeKeyId(

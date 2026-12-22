@@ -101,6 +101,8 @@ export interface RpcClient {
     command: Readonly<Record<string, unknown>>,
     timeoutMs?: number,
   ) => Promise<RpcEvent>;
+  /** Answers a dialog an `extension_ui_request` opened; Pi sends no response to it. */
+  readonly answerDialog: (request: RpcEvent, response: Readonly<Record<string, unknown>>) => void;
   /** Sends a prompt and resolves once the session settles after it. */
   readonly prompt: (message: string, timeoutMs?: number) => Promise<void>;
   readonly notifications: () => readonly Notification[];
@@ -175,7 +177,7 @@ function notificationsOf(events: readonly RpcEvent[]): readonly Notification[] {
 function rpcCommands(
   log: EventLog,
   write: (line: string) => unknown,
-): Pick<RpcClient, "send" | "prompt"> {
+): Pick<RpcClient, "send" | "prompt" | "answerDialog"> {
   let nextId = 0;
   const send: RpcClient["send"] = async (command, timeoutMs) => {
     nextId += 1;
@@ -191,6 +193,10 @@ function rpcCommands(
   };
   return {
     send,
+    answerDialog(request, response) {
+      const { id } = request;
+      write(`${JSON.stringify({ type: "extension_ui_response", id, ...response })}\n`);
+    },
     async prompt(message, timeoutMs) {
       const settled = log.next(
         (event) => event["type"] === "agent_settled",

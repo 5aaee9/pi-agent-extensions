@@ -258,7 +258,7 @@ async function runAskAndSendSubmittedResult(
         : undefined,
     }),
   );
-  if (result.cancelled) {
+  if (result.cancelled && !result.cancelReason) {
     ctx.ui.notify("Ask form cancelled.", "info");
     return;
   }

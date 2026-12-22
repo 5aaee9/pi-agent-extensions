@@ -32,6 +32,37 @@ test("files written before the collapse key existed keep every binding they have
   assert.deepEqual(taken.config.keymaps.global.collapse, []);
 });
 
+test("a file that already uses a new optional key keeps its own binding", () => {
+  const { keymaps } = DEFAULT_ASK_CONFIG;
+  const { skipQuestion: _skip, cancelWithReason: _reason, ...main } = keymaps.main;
+  const load = (changed: Record<string, string[]>) =>
+    migrateAskConfig({
+      schemaVersion: 5,
+      keymaps: { ...keymaps, main: { ...main, ...changed } },
+    });
+
+  assert.deepEqual(load({}).config.keymaps, keymaps);
+  const taken = load({ optionNote: ["s"], toggle: ["c"] });
+  assert.equal(taken.notice, undefined);
+  assert.deepEqual(taken.config.keymaps.main.skipQuestion, []);
+  assert.deepEqual(taken.config.keymaps.main.cancelWithReason, []);
+
+  const flat = migrateAskConfig({ schemaVersion: 1, keymaps: { toggle: "s", cancel: "c" } });
+  assert.equal(flat.notice, undefined);
+  assert.deepEqual(flat.config.keymaps.main.toggle, ["s"]);
+  assert.deepEqual(flat.config.keymaps.main.skipQuestion, []);
+});
+
+test("the question timeout is off by default and bounded to whole seconds in a day", () => {
+  const load = (questionTimeoutSeconds?: number) =>
+    migrateAskConfig({ schemaVersion: 5, behaviour: { questionTimeoutSeconds } }).config.behaviour
+      .questionTimeoutSeconds;
+  assert.equal(migrateAskConfig({ schemaVersion: 5 }).config.behaviour.questionTimeoutSeconds, 0);
+  assert.equal(load(90.7), 90);
+  assert.equal(load(-5), 0);
+  assert.equal(load(1e9), 86_400);
+});
+
 test("an empty collapse binding turns collapsing off, and a duplicate one is refused", () => {
   const { keymaps } = DEFAULT_ASK_CONFIG;
   const load = (collapse: string[]) =>

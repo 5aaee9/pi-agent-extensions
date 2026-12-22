@@ -20,7 +20,14 @@ Tested against Pi 1.11.0. Releases use tags `@indexyz/pi-ask@<version>`.
 
 The agent calls `ask_user_question` to open tabbed single-select, multi-select, or preview questions. Each question supports a custom answer, question notes, and option notes. Review answers before submitting, request elaboration, or cancel. Unanswered questions do not block submission.
 
-Press `Ctrl+]` to collapse the form to one line while you read the conversation behind it, and again to bring it back. Answers, notes, and an unfinished draft are kept. While the form is collapsed, it ignores every other key, so nothing can be answered or dismissed by accident. Change or turn off the key with [`keymaps.global.collapse`](docs/configuration.md#collapse-key).
+- Press `s` to skip a question. The agent learns that you skipped it on purpose. A question note (`Shift+N`) tells it why. Press `s` on the question again to undo.
+- Press `c` to cancel the form and tell the agent why. `Esc` in that screen returns to the form and keeps the text.
+
+In a "Type your own" editor these keys type text; press `Esc` first to leave the editor. Both keys are [configurable](docs/configuration.md#optional-keys).
+
+Press `Ctrl+]` to collapse the form to one line while you read the conversation behind it, and again to bring it back. Answers, notes, and an unfinished draft are kept. While the form is collapsed, it ignores every other key, so nothing can be answered or dismissed by accident. Change or turn off the key with [`keymaps.global.collapse`](docs/configuration.md#optional-keys).
+
+By default a form waits until you answer. To let the agent continue without you, set "Continue without an answer after" in `/ask-settings`, or [`behaviour.questionTimeoutSeconds`](docs/configuration.md#behaviourquestiontimeoutseconds). The form counts down during its last minute, and any key stops the countdown for good. When time runs out, the agent is told to use its best judgment and state its assumptions. You can still answer with `/ask:replay`. A form with a question that the agent marked as required always waits.
 
 Commands:
 
@@ -29,7 +36,15 @@ Commands:
 - `/ask:replay`: reopen the latest tool form on the current branch.
 - `/ask-settings`: configure behavior and notifications; `?` opens the same settings while asking.
 
-Unresolved tool forms can recover on session startup, resume, or fork. Non-TUI modes return a cancelled result rather than opening custom UI.
+Unresolved tool forms can recover on session startup, resume, or fork.
+
+## Editors and other RPC clients
+
+In RPC mode the agent's questions open as Pi's own dialogs, one after another. Each dialog lists the options, "Type your own answer", "Skip this question", and "Cancel and tell the agent why". For multi-select questions, pick entries one at a time and finish with "Done". Closing a dialog cancels the whole form.
+
+Dialogs have no notes, elaboration, review step, or way back to an earlier question. The commands above still need a terminal. If your client never answers `extension_ui_request` events, set a question timeout, or the agent waits until you abort the turn.
+
+Print and JSON modes cannot ask. They return a cancelled result that lists the questions.
 
 See [tool contract](docs/contract.md), [configuration](docs/configuration.md), and [local extension events](docs/remote-events.md) for detailed behavior.
 

@@ -7,6 +7,7 @@ import type {
   AskState,
   AskStateAnswer,
 } from "./types.ts";
+import { dismissFlow } from "./state/transitions.ts";
 
 export const PI_ASK_STARTED_EVENT = "@eko24ive/pi-ask:started";
 const PI_ASK_COMPLETED_EVENT = "@eko24ive/pi-ask:completed";
@@ -15,10 +16,11 @@ const PI_ASK_SUBMIT_RESULT_EVENT = "@eko24ive/pi-ask:submit-result";
 
 export type RemoteAskSource = "tool" | "answer" | "answer:again" | "ask:replay" | "ask:resume";
 
-interface RemoteAskAnswer {
+export interface RemoteAskAnswer {
   customText?: string;
   note?: string;
   optionNotes?: Record<string, string>;
+  skipped?: boolean;
   values?: string[];
 }
 
@@ -28,7 +30,7 @@ type RemoteAskResponse =
       kind: "answer";
       mode?: "submit" | "elaborate";
     }
-  | { kind: "cancel" };
+  | { kind: "cancel"; reason?: string };
 
 export interface RemoteAskStartedEvent {
   createdAt: number;
@@ -63,6 +65,12 @@ export interface RemoteAskFlowHandle {
 export interface RemoteAskRuntime {
   disposeAll: () => void;
   startFlow: (flow: RemoteAskFlowInput) => RemoteAskFlowHandle;
+}
+
+export interface RemoteAskFlowOptions {
+  runtime: RemoteAskRuntime;
+  source: RemoteAskSource;
+  toolCallId?: string;
 }
 
 type EventBus = ExtensionAPI["events"];
@@ -159,7 +167,7 @@ export function applyRemoteAskResponse(
   response: RemoteAskResponse,
 ): { state: AskState } & RemoteAskSubmitResolution {
   if (response.kind === "cancel") {
-    return { ok: true, state: { ...state, cancelled: true, completed: true } };
+    return { ok: true, state: dismissFlow(state, response.reason) };
   }
 
   const validation = validateAnswerResponse(state, response);
@@ -243,6 +251,12 @@ function normalizeRemoteAnswer(
       `Question "${question.id}" cannot combine a selected value and custom text.`,
     );
   }
+  if (answer.skipped !== undefined && typeof answer.skipped !== "boolean") {
+    return invalidAnswer(`Skipped for question "${question.id}" must be a boolean.`);
+  }
+  if (answer.skipped && (values.length > 0 || trimmedCustomText)) {
+    return invalidAnswer(`Question "${question.id}" cannot be both skipped and answered.`);
+  }
   if (answer.note !== undefined && typeof answer.note !== "string") {
     return invalidAnswer(`Note for question "${question.id}" must be a string.`);
   }
@@ -287,6 +301,7 @@ function normalizeRemoteAnswer(
       customText: trimmedCustomText ? (answer.customText as string) : undefined,
       note: typeof answer.note === "string" && answer.note.trim() ? answer.note : undefined,
       optionNotes: normalizedOptionNotes,
+      ...(answer.skipped ? { skipped: true } : {}),
     },
   };
 }
@@ -316,7 +331,11 @@ function parseSubmitEvent(
     return fail("Submit response must be an object.");
   }
   if (data.response.kind === "cancel") {
-    return { ok: true, requestId, flowId, response: { kind: "cancel" } };
+    const { reason } = data.response;
+    if (reason !== undefined && typeof reason !== "string") {
+      return fail("Cancel reason must be a string.");
+    }
+    return { ok: true, requestId, flowId, response: { kind: "cancel", reason } };
   }
   if (data.response.kind === "answer") {
     return {

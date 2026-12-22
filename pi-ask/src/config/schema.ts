@@ -50,6 +50,7 @@ const AskConfigFileV5Schema = Type.Object({
       confirmDismissWhenDirty: Type.Optional(Type.Boolean()),
       doublePressReviewShortcuts: Type.Optional(Type.Boolean()),
       presentSingleAsMulti: Type.Optional(Type.Boolean()),
+      questionTimeoutSeconds: Type.Optional(Type.Number()),
       showFooterHints: Type.Optional(Type.Boolean()),
     }),
   ),
@@ -58,6 +59,7 @@ const AskConfigFileV5Schema = Type.Object({
       global: keymapSection(["collapse", "dismiss", "settings"]),
       main: keymapSection([
         "cancel",
+        "cancelWithReason",
         "changeQuestionType",
         "confirm",
         "nextOption",
@@ -66,6 +68,7 @@ const AskConfigFileV5Schema = Type.Object({
         "previousOption",
         "previousTab",
         "questionNote",
+        "skipQuestion",
         "toggle",
       ]),
       editor: keymapSection([...EMPTY_EDITOR_NAV_KEYS, "submit"]),
@@ -89,12 +92,13 @@ export type AskNotificationChannel =
 
 type EmptyEditorNavKey = (typeof EMPTY_EDITOR_NAV_KEYS)[number];
 
+/** `collapse`, `skipQuestion` and `cancelWithReason` may be empty, which turns them off. */
 export interface AskConfigKeymaps {
   editor: Record<EmptyEditorNavKey | "submit", string[]>;
-  /** `collapse` may be empty, which turns collapsing off. */
   global: Record<"collapse" | "dismiss" | "settings", string[]>;
   main: Record<
     | "cancel"
+    | "cancelWithReason"
     | "changeQuestionType"
     | "confirm"
     | "nextOption"
@@ -103,6 +107,7 @@ export interface AskConfigKeymaps {
     | "previousOption"
     | "previousTab"
     | "questionNote"
+    | "skipQuestion"
     | "toggle",
     string[]
   >;
@@ -121,6 +126,8 @@ export interface AskConfig {
     confirmDismissWhenDirty: boolean;
     doublePressReviewShortcuts: boolean;
     presentSingleAsMulti: boolean;
+    /** 0 waits for an answer forever. */
+    questionTimeoutSeconds: number;
     showFooterHints: boolean;
   };
   keymaps: AskConfigKeymaps;

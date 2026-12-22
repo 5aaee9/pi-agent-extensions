@@ -8,6 +8,15 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+export function formatSeconds(total: number): string {
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  return [hours && `${hours}h`, minutes && `${minutes}m`, seconds && `${seconds}s`]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function padToWidth(text: string, width: number): string {
   const padding = width - visibleWidth(text);
   return padding > 0 ? `${text}${" ".repeat(padding)}` : text;

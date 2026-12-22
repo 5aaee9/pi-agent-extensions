@@ -1,5 +1,5 @@
 import type { AskConfig } from "../config/schema.ts";
-import { hasAnswerNotes, isQuestionAnswered, isSubmitTab } from "../state/selectors.ts";
+import { hasAnswerNotes, isAnswerResolved, isSubmitTab } from "../state/selectors.ts";
 import type { AskState } from "../types.ts";
 
 export function maybeAutoSubmitState(state: AskState, config: AskConfig): AskState {
@@ -12,7 +12,8 @@ export function maybeAutoSubmitState(state: AskState, config: AskConfig): AskSta
     return state;
   }
   for (const question of state.questions) {
-    if (!isQuestionAnswered(state, question.id) || hasAnswerNotes(state.answers[question.id])) {
+    const answer = state.answers[question.id];
+    if (!isAnswerResolved(answer) || hasAnswerNotes(answer)) {
       return state;
     }
   }

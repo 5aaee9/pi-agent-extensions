@@ -18,7 +18,7 @@ Remote submit:
 
 ## Started
 
-Emitted after a validated ask UI flow opens.
+Emitted after a validated ask UI flow opens, in TUI or RPC mode.
 
 ```ts
 type PiAskStartedEvent = {
@@ -59,6 +59,7 @@ type PiAskRemoteAnswer = {
   customText?: string;
   note?: string;
   optionNotes?: Record<string, string>;
+  skipped?: boolean;
 };
 ```
 
@@ -66,6 +67,7 @@ Rules:
 
 - `values` must match option `value`s from the started event
 - keys in `answers` must match question ids
+- `skipped: true` marks a question the user chose not to answer; it cannot be combined with `values` or `customText`
 - labels and indices are recomputed by pi-ask
 - a remote `answer` replaces the current answer set; stale UI answers are not merged
 - `mode` defaults to `"submit"`; use `"elaborate"` to complete as an elaboration request
@@ -77,11 +79,11 @@ pi.events.emit("@eko24ive/pi-ask:submit", {
   version: 1,
   requestId: `bridge-${Date.now()}`,
   flowId,
-  response: { kind: "cancel" },
+  response: { kind: "cancel", reason: "Wrong repository" },
 });
 ```
 
-Cancel must be explicit. pi-ask does not infer cancel/approve/deny from labels or button names.
+`reason` is optional and reaches the agent. Cancel must be explicit. pi-ask does not infer cancel/approve/deny from labels or button names.
 
 ## Submit result
 

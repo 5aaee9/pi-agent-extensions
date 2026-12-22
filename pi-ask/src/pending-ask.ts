@@ -131,7 +131,7 @@ async function reopenPendingAsk(
   );
 
   appendPendingAskDismissal(pi, pendingAsk.toolCallId);
-  if (result.cancelled) {
+  if (result.cancelled && !result.cancelReason) {
     ctx.ui.notify(DISMISS_NOTICE, "info");
     return;
   }
