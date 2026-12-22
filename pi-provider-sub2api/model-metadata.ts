@@ -154,14 +154,18 @@ export async function loadCachedModelMetadata(): Promise<ModelMetadataCatalogs |
       allowModelNetwork: false,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return new Map(
-      METADATA_PROVIDERS.map((provider) => [
-        provider,
-        new Map<string, BuiltinModelMetadata>(
-          runtime.getModels(provider).map((model) => [model.id, model]),
-        ),
-      ]),
-    );
+    try {
+      return new Map(
+        METADATA_PROVIDERS.map((provider) => [
+          provider,
+          new Map<string, BuiltinModelMetadata>(
+            runtime.getModels(provider).map((model) => [model.id, model]),
+          ),
+        ]),
+      );
+    } finally {
+      await runtime.dispose?.();
+    }
   } catch {
     // Unreadable catalogs and hosts without ModelRuntime keep the static
     // catalog fallback. Metadata restoration failures must not prevent discovery.
