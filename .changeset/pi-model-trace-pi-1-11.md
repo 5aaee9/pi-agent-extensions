@@ -1,5 +1,5 @@
 ---
-"@indexyz/pi-model-trace": none
+"@indexyz/pi-model-trace": patch
 ---
 
-Update the development and verification baseline to Pi 1.11.0. The extension runtime is unchanged.
+Verify compatibility with Pi 1.11.0.
