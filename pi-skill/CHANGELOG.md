@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+### Minor Changes
+
+- Typing `$` now offers the skills you use most first. Prompts with `$name` or `/skill:name` count, and older uses count less. The counts are kept in `~/.pi/agent/pi-skill-usage.json`.
+
 ## 0.1.49
 
 ### Patch Changes
