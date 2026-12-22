@@ -117,7 +117,16 @@ export default function (pi: ExtensionAPI) {
     updateTodoOverlay();
   });
 
-  pi.on("agent_start", () => {
+  pi.on("agent_start", (_event, ctx) => {
+    let id: string;
+    try {
+      id = sid(ctx);
+    } catch (error) {
+      if (!isStaleCtxError(error)) throw error;
+      return;
+    }
+    // A child session can share this instance; its run is not the panel's next turn.
+    if (id !== getActiveRenderSession()) return;
     todoOverlay?.hideCompletedTasksFromPreviousTurn();
   });
 }

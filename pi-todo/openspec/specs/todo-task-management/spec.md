@@ -66,3 +66,36 @@ The extension SHALL retain a compact custom persistence path for todo calls made
 
 - **WHEN** a direct todo mutation produces both a custom persistence record and a tool result
 - **THEN** replay reconstructs the mutation exactly once
+
+### Requirement: Collapse the panel with the mouse
+
+In Pi's fullscreen mode a plain left click on the panel's heading SHALL collapse or expand the panel. Clicks with a modifier, clicks on other rows, and drags SHALL be left to Pi.
+
+#### Scenario: Heading is clicked
+
+- **WHEN** the user clicks the heading of an expanded panel
+- **THEN** the panel shows its collapsed form, and a later click expands it
+
+### Requirement: Turn the panel off
+
+`maxWidgetLines` set to `0` SHALL draw no panel, including in tool-output expansion mode, and SHALL NOT affect the `todo` tool or `/todos`.
+
+#### Scenario: Panel is off
+
+- **WHEN** `maxWidgetLines` is `0` and tasks exist
+- **THEN** no panel row is drawn
+- **AND** `/todos` still lists the tasks
+
+### Requirement: Completed rows stay until the foreground session's next run
+
+The panel SHALL hide completed rows it has shown when the session it displays starts its next run. A run of any other session SHALL NOT hide them.
+
+#### Scenario: A child session runs
+
+- **WHEN** a child session starts a run while the panel shows a completed task of the main session
+- **THEN** the completed task stays in the panel
+
+#### Scenario: The main session runs again
+
+- **WHEN** the main session starts its next run
+- **THEN** the completed task is hidden and unfinished tasks stay
