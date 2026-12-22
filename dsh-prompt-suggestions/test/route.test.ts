@@ -33,7 +33,7 @@ interface ServerEnvelope {
   type: string;
   rpcId: string;
   result:
-    | { ok: true; value: { state: string; text?: string } }
+    | { ok: true; value: { state: string; texts?: string[] } }
     | { ok: false; error: { code: string; message: string } };
 }
 
@@ -52,7 +52,7 @@ describe("suggestion route", () => {
     expect((await response.json()) as ServerEnvelope).toEqual({
       type: "server-response",
       rpcId: "rpc-1",
-      result: { ok: true, value: { state: "ready", text: "Add a regression test" } },
+      result: { ok: true, value: { state: "ready", texts: ["Add a regression test"], more: true } },
     });
   });
 

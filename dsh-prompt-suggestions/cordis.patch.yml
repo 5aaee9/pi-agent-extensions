@@ -6,3 +6,4 @@
       name: "@indexyz/dsh-prompt-suggestions"
       config:
         enabled: true
+        model: ""

@@ -2,7 +2,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
 
-import { ENDPOINT_WAIT_MS, MAX_HISTORY_TURNS } from "./constants.ts";
+import { ENDPOINT_WAIT_MS, MAX_HISTORY_TURNS, MAX_REQUESTS_PER_TURN } from "./constants.ts";
 import { generateSuggestion, resolveSuggestionRoute } from "./generate.ts";
 import { buildSuggestionPrompt, messageText, selectRecentTurns } from "./history.ts";
 
@@ -14,11 +14,14 @@ interface VolatileField<T> {
 /** The Host half's settings-editable configuration. */
 export interface SuggestionConfig {
   enabled?: boolean | VolatileField<boolean>;
+  /** `provider/model` that writes suggestions; empty follows the conversation. */
+  model?: string | VolatileField<string>;
 }
 
 /** One answer to a browser suggestion query. */
 export type SuggestionReply =
-  | { readonly state: "ready"; readonly text: string }
+  /** Every suggestion for the current reply, oldest first, and whether another may be asked for. */
+  | { readonly state: "ready"; readonly texts: readonly string[]; readonly more: boolean }
   | { readonly state: "pending" }
   | { readonly state: "none" }
   | { readonly state: "disabled" };
@@ -26,36 +29,40 @@ export type SuggestionReply =
 interface SessionSuggestionState {
   watched: boolean;
   completedTurn: number | undefined;
-  status: "none" | "pending" | "ready";
-  text: string;
+  /** Suggestions for the completed turn, oldest first. */
+  texts: readonly string[];
+  /** Model requests spent on the completed turn. */
+  requests: number;
+  /** The generation in flight, if any. */
   controller: AbortController | undefined;
   readonly waiters: Set<() => void>;
 }
 
-function liveEnabled(config: SuggestionConfig): boolean {
-  const value = config.enabled;
-  if (value === undefined) return true;
-  if (typeof value === "boolean") return value;
-  return value.get() ?? true;
+function live<T>(value: T | VolatileField<T> | undefined, fallback: T): T {
+  if (value === undefined) return fallback;
+  if (typeof value === "object" && value !== null && "get" in value) return value.get() ?? fallback;
+  return value;
 }
 
 function newState(): SessionSuggestionState {
   return {
     watched: false,
     completedTurn: undefined,
-    status: "none",
-    text: "",
+    texts: [],
+    requests: 0,
     controller: undefined,
     waiters: new Set(),
   };
 }
 
 function replyOf(state: SessionSuggestionState): SuggestionReply {
-  if (state.status === "ready" && state.text !== "") {
-    return { state: "ready", text: state.text };
-  }
-  if (state.status === "pending") return { state: "pending" };
-  return { state: "none" };
+  if (state.controller !== undefined) return { state: "pending" };
+  if (state.texts.length === 0) return { state: "none" };
+  return {
+    state: "ready",
+    texts: state.texts,
+    more: state.completedTurn !== undefined && state.requests < MAX_REQUESTS_PER_TURN,
+  };
 }
 
 /** Whether a completed turn contains a human prompt and visible assistant text. */
@@ -82,7 +89,8 @@ function turnHasPredictionInput(session: Session, turn: number): boolean {
 }
 
 /**
- * Generate one ephemeral next-message suggestion per eligible completed turn.
+ * Generate one ephemeral next-message suggestion per eligible completed turn,
+ * and a bounded number of others when the user asks to replace it.
  *
  * The engine is deliberately not a session writer: generation reads derived
  * history and streams one auxiliary model response, and the result lives only
@@ -106,30 +114,15 @@ export class SuggestionEngine {
   observe(session: Session, event: SessionEvent): void {
     if (event.type === "turn/start") {
       const state = this.states.get(session.id);
-      if (state === undefined) return;
-      this.cancel(state);
-      state.completedTurn = undefined;
-      state.status = "none";
-      state.text = "";
-      this.notify(state);
+      if (state !== undefined) this.reset(state, undefined);
       return;
     }
     if (event.type !== "turn/end") return;
     const state = this.states.get(session.id);
     if (state === undefined) return;
-    if (event.data.reason.kind !== "completed") {
-      this.cancel(state);
-      state.completedTurn = undefined;
-      state.status = "none";
-      state.text = "";
-      this.notify(state);
-      return;
-    }
-    state.completedTurn = event.data.turn;
-    state.status = "none";
-    state.text = "";
-    if (state.watched && this.enabled()) this.startGeneration(session, state);
-    else this.notify(state);
+    const completed = event.data.reason.kind === "completed";
+    this.reset(state, completed ? event.data.turn : undefined);
+    if (state.watched) this.startGeneration(session, state);
   }
 
   /** Drop every trace of a session that left the store. */
@@ -160,9 +153,14 @@ export class SuggestionEngine {
    * terminal answer.
    * @param rawSessionId - untrusted wire session identity.
    * @param signal - request cancellation from the browser.
+   * @param another - generate one more suggestion for the current reply.
    * @returns the current suggestion state.
    */
-  async request(rawSessionId: string, signal: AbortSignal): Promise<SuggestionReply> {
+  async request(
+    rawSessionId: string,
+    signal: AbortSignal,
+    another = false,
+  ): Promise<SuggestionReply> {
     if (!this.enabled()) return { state: "disabled" };
     const session = this.ctx.sessions.get(SessionId(rawSessionId));
     if (session === undefined) return { state: "none" };
@@ -174,15 +172,17 @@ export class SuggestionEngine {
     }
     state.watched = true;
 
-    if (state.status === "pending") {
+    if (another && state.texts.length > 0) this.startGeneration(session, state);
+
+    if (state.controller !== undefined) {
       await this.waitForChange(state, signal, ENDPOINT_WAIT_MS);
       // The browser aborts this query when the composer disappears, the
-      // session switches, or the switch turns off. No one can observe the
-      // result then, so release the in-flight model call instead of spending
-      // the rest of its deadline.
-      if (signal.aborted && state.status === "pending") {
+      // session switches, the switch turns off, or the user dismisses the
+      // suggestion. No one can observe the result then, so release the
+      // in-flight model call instead of spending the rest of its deadline.
+      if (signal.aborted && state.controller !== undefined) {
         this.cancel(state);
-        state.completedTurn = undefined;
+        if (state.texts.length === 0) state.completedTurn = undefined;
         this.notify(state);
       }
     }
@@ -192,25 +192,23 @@ export class SuggestionEngine {
   }
 
   private enabled(): boolean {
-    return liveEnabled(this.config);
+    return live(this.config.enabled, true);
   }
 
   private startGeneration(session: Session, state: SessionSuggestionState): void {
     const turn = state.completedTurn;
     if (
       turn === undefined ||
-      state.status === "pending" ||
+      state.requests >= MAX_REQUESTS_PER_TURN ||
       state.controller !== undefined ||
       !this.enabled() ||
       !turnHasPredictionInput(session, turn)
     ) {
-      state.status = "none";
-      this.notify(state);
       return;
     }
     const controller = new AbortController();
     state.controller = controller;
-    state.status = "pending";
+    state.requests += 1;
     void this.runGeneration(session, state, controller);
   }
 
@@ -221,18 +219,19 @@ export class SuggestionEngine {
   ): Promise<void> {
     try {
       const turns = selectRecentTurns(session.deriveMessages(), MAX_HISTORY_TURNS);
-      if (turns.length === 0) {
-        this.finish(state, controller, "none", "");
-        return;
-      }
-      const route = await resolveSuggestionRoute(this.ctx.llm, session, controller.signal);
-      if (route === undefined) {
-        this.finish(state, controller, "none", "");
-        return;
-      }
-      const prompt = buildSuggestionPrompt(turns);
+      const prompt = buildSuggestionPrompt(turns, state.texts);
       if (prompt === "") {
-        this.finish(state, controller, "none", "");
+        this.finish(state, controller, "");
+        return;
+      }
+      const route = await resolveSuggestionRoute(
+        this.ctx.llm,
+        session,
+        controller.signal,
+        live(this.config.model, ""),
+      );
+      if (route === undefined) {
+        this.finish(state, controller, "");
         return;
       }
       const text = await generateSuggestion(
@@ -242,40 +241,36 @@ export class SuggestionEngine {
         session.id,
         controller.signal,
       );
-      this.finish(state, controller, text === "" ? "none" : "ready", text);
+      this.finish(state, controller, text);
     } catch (error) {
       if (!controller.signal.aborted) {
         this.ctx.logger.debug(
           `prompt-suggestions: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      this.finish(state, controller, "none", "");
+      this.finish(state, controller, "");
     }
   }
 
-  private finish(
-    state: SessionSuggestionState,
-    controller: AbortController,
-    status: "none" | "ready",
-    text: string,
-  ): void {
+  private finish(state: SessionSuggestionState, controller: AbortController, text: string): void {
     if (state.controller !== controller) return;
     state.controller = undefined;
-    if (controller.signal.aborted) {
-      state.status = "none";
-      state.text = "";
-    } else {
-      state.status = status;
-      state.text = text;
-    }
+    if (text !== "" && !state.texts.includes(text)) state.texts = [...state.texts, text];
     this.notify(state);
   }
 
   private cancel(state: SessionSuggestionState): void {
     state.controller?.abort();
     state.controller = undefined;
-    state.status = "none";
-    state.text = "";
+  }
+
+  /** Forget the previous reply's suggestions. */
+  private reset(state: SessionSuggestionState, completedTurn: number | undefined): void {
+    this.cancel(state);
+    state.completedTurn = completedTurn;
+    state.texts = [];
+    state.requests = 0;
+    this.notify(state);
   }
 
   private notify(state: SessionSuggestionState): void {

@@ -7,10 +7,16 @@ import { SuggestionOverlay } from "./overlay.tsx";
 import { SettingsItem } from "./settings.tsx";
 
 /** Services required before this browser half can register its slots. */
-export const inject = ["connection", "locale", "slots", "remote.settings"] as const;
+export const inject = [
+  "connection",
+  "locale",
+  "slots",
+  "remote.settings",
+  "remote.models",
+] as const;
 
 /**
- * Register the composer overlay and the General settings switch.
+ * Register the composer overlay and the General settings row.
  *
  * The slot bodies are wrapped in a local error boundary: a composer or settings
  * rendering failure degrades this plugin only, never the host page.

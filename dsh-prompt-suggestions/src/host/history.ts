@@ -5,6 +5,7 @@ import {
   MAX_HISTORY_TURNS,
   MAX_INPUT_BYTES,
   MAX_SUGGESTION_CHARS,
+  SUGGESTED_PREFIX,
   SUGGESTION_INSTRUCTIONS,
 } from "./constants.ts";
 
@@ -88,12 +89,17 @@ function clipJsonText(text: string, maxBytes: number): string {
  * Oldest turns are dropped first; when one turn alone exceeds the budget, both
  * sides are clipped at code-point boundaries while preserving valid JSON.
  * @param turns - completed exchanges, oldest first.
+ * @param suggested - suggestions already shown for this reply.
  * @returns the user text for the auxiliary request, or an empty string when no
  *   usable payload fits.
  */
-export function buildSuggestionPrompt(turns: readonly ConversationTurn[]): string {
+export function buildSuggestionPrompt(
+  turns: readonly ConversationTurn[],
+  suggested: readonly string[] = [],
+): string {
   if (turns.length === 0) return "";
-  const overhead = Buffer.byteLength(SUGGESTION_INSTRUCTIONS + INPUT_PREFIX, "utf8");
+  const suffix = suggested.length === 0 ? "" : SUGGESTED_PREFIX + JSON.stringify(suggested);
+  const overhead = Buffer.byteLength(SUGGESTION_INSTRUCTIONS + INPUT_PREFIX + suffix, "utf8");
   const budget = MAX_INPUT_BYTES - overhead - 2;
   if (budget <= 0) return "";
 
@@ -122,7 +128,7 @@ export function buildSuggestionPrompt(turns: readonly ConversationTurn[]): strin
     if (Buffer.byteLength(json, "utf8") > budget) return "";
   }
 
-  const prompt = INPUT_PREFIX + json;
+  const prompt = INPUT_PREFIX + json + suffix;
   if (
     Buffer.byteLength(SUGGESTION_INSTRUCTIONS, "utf8") + Buffer.byteLength(prompt, "utf8") >
     MAX_INPUT_BYTES

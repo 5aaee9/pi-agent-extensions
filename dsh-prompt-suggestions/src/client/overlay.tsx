@@ -6,16 +6,19 @@ import type { Translate } from "./dictionary.ts";
 import { setEnabled, useEnabled } from "./enabled.ts";
 import { createGhost, findComposer, placeGhost } from "./ghost.ts";
 import type { GhostElements } from "./ghost.ts";
-import { acceptKeyOf, hasCustomBinding, menuOpen } from "./input.ts";
-import { requestSuggestion } from "./query.ts";
-import { readEnabled } from "./settings-client.ts";
+import { gestureOf, hasCustomBinding, menuOpen } from "./input.ts";
+import { awaitSuggestion } from "./query.ts";
+import { readSettings } from "./settings-client.ts";
 
-/** Delay before re-asking while the Host reports an in-flight generation. */
-const RETRY_MS = 1_500;
-/** Delay before retrying after a transport failure. */
-const ERROR_RETRY_MS = 3_000;
-/** Consecutive transport failures before the overlay stops asking for this session. */
-const MAX_TRANSPORT_RETRIES = 5;
+/** Every suggestion fetched for the current reply and the one on screen. */
+interface Shown {
+  readonly texts: readonly string[];
+  readonly index: number;
+  /** Whether the Host may still be asked for another. */
+  readonly more: boolean;
+}
+
+const NOTHING: Shown = { texts: [], index: 0, more: false };
 
 /**
  * Dim next-message suggestion for the resident composer.
@@ -24,8 +27,8 @@ const MAX_TRANSPORT_RETRIES = 5;
  * the native placeholder so it shares the editor's exact geometry without
  * touching Lexical. Acceptance inserts into the draft through the public
  * `InputActions` face and never submits. Escape, typing, a popup, attachments,
- * a claimed command, paste and custom Tab/Right-Arrow bindings all win over the
- * suggestion.
+ * a claimed command, paste and custom bindings of the same keys all win over the
+ * suggestion. Down Arrow replaces it with another one.
  * @param props - session identity, composer hooks/actions, and translator.
  * @returns the hidden anchor.
  */
@@ -43,8 +46,10 @@ export function SuggestionOverlay({
   const blank = useSession((state) => state.blank);
   const openState = useSession((state) => state.openState);
   const enabled = useEnabled();
-  const [suggestion, setSuggestion] = useState("");
-  const [dismissed, setDismissed] = useState("");
+  const [shown, setShown] = useState<Shown>(NOTHING);
+  const [asking, setAsking] = useState(false);
+  const anotherRef = useRef<AbortController>();
+  const suggestion = shown.texts[shown.index] ?? "";
   const [themeTick, setThemeTick] = useState(0);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const composingRef = useRef(false);
@@ -55,7 +60,14 @@ export function SuggestionOverlay({
 
   const empty = draft === "" && phase === "plain" && attachments.length === 0;
   const eligible = enabled && empty && !running && !blank && openState === "open";
-  const visible = eligible && suggestion !== "" && suggestion !== dismissed;
+  const visible = eligible && suggestion !== "";
+
+  /** Drop the suggestion, and the request for another one if it is running. */
+  const hide = (): void => {
+    anotherRef.current?.abort();
+    setAsking(false);
+    setShown(NOTHING);
+  };
 
   // The Host stays authoritative; this read only mirrors its switch into the
   // shared browser store so the Settings row can hide the overlay immediately.
@@ -63,7 +75,7 @@ export function SuggestionOverlay({
     let cancelled = false;
     const face = clientService<SettingsFace>("remote.settings");
     if (face === undefined) return;
-    void readEnabled(face)
+    void readSettings(face)
       .then((state) => {
         if (!cancelled && state.found) setEnabled(state.enabled);
       })
@@ -73,24 +85,11 @@ export function SuggestionOverlay({
     };
   }, []);
 
-  useEffect(() => {
-    setSuggestion("");
-    setDismissed("");
-  }, [sessionId]);
+  useEffect(() => hide, [sessionId]);
 
   useEffect(() => {
-    if (running) {
-      setSuggestion("");
-      setDismissed("");
-    }
-  }, [running]);
-
-  useEffect(() => {
-    if (!enabled) {
-      setSuggestion("");
-      setDismissed("");
-    }
-  }, [enabled]);
+    if (running || !enabled) hide();
+  }, [running, enabled]);
 
   // Ask for the session whether or not the draft is empty: the first query
   // marks the session watched, and a completed turn must generate even when the
@@ -102,42 +101,37 @@ export function SuggestionOverlay({
     if (connection === undefined || !enabled || sessionId === "" || blank) return;
     if (openState !== "open") return;
     const controller = new AbortController();
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    const load = async (): Promise<void> => {
-      try {
-        const reply = await requestSuggestion(connection, sessionId, controller.signal);
-        if (disposed) return;
-        failures = 0;
-        if (reply.state === "ready") {
-          setSuggestion(reply.text);
-          setDismissed("");
-          return;
-        }
-        if (reply.state === "pending") {
-          timer = setTimeout(() => void load(), RETRY_MS);
-          return;
-        }
-        if (reply.state === "disabled") {
-          setEnabled(false);
-          return;
-        }
-        setSuggestion("");
-      } catch {
-        if (disposed || controller.signal.aborted) return;
-        failures += 1;
-        if (failures >= MAX_TRANSPORT_RETRIES) return;
-        timer = setTimeout(() => void load(), ERROR_RETRY_MS);
-      }
-    };
-    void load();
-    return () => {
-      disposed = true;
-      controller.abort();
-      if (timer !== undefined) clearTimeout(timer);
-    };
+    void awaitSuggestion(connection, sessionId, controller.signal).then((reply) => {
+      if (reply === undefined) return;
+      if (reply.state === "ready") setShown({ ...reply, index: 0 });
+      else if (reply.state === "disabled") setEnabled(false);
+      else setShown(NOTHING);
+    });
+    return () => controller.abort();
   }, [sessionId, connection, enabled, running, blank, openState]);
+
+  /**
+   * Step to the next suggestion, asking the Host for a new one after the last.
+   * Once the Host has no more, or its model repeats itself, the step wraps.
+   */
+  const next = (): void => {
+    if (asking) return;
+    const wrapped = (shown.index + 1) % shown.texts.length;
+    if (wrapped !== 0 || !shown.more || connection === undefined) {
+      setShown({ ...shown, index: wrapped });
+      return;
+    }
+    const controller = new AbortController();
+    anotherRef.current = controller;
+    setAsking(true);
+    void awaitSuggestion(connection, sessionId, controller.signal, true).then((reply) => {
+      if (controller.signal.aborted) return;
+      setAsking(false);
+      if (reply?.state !== "ready") return;
+      const grew = reply.texts.length > shown.texts.length;
+      setShown({ ...reply, index: grew ? reply.texts.length - 1 : 0 });
+    });
+  };
 
   // Repaint over the native placeholder while a suggestion is visible. The
   // placeholder is hidden with `visibility`, so the composer never reflows.
@@ -145,8 +139,10 @@ export function SuggestionOverlay({
     if (!visible || ghost === undefined) return;
     const parts = findComposer(anchorRef.current);
     if (parts === undefined) return;
-    return placeGhost(ghost, suggestion, parts.placeholder);
-  }, [visible, suggestion, ghost, themeTick]);
+    const cycles = shown.more || shown.texts.length > 1;
+    const hint = asking ? "…" : cycles ? "Tab · ↓" : "Tab";
+    return placeGhost(ghost, suggestion, hint, parts.placeholder);
+  }, [visible, suggestion, shown, asking, ghost, themeTick]);
 
   // Theme providers can swap tokens without remounting; repaint so the copied
   // placeholder color and geometry follow the new theme.
@@ -166,9 +162,7 @@ export function SuggestionOverlay({
   useEffect(() => {
     if (!visible) return;
     const accept = (): void => {
-      if (!inputActions.insertText(suggestion, inputActions.captureInsertion())) return;
-      setDismissed(suggestion);
-      setSuggestion("");
+      if (inputActions.insertText(suggestion, inputActions.captureInsertion())) hide();
     };
     const onCompositionStart = (): void => {
       composingRef.current = true;
@@ -192,17 +186,20 @@ export function SuggestionOverlay({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        setDismissed(suggestion);
-        setSuggestion("");
+        hide();
         return;
       }
-      const code = acceptKeyOf(event);
-      if (code === undefined || hasCustomBinding(clientService<ShortcutsFace>("shortcuts"), code)) {
+      const gesture = gestureOf(event);
+      if (
+        gesture === undefined ||
+        hasCustomBinding(clientService<ShortcutsFace>("shortcuts"), gesture.code)
+      ) {
         return;
       }
       event.preventDefault();
       event.stopImmediatePropagation();
-      accept();
+      if (gesture.action === "accept") accept();
+      else next();
     };
     const onPaste = (event: ClipboardEvent): void => {
       const parts = findComposer(anchorRef.current);
@@ -214,8 +211,7 @@ export function SuggestionOverlay({
       ) {
         return;
       }
-      setDismissed(suggestion);
-      setSuggestion("");
+      hide();
     };
     const parts = findComposer(anchorRef.current);
     parts?.editor.addEventListener("compositionstart", onCompositionStart);
@@ -228,7 +224,7 @@ export function SuggestionOverlay({
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("paste", onPaste, true);
     };
-  }, [visible, suggestion, inputActions]);
+  }, [visible, shown, asking, inputActions]);
 
   return (
     <span ref={anchorRef} hidden aria-hidden="true" data-prompt-suggestions-anchor={t("label")} />

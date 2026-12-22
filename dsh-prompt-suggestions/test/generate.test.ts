@@ -192,6 +192,17 @@ describe("conversation route resolution", () => {
     ).resolves.toEqual({ provider: PROVIDER, model: PLAIN_MODEL, reasoningEffort: undefined });
   });
 
+  it("uses a configured model, whose ID may contain slashes, instead of the session's", async () => {
+    const { ctx, session } = await createLlmPlane();
+    const { signal } = new AbortController();
+    await expect(
+      resolveSuggestionRoute(ctx.llm, session, signal, `${PROVIDER}/${MODEL}`),
+    ).resolves.toEqual(route);
+    await expect(
+      resolveSuggestionRoute(ctx.llm, session, signal, "vendor/family/model"),
+    ).resolves.toEqual({ provider: "vendor", model: "family/model" });
+  });
+
   it("keeps the working route when the real capability lookup fails", async () => {
     const { ctx, session } = await createLlmPlane();
     addRequestHeader(session, "vendor", "big");

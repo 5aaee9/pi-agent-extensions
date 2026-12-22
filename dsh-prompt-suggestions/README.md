@@ -2,7 +2,7 @@
 
 Dim next-message suggestions for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) composer.
 
-After a successful reply, the empty composer shows a short message the user is likely to send next. Press <kbd>Tab</kbd> or <kbd>→</kbd> to add it to the draft, then <kbd>Enter</kbd> yourself. Press <kbd>Esc</kbd> to dismiss it. The plugin never sends the suggestion automatically.
+After a successful reply, the empty composer shows a short message the user is likely to send next. Press <kbd>Tab</kbd> or <kbd>→</kbd> to add it to the draft, then <kbd>Enter</kbd> yourself. Press <kbd>↓</kbd> for a different suggestion or <kbd>Esc</kbd> to dismiss it. The plugin never sends the suggestion automatically.
 
 ## Install
 
@@ -26,32 +26,48 @@ Restart the Harness for the Host half and refresh the page for the browser half.
 
 ## Settings
 
-**Settings → General → Next-message suggestions** has one global switch. The value is stored in the `prompt-suggestions` Host settings namespace and applies immediately. The switch reports read-only profiles, revision conflicts, and unavailable settings without affecting the rest of the page.
+**Settings → General → Next-message suggestions** has two controls:
+
+- The switch turns suggestions on or off everywhere.
+- **Model** chooses the model that writes suggestions. **Same as the conversation** is the default. Choose a small, cheap model here to keep suggestions from using an expensive conversation model.
+
+Both are stored in the `prompt-suggestions` Host settings namespace and apply immediately. In a profile patch, `model` is `provider/model-id`, and an empty value follows the conversation:
+
+```yaml
+- id: prompt-suggestions
+  config:
+    enabled: true
+    model: deepseek/deepseek-chat
+```
+
+If the chosen model is unavailable or fails, no suggestion appears; the plugin does not switch back to the conversation's model. The row reports read-only profiles, revision conflicts, and unavailable settings without affecting the rest of the page.
 
 ## Behavior
 
 - A suggestion is generated only after a **live completed turn** that contains a direct human message and visible assistant text. Failed, aborted, interrupted, blocked, max-token, text-free, restored, replayed, and replayed/forked turns do not trigger generation.
 - The composer marks its session watched on the first query, even when the draft is not empty. A session whose composer was never open does not spend a request.
-- The suggestion uses the conversation's current provider/model and the lowest reasoning effort that route advertises (`low`, then `off`/`minimal`/`none`, otherwise the lowest available).
+- The suggestion uses the chosen model, or the conversation's current provider/model when none is chosen, with the lowest reasoning effort that route advertises (`low`, then `off`/`minimal`/`none`, otherwise the lowest available).
+- <kbd>↓</kbd> asks for one more suggestion and tells the model which ones you already saw. Each reply gets at most three extra suggestions; after that, <kbd>↓</kbd> cycles through the ones it has. If the model repeats itself, <kbd>↓</kbd> returns to the first one.
 - Only the **eight most recent visible user/assistant exchanges** are sent, bounded to 4,096 UTF-8 bytes. Reasoning, tool results, tool arguments, system prompts, synthetic context, attachments, hooks, connectors, and environment state are never sent.
 - The auxiliary call is tool-free, writes no session events, inherits no goal, does not appear in the conversation, and is discarded after the turn. It has a **30-second deadline** and 512 output tokens.
 - A new turn, session switch, or disabled switch invalidates the pending result and aborts the in-flight auxiliary call.
 
 ### Keys and priority
 
-| Input                                  | Result                                                 |
-| -------------------------------------- | ------------------------------------------------------ |
-| <kbd>Tab</kbd> / <kbd>→</kbd>          | Append the suggestion to the editable draft; no submit |
-| <kbd>Esc</kbd>                         | Dismiss the suggestion                                 |
-| Typing or pasting                      | Hides the suggestion; clearing the draft re-shows it   |
-| Existing draft, attachment, open menu  | No ghost text / no key interception                    |
-| Custom bare Tab or Right-Arrow binding | The custom shortcut wins                               |
+| Input                                 | Result                                                 |
+| ------------------------------------- | ------------------------------------------------------ |
+| <kbd>Tab</kbd> / <kbd>→</kbd>         | Append the suggestion to the editable draft; no submit |
+| <kbd>↓</kbd>                          | Show a different suggestion                            |
+| <kbd>Esc</kbd>                        | Dismiss the suggestion                                 |
+| Typing or pasting                     | Hides the suggestion; clearing the draft re-shows it   |
+| Existing draft, attachment, open menu | No ghost text / no key interception                    |
+| Custom bare Tab, → or ↓ binding       | The custom shortcut wins                               |
 
 IME composition is ignored, and the ghost row is hidden from the accessibility tree.
 
 ## Cost and privacy
 
-Each eligible live reply adds **one auxiliary model request**. The request is real token and latency cost, so keep the switch off if that is not wanted. Opening a session after a reload does not generate for its already-completed history; the first live completed turn after the composer is watched does.
+Each eligible live reply adds **one auxiliary model request**, and each new suggestion you ask for with <kbd>↓</kbd> adds another, up to four per reply. With a separate **Model**, the recent exchanges listed above go to that model's provider, which may not be the one you are chatting with. The request is real token and latency cost, so keep the switch off if that is not wanted. Opening a session after a reload does not generate for its already-completed history; the first live completed turn after the composer is watched does.
 
 The suggestion is ephemeral Host memory: a reload, session replay, or Harness restart drops it. It is never persisted and never submitted. Model output is normalized to one plain-text line capped at 200 Unicode code points; empty, tool-call, non-stop, or malformed output produces no suggestion.
 

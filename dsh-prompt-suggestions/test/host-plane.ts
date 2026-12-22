@@ -66,23 +66,27 @@ interface HostPlane {
   /** Dispatch one raw request through the real Connection service's `/api` handler. */
   dispatch(request: Request): Promise<Response>;
   /** Query the plugin's route through the real Connection service's `/api` handler. */
-  query(sessionId: string, signal?: AbortSignal): Promise<SuggestionReply>;
+  query(sessionId: string, signal?: AbortSignal, another?: boolean): Promise<SuggestionReply>;
 }
 
 const VOLATILE_WRITE = Symbol.for("cosmokit.volatile.write");
 
 /** Build the real validated config the Loader would pass to the plugin. */
-export function liveConfig(enabled = true): LiveConfig {
-  return Config({ enabled });
+export function liveConfig(enabled = true, model = ""): LiveConfig {
+  return Config({ enabled, model });
 }
 
 /** Write the live reference exactly as the Host settings service does. */
-export function setLiveEnabled(config: LiveConfig, enabled: boolean): void {
-  const field: unknown = Reflect.get(config as object, "enabled");
-  if (typeof field !== "object" || field === null) throw new Error("enabled must be a live field");
+export function setLive(
+  config: LiveConfig,
+  key: "enabled" | "model",
+  value: boolean | string,
+): void {
+  const field: unknown = Reflect.get(config as object, key);
+  if (typeof field !== "object" || field === null) throw new Error(`${key} must be a live field`);
   const write: unknown = Reflect.get(field, VOLATILE_WRITE);
-  if (typeof write !== "function") throw new Error("enabled must be a live field");
-  write.call(field, enabled);
+  if (typeof write !== "function") throw new Error(`${key} must be a live field`);
+  write.call(field, value);
 }
 
 /** The `llm-pi-ai` providers table pointing the declared route at `baseURL`. */
@@ -177,7 +181,7 @@ export async function createHostPlane(
     server,
     plugin,
     dispatch,
-    query: (sessionId, signal) => querySuggestion(dispatch, sessionId, signal),
+    query: (sessionId, signal, another) => querySuggestion(dispatch, sessionId, signal, another),
   };
 }
 
@@ -273,7 +277,7 @@ export function promptOf(options: GenerateOptions): string {
 
 /** One suggestion answer as the route returns it. */
 type SuggestionReply =
-  | { readonly state: "ready"; readonly text: string }
+  | { readonly state: "ready"; readonly texts: readonly string[]; readonly more: boolean }
   | { readonly state: "pending" }
   | { readonly state: "none" }
   | { readonly state: "disabled" };
@@ -282,6 +286,7 @@ async function querySuggestion(
   dispatch: (request: Request) => Promise<Response>,
   sessionId: string,
   signal?: AbortSignal,
+  another?: boolean,
 ): Promise<SuggestionReply> {
   const response = await dispatch(
     new Request("http://localhost/api/prompt-suggestions/suggest", {
@@ -292,7 +297,7 @@ async function querySuggestion(
         type: "client-request",
         rpcId: "test-rpc",
         method: "prompt-suggestions/suggest",
-        payload: { sessionId },
+        payload: { sessionId, another },
       }),
     }),
   );

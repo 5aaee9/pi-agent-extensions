@@ -45,6 +45,36 @@ describe("settings.general.item in the live General tab", () => {
     await harness.closePages();
   }, 180_000);
 
+  it("saves another model for suggestions and asks that model after the next reply", async () => {
+    await harness.ensureSwitch(true);
+    const page = await harness.newPage();
+    await openSettingsSheet(page, harness.live().plane.pageUrl, ROW);
+    await harness.rowSettled(page);
+    const picker = page.locator(`${ROW} select`);
+    expect(await picker.inputValue()).toBe("");
+    await picker.selectOption({ label: "Small model" });
+    await expect
+      .poll(async () => (await harness.readRow(page)).status, { timeout: 10_000 })
+      .toBe(copy.saved);
+
+    const session = await harness.freshSession();
+    await harness.turnWithSuggestion(session);
+    expect(harness.script.mains.at(-1)!.request.body["model"]).toBe("local-model");
+    expect(harness.script.suggestions.at(-1)!.request.body["model"]).toBe("small-model");
+
+    const reader = await harness.newPage();
+    await openSettingsSheet(reader, harness.live().plane.pageUrl, ROW);
+    await harness.rowSettled(reader);
+    await expect
+      .poll(async () => await reader.locator(`${ROW} select`).inputValue(), { timeout: 10_000 })
+      .toBe("local/small-model");
+    await reader.locator(`${ROW} select`).selectOption({ label: copy.sameModel });
+    await expect
+      .poll(async () => (await harness.readRow(reader)).status, { timeout: 10_000 })
+      .toBe(copy.saved);
+    await harness.closePages();
+  }, 180_000);
+
   it("reloads the accepted value after a revision conflict before writing again", async () => {
     await harness.ensureSwitch(true);
     const stale = await harness.newPage();

@@ -18,11 +18,12 @@ export function menuOpen(doc: Document): boolean {
 }
 
 /**
- * Whether the user assigned a bare Tab or Right Arrow to another command.
+ * Whether the user assigned a bare suggestion key to another command.
  *
  * Editable and fixed shortcut rows are both consulted, because either may own
  * a physical combination. A binding with modifiers does not conflict with the
- * bare acceptance keys used here.
+ * bare keys used here, and neither does a menu's key: `menuOpen` already
+ * leaves the keyboard to an open menu.
  * @param shortcuts - the optional client shortcut registry.
  * @param code - physical `KeyboardEvent.code` of the candidate key.
  * @returns true when another action reserves the bare key.
@@ -36,20 +37,28 @@ export function hasCustomBinding(shortcuts: ShortcutsFace | undefined, code: str
     if (entry.binding !== null && bare(entry.binding)) return true;
   }
   for (const entry of shortcuts?.fixedCatalog?.getSnapshot() ?? []) {
-    if (entry.bindings.some(bare)) return true;
+    if (entry.group !== "menus" && entry.bindings.some(bare)) return true;
   }
   return false;
 }
 
+/** What each bare key does while a suggestion is visible. */
+const GESTURES: Readonly<Record<string, "accept" | "next">> = {
+  Tab: "accept",
+  ArrowRight: "accept",
+  ArrowDown: "next",
+};
+
 /**
- * Normalize the two acceptance keys.
+ * Read one suggestion gesture.
  * @param event - composer keydown.
- * @returns the physical code to accept, or undefined when this is not a bare
- *   acceptance gesture.
+ * @returns the physical code and what it does, or undefined when this is not a
+ *   bare suggestion key.
  */
-export function acceptKeyOf(event: KeyboardEvent): "Tab" | "ArrowRight" | undefined {
+export function gestureOf(
+  event: KeyboardEvent,
+): { readonly code: string; readonly action: "accept" | "next" } | undefined {
   if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return undefined;
-  if (event.key === "Tab") return "Tab";
-  if (event.key === "ArrowRight") return "ArrowRight";
-  return undefined;
+  const action = GESTURES[event.key];
+  return action === undefined ? undefined : { code: event.key, action };
 }

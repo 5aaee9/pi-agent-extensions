@@ -26,7 +26,7 @@ export type RemoteResult<T> =
 export interface NamespaceView {
   readonly ns: string;
   readonly revision?: number;
-  readonly value?: { readonly enabled?: boolean };
+  readonly value?: { readonly enabled?: boolean; readonly model?: string };
 }
 
 /** Body of `settings.describe()`. */
@@ -43,6 +43,18 @@ export interface SettingsFace {
     patch: Record<string, unknown>,
     revision?: number,
   ): Promise<RemoteResult<NamespaceView>>;
+}
+
+/** One provider and its models inside the live catalog. */
+export interface ModelGroup {
+  readonly id: string;
+  readonly name?: string;
+  readonly models: readonly { readonly id: string; readonly name?: string }[];
+}
+
+/** The `models` Remote namespace face, read only for the model picker. */
+export interface ModelsFace {
+  catalog(): Promise<RemoteResult<{ readonly groups: readonly ModelGroup[] }>>;
 }
 
 /** The generic Connection call face the suggestion query uses. */
@@ -77,6 +89,8 @@ interface ShortcutCatalogEntry {
 /** One fixed, owner-held shortcut row. */
 interface ShortcutFixedEntry {
   readonly bindings: readonly NormalizedShortcutBinding[];
+  /** `menus` rows hold their keys only while a menu is open. */
+  readonly group: string;
 }
 
 /** The subset of the `shortcuts` service consulted before accepting a key. */
@@ -138,7 +152,7 @@ export interface OverlayProps {
 
 /** One suggestion answer returned by the Host route. */
 export type SuggestionReply =
-  | { readonly state: "ready"; readonly text: string }
+  | { readonly state: "ready"; readonly texts: readonly string[]; readonly more: boolean }
   | { readonly state: "pending" }
   | { readonly state: "none" }
   | { readonly state: "disabled" };

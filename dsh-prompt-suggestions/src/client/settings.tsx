@@ -1,19 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 
-import type { SettingsFace } from "./contracts.ts";
+import type { ModelGroup, ModelsFace, SettingsFace } from "./contracts.ts";
 import { NS } from "./contracts.ts";
 import { clientService } from "./context.ts";
 import type { Translate } from "./dictionary.ts";
 import { setEnabled } from "./enabled.ts";
-import type { EnabledSettings } from "./settings-client.ts";
-import { readEnabled } from "./settings-client.ts";
+import type { SuggestionSettings } from "./settings-client.ts";
+import { readSettings } from "./settings-client.ts";
 import { settingsStyles } from "./styles.ts";
 
+/** The user-editable values of the row. */
+type Values = Pick<SuggestionSettings, "enabled" | "model">;
+
+/** Catalog entries for the picker, keeping a saved model the catalog no longer lists. */
+function modelOptions(groups: readonly ModelGroup[], saved: string): readonly ModelGroup[] {
+  const usable = groups.filter((group) => group.models.length > 0);
+  if (
+    saved === "" ||
+    usable.some((group) => group.models.some((model) => `${group.id}/${model.id}` === saved))
+  ) {
+    return usable;
+  }
+  const slash = saved.indexOf("/");
+  return [{ id: saved.slice(0, slash), models: [{ id: saved.slice(slash + 1) }] }, ...usable];
+}
+
 /**
- * General settings row for the global enable switch.
+ * General settings row for the global enable switch and the suggestion model.
  *
- * The switch saves immediately through the revision-guarded Host settings
+ * Each control saves immediately through the revision-guarded Host settings
  * service. A conflict reloads the accepted values before another write; a
  * read-only profile and a missing settings surface render inert with status
  * text instead of failing the whole settings page.
@@ -21,20 +37,21 @@ import { settingsStyles } from "./styles.ts";
  * @returns the settings row.
  */
 export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
-  const [enabled, setLocalEnabled] = useState(true);
+  const [values, setValues] = useState<Values>({ enabled: true, model: "" });
+  const [groups, setGroups] = useState<readonly ModelGroup[]>([]);
   const [found, setFound] = useState(false);
   const [writable, setWritable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const revisionRef = useRef<number | undefined>(undefined);
-  const savedRef = useRef(true);
+  const savedRef = useRef<Values>(values);
   const savingRef = useRef(false);
 
-  const applyState = (state: EnabledSettings): void => {
+  const applyState = (state: SuggestionSettings): void => {
     revisionRef.current = state.revision;
-    savedRef.current = state.enabled;
-    setLocalEnabled(state.enabled);
+    savedRef.current = { enabled: state.enabled, model: state.model };
+    setValues(savedRef.current);
     setFound(state.found);
     setWritable(state.writable);
     if (state.found) setEnabled(state.enabled);
@@ -46,7 +63,7 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
       try {
         const face = clientService<SettingsFace>("remote.settings");
         if (face === undefined) throw new Error(t("failed"));
-        const state = await readEnabled(face);
+        const state = await readSettings(face);
         if (cancelled) return;
         applyState(state);
         if (!state.found) setStatus(t("failed"));
@@ -58,12 +75,19 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
       }
     };
     void load();
+    // Without a catalog the picker still offers the conversation's own model.
+    void clientService<ModelsFace>("remote.models")
+      ?.catalog()
+      .then((catalog) => {
+        if (!cancelled && catalog.ok) setGroups(catalog.value.groups);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const toggle = async (next: boolean): Promise<void> => {
+  const save = async (patch: Partial<Values>): Promise<void> => {
     if (loading || savingRef.current || !writable || !found) return;
     const face = clientService<SettingsFace>("remote.settings");
     if (face === undefined) {
@@ -73,21 +97,21 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
     savingRef.current = true;
     setSaving(true);
     setStatus("");
-    setLocalEnabled(next);
+    const next = { ...savedRef.current, ...patch };
+    setValues(next);
     try {
-      const result = await face.update(NS, { enabled: next }, revisionRef.current);
+      const result = await face.update(NS, patch, revisionRef.current);
       if (result.ok) {
-        const saved = result.value.value?.enabled ?? next;
         revisionRef.current = result.value.revision;
-        savedRef.current = saved;
-        setLocalEnabled(saved);
-        setEnabled(saved);
+        savedRef.current = { ...next, ...result.value.value };
+        setValues(savedRef.current);
+        setEnabled(savedRef.current.enabled);
         setStatus(t("saved"));
       } else if (result.error?.code === "settings/conflict") {
         // No further write may bypass the revision guard until a reload lands.
         setWritable(false);
         try {
-          const latest = await readEnabled(face);
+          const latest = await readSettings(face);
           applyState(latest);
           setStatus(t("conflict"));
         } catch {
@@ -97,7 +121,7 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
         throw new Error(result.error?.message ?? t("failed"));
       }
     } catch (error) {
-      setLocalEnabled(savedRef.current);
+      setValues(savedRef.current);
       setStatus(error instanceof Error ? error.message : t("failed"));
     } finally {
       savingRef.current = false;
@@ -105,6 +129,7 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
     }
   };
 
+  const { enabled, model } = values;
   const locked = loading || saving || !writable || !found;
   const feedback =
     status !== "" ? status : saving ? t("saving") : t(enabled ? "hint" : "disabledHint");
@@ -126,9 +151,29 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
           checked={enabled}
           disabled={locked}
           label={t("switch")}
-          onChange={(next) => void toggle(next)}
+          onChange={(next) => void save({ enabled: next })}
         />
       </div>
+      <label className="dsh-prompt-suggestions-model">
+        <span>{t("model")}</span>
+        <select
+          className="dsh-prompt-suggestions-select"
+          value={model}
+          disabled={locked || !enabled}
+          onChange={(event) => void save({ model: event.target.value })}
+        >
+          <option value="">{t("sameModel")}</option>
+          {modelOptions(groups, model).map((group) => (
+            <optgroup key={group.id} label={group.name ?? group.id}>
+              {group.models.map((item) => (
+                <option key={item.id} value={`${group.id}/${item.id}`}>
+                  {item.name ?? item.id}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
       <div className="dsh-prompt-suggestions-feedback">
         {status === "" && !saving ? (
           <p className="dsh-prompt-suggestions-hint">{feedback}</p>
