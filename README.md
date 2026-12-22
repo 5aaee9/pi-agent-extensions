@@ -21,6 +21,7 @@ All nine Pi packages are verified against Pi 1.11.0.
 | [`@indexyz/dsh-custom-provider-reasoning-efforts`](./dsh-custom-provider-reasoning-efforts) | Declare `reasoningEfforts` and `input` modalities for hand-written dsh provider routes the pi-ai catalog does not describe.                                                                |
 | [`@indexyz/dsh-thread-summary`](./dsh-thread-summary)                                       | Generate a concise session title from the first user prompt with a configurable summary model.                                                                                             |
 | [`@indexyz/dsh-prompt-suggestions`](./dsh-prompt-suggestions)                               | Suggest the user's next message as dim ghost text in an empty composer after a successful reply.                                                                                           |
+| [`@indexyz/dsh-better-tps`](./dsh-better-tps)                                               | Replace the speed figure under the dsh composer with live and average tokens per second and time to first token.                                                                           |
 
 Install a package from npm:
 
@@ -43,6 +44,7 @@ dsh plugin --profile web add @indexyz/dsh-autocompact
 dsh plugin --profile web add @indexyz/dsh-custom-provider-reasoning-efforts
 dsh plugin --profile web add @indexyz/dsh-thread-summary
 dsh plugin --profile web add @indexyz/dsh-prompt-suggestions
+dsh plugin --profile web add @indexyz/dsh-better-tps
 ```
 
 ## Releases
