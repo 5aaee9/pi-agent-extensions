@@ -1,12 +1,17 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadRelayConfigs } from "../config.ts";
 import { renderUsageFooter } from "../footer.ts";
-import { BUILTIN_MODEL_METADATA, getModelCompat, getThinkingLevelMap } from "../model-metadata.ts";
+import {
+  BUILTIN_MODEL_METADATA,
+  getModelCompat,
+  getThinkingLevelMap,
+  loadCachedModelMetadata,
+} from "../model-metadata.ts";
 
 let stateDir: string;
 let configPath: string;
@@ -197,6 +202,45 @@ describe("Anthropic builtin thinkingLevelMap and compat", () => {
       supportsTemperature: false,
       supportsStrictTools: true,
     });
+  });
+
+  it.each(["claude-opus-5-6", "claude-sonnet-5-6"] as const)(
+    "preserves %s builtin thinkingLevelMap and compat",
+    (modelId) => {
+      const meta = BUILTIN_MODEL_METADATA.get("anthropic")?.get(modelId);
+      expect(meta).toBeDefined();
+      expect(
+        getThinkingLevelMap(true, "anthropic-messages", undefined, meta?.thinkingLevelMap),
+      ).toEqual({
+        off: null,
+        minimal: null,
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+        max: "max",
+      });
+      expect(getModelCompat(modelId, "anthropic-messages", meta?.compat)).toEqual({
+        supportsMidConvoEffort: true,
+        supportsMidConvoSystemMessages: true,
+        supportsMidConvoToolChanges: true,
+        forceAdaptiveThinking: true,
+        supportsTemperature: false,
+        supportsStrictTools: true,
+      });
+    },
+  );
+
+  it("disposes the temporary ModelRuntime after loading cached metadata", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", stateDir);
+    const disposeSpy = vi.spyOn(ModelRuntime.prototype, "dispose");
+    try {
+      const catalogs = await loadCachedModelMetadata();
+      expect(catalogs?.get("anthropic")?.has("claude-opus-5-6")).toBe(true);
+      expect(disposeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      disposeSpy.mockRestore();
+    }
   });
 
   it("strips allowedFallbackModels from Claude Fable 5 compat", () => {
