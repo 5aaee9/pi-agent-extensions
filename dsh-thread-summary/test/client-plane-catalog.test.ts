@@ -74,6 +74,30 @@ describe("thread summary row with the host model catalog", { timeout: TEST_TIMEO
     expect(await checkedState(fresh)).toBe("true");
   }, 120_000);
 
+  it("saves title rules and the length limit, and refuses a length out of range", async () => {
+    const page = await open();
+    const rules = page.getByLabel("Title rules (optional)");
+    const limit = page.getByLabel("Longest title (characters)");
+    expect(await rules.inputValue()).toBe("");
+    expect(await limit.inputValue()).toBe("36");
+    await rules.fill("Start with the module name");
+    await limit.fill("81");
+    await saveOf(page).click({ timeout: 8_000 });
+    await expect(settledStatus(page)).resolves.toEqual({
+      text: "Enter a whole number from 8 to 80",
+      tone: "error",
+    });
+    await limit.fill("24");
+    await saveOf(page).click({ timeout: 8_000 });
+    await expect(settledStatus(page)).resolves.toEqual({ text: "Saved", tone: "success" });
+
+    const fresh = await open();
+    expect(await fresh.getByLabel("Title rules (optional)").inputValue()).toBe(
+      "Start with the module name",
+    );
+    expect(await fresh.getByLabel("Longest title (characters)").inputValue()).toBe("24");
+  }, 60_000);
+
   it("writes once when Save is pressed twice while the first write is pending", async () => {
     const page = await open();
     await toggle(page);

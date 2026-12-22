@@ -1,15 +1,28 @@
 import { Component, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Button, Menu, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
+import {
+  MAX_INSTRUCTIONS_LENGTH,
+  MAX_TITLE_CHARACTERS,
+  TITLE_CHARACTERS_RANGE,
+} from "../shared.ts";
+import { RegenerateItem } from "./regenerate.tsx";
+import type { ConnectionFace, SessionMenuItemProps } from "./regenerate.tsx";
 import { summaryStyles } from "./styles.ts";
 
-export const inject = ["slots", "locale", "remote.settings", "remote.models"] as const;
+export const inject = [
+  "connection",
+  "slots",
+  "locale",
+  "remote.settings",
+  "remote.models",
+] as const;
 const NS = "thread-summary";
 const DICT = {
   en: {
     label: "Summary model",
     enabled: "Generate session titles",
-    description: "Name new sessions from your first message.",
+    description: "Name new sessions from your whole first message.",
     hint: "Uses a separate model from your conversation.",
     disabledHint: "Automatic titles are off. Sessions use a default title.",
     chooseProvider: "Select provider",
@@ -17,6 +30,14 @@ const DICT = {
     noProviders: "No providers available",
     provider: "Provider",
     model: "Model",
+    instructions: "Title rules (optional)",
+    instructionsPlaceholder:
+      "For example: start with the module name, such as “auth: fix redirect”",
+    maxCharacters: "Longest title (characters)",
+    invalidLength: "Enter a whole number from 8 to 80",
+    regenerate: "Regenerate title",
+    regenerating: "Regenerating title…",
+    regenerateFailed: "Title not changed. Try again",
     loading: "Loading models…",
     unavailable: "No models available",
     save: "Save",
@@ -30,7 +51,7 @@ const DICT = {
   zh: {
     label: "摘要模型",
     enabled: "自动生成会话标题",
-    description: "根据首条消息，为新会话生成简短标题。",
+    description: "根据完整的首条消息，为新会话生成简短标题。",
     hint: "使用独立模型，不影响对话模型。",
     disabledHint: "自动标题已关闭，会话将使用默认标题。",
     chooseProvider: "选择服务商",
@@ -38,6 +59,13 @@ const DICT = {
     noProviders: "没有可用服务商",
     provider: "服务商",
     model: "模型",
+    instructions: "标题要求（可选）",
+    instructionsPlaceholder: "例如：以模块名开头，如“登录：修复跳转”",
+    maxCharacters: "标题最多字符数",
+    invalidLength: "请输入 8 到 80 之间的整数",
+    regenerate: "重新生成标题",
+    regenerating: "正在重新生成标题…",
+    regenerateFailed: "标题未更改，点击重试",
     loading: "正在加载模型…",
     unavailable: "没有可用模型",
     save: "保存",
@@ -55,7 +83,7 @@ type RemoteResult<T> =
 type NamespaceView = {
   ns: string;
   revision?: number;
-  value?: { enabled?: boolean; model?: string };
+  value?: { enabled?: boolean; model?: string; instructions?: string; maxCharacters?: number };
 };
 type SettingsDescribe = { writable?: boolean; namespaces?: readonly NamespaceView[] };
 type SettingsFace = {
@@ -214,6 +242,9 @@ export function SummaryItem(): JSX.Element {
   const [model, setModel] = useState("");
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [enabled, setEnabled] = useState(true);
+  const [instructions, setInstructions] = useState("");
+  const [maxCharacters, setMaxCharacters] = useState(String(MAX_TITLE_CHARACTERS));
+  const fieldId = useId();
   const [writable, setWritable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -226,6 +257,8 @@ export function SummaryItem(): JSX.Element {
     setProvider(savedProvider);
     setModel(savedModel);
     setEnabled(found.value?.enabled ?? true);
+    setInstructions(found.value?.instructions ?? "");
+    setMaxCharacters(String(found.value?.maxCharacters ?? MAX_TITLE_CHARACTERS));
   };
 
   useEffect(() => {
@@ -290,6 +323,15 @@ export function SummaryItem(): JSX.Element {
       setStatus(t("invalid"));
       return;
     }
+    const limit = Number(maxCharacters);
+    if (
+      !Number.isInteger(limit) ||
+      limit < TITLE_CHARACTERS_RANGE.min ||
+      limit > TITLE_CHARACTERS_RANGE.max
+    ) {
+      setStatus(t("invalidLength"));
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     setStatus("");
@@ -301,6 +343,8 @@ export function SummaryItem(): JSX.Element {
         {
           ...(provider && model ? { model: `${provider}/${model}` } : {}),
           enabled,
+          instructions: instructions.trim(),
+          maxCharacters: limit,
         },
         view?.revision,
       );
@@ -373,6 +417,42 @@ export function SummaryItem(): JSX.Element {
           }}
         />
       </div>
+      <div className="dsh-summary-field dsh-summary-rules">
+        <label className="dsh-summary-field-label" htmlFor={`${fieldId}-rules`}>
+          {t("instructions")}
+        </label>
+        <textarea
+          id={`${fieldId}-rules`}
+          className="dsh-summary-input"
+          rows={3}
+          maxLength={MAX_INSTRUCTIONS_LENGTH}
+          placeholder={t("instructionsPlaceholder")}
+          value={instructions}
+          disabled={locked}
+          onChange={(event) => {
+            setInstructions(event.target.value);
+            setStatus("");
+          }}
+        />
+      </div>
+      <div className="dsh-summary-limit">
+        <label className="dsh-summary-field-label" htmlFor={`${fieldId}-limit`}>
+          {t("maxCharacters")}
+        </label>
+        <input
+          id={`${fieldId}-limit`}
+          className="dsh-summary-input"
+          type="number"
+          min={TITLE_CHARACTERS_RANGE.min}
+          max={TITLE_CHARACTERS_RANGE.max}
+          value={maxCharacters}
+          disabled={locked}
+          onChange={(event) => {
+            setMaxCharacters(event.target.value);
+            setStatus("");
+          }}
+        />
+      </div>
       <div className="dsh-summary-footer">
         <div className="dsh-summary-feedback">
           {status ? (
@@ -434,5 +514,27 @@ export function apply(ctx: ClientContext): void {
         ),
       ),
     "dsh-thread-summary: general setting",
+  );
+  const connection = (): ConnectionFace | undefined => ctx.get<ConnectionFace>("connection");
+  ctx.effect(
+    () =>
+      ctx.slots.inject("sidebar.workspaces.session.menu.item", () =>
+        ctx.slots.register(
+          {
+            name: "sidebar.workspaces.session.menu.item",
+            id: "thread-summary-regenerate",
+            order: 500,
+            label: () => t("regenerate"),
+          },
+          (props) => (
+            <RegenerateItem
+              {...(props as unknown as SessionMenuItemProps)}
+              connection={connection}
+              t={t}
+            />
+          ),
+        ),
+      ),
+    "dsh-thread-summary: session menu",
   );
 }

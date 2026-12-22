@@ -32,6 +32,8 @@ export interface WebPlane {
   readonly patchPath: string;
   /** The authenticated page URL; it carries the host token, so never print it. */
   readonly pageUrl: string;
+  /** Stop the server and boot it again over the same profile; `pageUrl` changes. */
+  restart(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -193,10 +195,23 @@ export async function openWebPlane(
     if (options.patch !== undefined) {
       writeFileSync(patchPath, `${JSON.stringify(options.patch, undefined, 2)}\n`);
     }
-    const pageUrl = await startWebServer(home, options.env ?? {}, timeoutMs, (spawned) => {
-      child = spawned;
-    });
-    return { home, patchPath, pageUrl, close };
+    const start = async (): Promise<string> =>
+      await startWebServer(home, options.env ?? {}, timeoutMs, (spawned) => {
+        child = spawned;
+      });
+    let pageUrl = await start();
+    return {
+      home,
+      patchPath,
+      get pageUrl() {
+        return pageUrl;
+      },
+      restart: async () => {
+        if (child !== undefined) await stopChild(child);
+        pageUrl = await start();
+      },
+      close,
+    };
   } catch (error) {
     await close();
     throw error;
@@ -255,6 +270,34 @@ export async function openSettingsSheet(
 ): Promise<void> {
   await page.goto(url, { waitUntil: "load", timeout: 30_000 });
   await reopenSettingsSheet(page, waitSelector);
+}
+
+/**
+ * Load the page and open a session in `workspace` through the host's own workspace
+ * picker, which lists the server's `HOME`. Resolves once the composer is ready.
+ */
+export async function openLiveSession(page: Page, url: string, workspace: string): Promise<void> {
+  await page.goto(url, { waitUntil: "load", timeout: 30_000 });
+  await page
+    .getByRole("button", { name: "Account menu" })
+    .waitFor({ state: "visible", timeout: 30_000 });
+  await dismissFirstRunDialogs(page);
+  const composer = page.locator('div[contenteditable="true"]').first();
+  if (!(await composer.isVisible())) {
+    await page
+      .getByRole("button", { name: /choose workspace/iu })
+      .first()
+      .click({ timeout: 15_000 });
+    const name = workspace.slice(workspace.lastIndexOf("/") + 1);
+    await page.getByRole("button", { name, exact: true }).first().click({ timeout: 15_000 });
+    // Picking a row either opens the session directly or arms the picker's "Open" button.
+    const open = page.getByRole("dialog").getByRole("button", { name: "Open", exact: true });
+    await Promise.race([
+      composer.waitFor({ state: "visible", timeout: 30_000 }),
+      open.click({ timeout: 30_000 }).catch(() => undefined),
+    ]);
+  }
+  await composer.waitFor({ state: "visible", timeout: 30_000 });
 }
 
 /** Open the Settings sheet in an already loaded page (for example after a reload). */

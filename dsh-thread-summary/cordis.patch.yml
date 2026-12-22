@@ -9,3 +9,5 @@
       config:
         enabled: true
         model: ""
+        instructions: ""
+        maxCharacters: 36

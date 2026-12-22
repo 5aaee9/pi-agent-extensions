@@ -1,6 +1,6 @@
 # @indexyz/dsh-thread-summary
 
-Generates a concise session title from the first user prompt with a configurable summary model.
+Generates a concise session title from the whole first user prompt with a configurable summary model. You can add your own title rules, and regenerate the title of any session from its menu.
 
 This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.4`.
 The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
@@ -28,17 +28,38 @@ Restart the Harness after installing or rebuilding the host half, and refresh th
 
 ## Settings and behavior
 
-Open **Settings → General → Summary model** (中文：**设置 → 通用设置 → 摘要模型**). Choose a Provider and Model, leave **Generate session titles** enabled, and save. The profile stores `enabled` and the combined `provider/model` route under the `thread-summary` settings namespace. Existing routes remain compatible, including model IDs containing `/`.
+Open **Settings → General → Summary model** (中文：**设置 → 通用设置 → 摘要模型**). Choose a Provider and Model, leave **Generate session titles** enabled, and save. The profile stores the settings under the `thread-summary` settings namespace:
 
-A new root session's first eligible human text starts one auxiliary request once the main request header is available. Its configured summary model is independent of the conversation model. The plugin also uses only the first message when the host explicitly refreshes a title. Creating an empty session does not call a model, and subsequent prompts do not automatically rename it.
+| Setting                    | Key             | Default | Meaning                                                                          |
+| -------------------------- | --------------- | ------- | -------------------------------------------------------------------------------- |
+| Generate session titles    | `enabled`       | `true`  | Name each new session automatically                                              |
+| Provider and Model         | `model`         | empty   | `provider/model-id` that writes titles; model IDs may contain `/`                |
+| Title rules (optional)     | `instructions`  | empty   | Your own style or format, up to 2,000 characters                                 |
+| Longest title (characters) | `maxCharacters` | `36`    | From 8 to 80. The host also cuts titles at 80 bytes, about 26 Chinese characters |
+
+Title rules replace the default style where they conflict with it. For example: `Start with the module name and a colon, such as "auth: fix redirect"`, or `Always write titles in English`. The result is still one line of plain text without enclosing quotes or trailing punctuation.
+
+### Regenerate a title
+
+Right-click a session in the sidebar, or open its **…** menu, and choose **Regenerate title** (中文：**重新生成标题**). The plugin summarizes the first prompt again with the current model and rules. This also:
+
+- replaces a title you typed yourself, because you asked for a new one;
+- works while **Generate session titles** is off, as long as a model is chosen;
+- works for older sessions that the Harness has not loaded since it started.
+
+If generation fails, the title stays as it was. The menu entry says so, and hovering over it shows the reason.
+
+### What the model sees
+
+A new root session's first eligible human text starts one auxiliary request once the main request header is available. Its configured summary model is independent of the conversation model. The model receives the whole first message, not only its first sentence, and is told to name the main task even when it follows a greeting or pasted material. Regenerating uses the same first message. Creating an empty session does not call a model, and subsequent prompts do not automatically rename it.
 
 The auxiliary call has these bounds:
 
-- System instructions and JSON-framed user input together occupy at most 4,096 UTF-8 bytes. Long input is truncated at a complete Unicode code point while retaining valid JSON.
-- Generation has a 60-second deadline and a 256-token output budget. It sends no tools and does not change the main agent's history or instructions.
-- Titles use the user's language and are limited to 36 Unicode code points and 80 UTF-8 bytes. Controls, enclosing quotes, extra whitespace and trailing sentence punctuation are removed. Reasoning blocks never appear in the title.
+- System instructions and JSON-framed user input together occupy at most 16,384 UTF-8 bytes. A longer prompt keeps its beginning and its end, with a marker for the omitted middle, and is cut only between complete characters.
+- Generation has a 60-second deadline and a 4,096-token output budget, and uses the model's least reasoning effort. Reasoning counts as output, so a smaller budget would leave some reasoning models no room for the title. It sends no tools and does not change the main agent's history or instructions.
+- Titles use the user's language and are limited to `maxCharacters` Unicode code points and 80 UTF-8 bytes. Controls, enclosing quotes, extra whitespace and trailing sentence punctuation are removed. Reasoning blocks never appear in the title.
 
-Failed, timed-out, cancelled, incomplete, token-limited, tool-call or empty responses retain Harness's deterministic first-input fallback. This fallback extracts text; it does not call another model. The bundle replaces Harness's default model title provider because the host allows only one registered provider. Disabling this plugin's generation, or leaving its model unconfigured, therefore keeps deterministic titles. You can save the disabled setting without choosing a model.
+Failed, timed-out, cancelled, incomplete, token-limited, tool-call or empty responses retain Harness's deterministic first-input fallback: the first five words of the prompt, cut at 40 bytes. This fallback extracts text; it does not call another model. A title that is just the opening words of your prompt therefore means that no model title was generated; choose **Regenerate title** to see why. The bundle replaces Harness's default model title provider because the host allows only one registered provider. Disabling this plugin's generation, or leaving its model unconfigured, therefore keeps deterministic titles. You can save the disabled setting without choosing a model.
 
 The host persists successful titles using its standard `session/title` event, updates title projections, and preserves titles during replay. Manual renames cancel pending automatic work and cannot be overwritten by a late summary response.
 

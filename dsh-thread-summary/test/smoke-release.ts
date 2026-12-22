@@ -143,7 +143,7 @@ async function checkRenderedClient(installed: string): Promise<void> {
     assert.equal(row.title, "Summary model", "English row title from the registered locale");
     assert.equal(
       row.description,
-      "Name new sessions from your first message.",
+      "Name new sessions from your whole first message.",
       "row description from the registered locale",
     );
     assert.ok(row.styleLength > 0, "the row must ship its own styles");
