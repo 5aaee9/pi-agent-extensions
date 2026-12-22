@@ -45,5 +45,10 @@ test("editing footers use configured key labels", () => {
     },
   };
 
+  assert.equal(
+    renderFooterText(config, "note"),
+    " Ctrl+K save · Q close · ? settings · Ctrl+] collapse",
+  );
+  config.keymaps.global = { ...config.keymaps.global, collapse: [] };
   assert.equal(renderFooterText(config, "note"), " Ctrl+K save · Q close · ? settings");
 });

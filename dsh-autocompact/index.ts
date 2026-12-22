@@ -39,6 +39,8 @@ import {
   parseLimit,
   resolveLimit,
   supportsRegions,
+  type Threshold,
+  thresholdTokens,
   validateDefaultLimit,
   validateLimit,
 } from "./settings.ts";
@@ -63,17 +65,20 @@ export interface VolatileField<T> {
  */
 export interface AutocompactConfig {
   /** Optional global default thresholds keyed by exact `provider/model`. Never written by the command. */
-  modelLimits?: Record<string, number> | VolatileField<Record<string, number>>;
+  modelLimits?: Record<string, Threshold> | VolatileField<Record<string, Threshold>>;
   /**
    * Optional deployment-wide threshold applied to every model without its own
    * entry. Absent means those models keep the backend's automatic compaction.
    */
-  defaultLimit?: number | VolatileField<number | undefined>;
+  defaultLimit?: Threshold | VolatileField<Threshold | undefined>;
   /** Recent-tail fallback budget used only when the backend publishes no retention policy. */
   retainTokens?: number;
   /** Master switch for the automatic pressure check. */
   enabled?: boolean | VolatileField<boolean>;
 }
+
+/** A token count or a percentage string; `settings.ts` holds the exact rules. */
+const ThresholdSchema = z.union([z.natural(), z.string().pattern(/^\d+(\.\d+)?%$/)]);
 
 /**
  * Validated row configuration; misconfiguration fails plugin load.
@@ -86,8 +91,8 @@ export interface AutocompactConfig {
  * configuration, editable from `cordis.patch.yml` only.
  */
 export const Config = z.object({
-  modelLimits: z.dict(z.natural()).default({}).volatile(),
-  defaultLimit: z.natural().volatile(),
+  modelLimits: z.dict(ThresholdSchema).default({}).volatile(),
+  defaultLimit: ThresholdSchema.volatile(),
   retainTokens: z.natural().default(20000),
   enabled: z.boolean().default(true).volatile(),
 });
@@ -122,7 +127,7 @@ interface BlockedPressure {
 }
 
 interface SessionState {
-  readonly overrides: Map<string, number | null>;
+  readonly overrides: Map<string, Threshold | null>;
   readonly warned: Set<string>;
   blocked?: BlockedPressure;
 }
@@ -185,14 +190,14 @@ export function backendFor(ctx: Context, agent: Agent): CompactionEngine | undef
  */
 export function apply(ctx: Context, config: AutocompactConfig = {}): void {
   /** Current global defaults, re-read so a Settings write applies to the running plugin. */
-  const limitsNow = (): Map<string, number> =>
+  const limitsNow = (): Map<string, Threshold> =>
     defaultLimits({ modelLimits: liveValue(config.modelLimits, {}) });
   /**
    * Current deployment-wide threshold, re-read like the defaults above.
    * `undefined` means no default: uncovered models keep the backend's behavior.
    */
-  const defaultLimitNow = (): number | undefined =>
-    validateDefaultLimit(liveValue<number | undefined>(config.defaultLimit, undefined));
+  const defaultLimitNow = (): Threshold | undefined =>
+    validateDefaultLimit(liveValue<Threshold | undefined>(config.defaultLimit, undefined));
   const fallbackRetainTokens = liveValue(config.retainTokens, 20000);
   // Validate the configured defaults at load, where a bad row fails loudly,
   // instead of at the first measured step.
@@ -274,17 +279,18 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
     const target = targetOf(agent);
     if (target === undefined) return;
     const key = modelKey(target.provider, target.model);
-    const limit = resolveLimit(
+    const threshold = resolveLimit(
       stateOf(agent.session).overrides,
       limitsNow(),
       key,
       defaultLimitNow(),
     );
-    if (limit === undefined || pressureBlocked(agent.session, key, limit)) return;
+    if (threshold === undefined) return;
     const backend = backendFor(ctx, agent);
     if (backend === undefined || !nativeAutoEnabled(backend)) return;
     let measurement = ctx.tokenMeter.measure(agent.session);
-    if (!needsCompaction(measurement, limit)) return;
+    // A token count needs no model lookup while the pressure is below it.
+    if (typeof threshold === "number" && !needsCompaction(measurement, threshold)) return;
     if (!supportsRegions(backend)) {
       warnOnce(
         agent.session,
@@ -301,6 +307,8 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
       return;
     }
     if (signal.aborted) return;
+    const limit = thresholdTokens(threshold, route.contextWindow);
+    if (!needsCompaction(measurement, limit) || pressureBlocked(agent.session, key, limit)) return;
     validateLimit(limit, route.contextWindow, route.retainTokens);
     for (let attempt = 0; attempt < 2 && needsCompaction(measurement, limit); attempt += 1) {
       const before = [...agent.session.surface.nodes];
@@ -371,7 +379,11 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
       else if (input === "default") state.delete(key);
       else if (input) {
         const limit = parseLimit(input);
-        validateLimit(limit, route.contextWindow, route.retainTokens);
+        validateLimit(
+          thresholdTokens(limit, route.contextWindow),
+          route.contextWindow,
+          route.retainTokens,
+        );
         if (nativeOff) {
           return {
             kind: "error",
@@ -389,10 +401,11 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
         : defaults.has(key)
           ? "global default"
           : "deployment default";
+      const share = typeof limit === "string" ? `, ${limit} of the context window` : "";
       const threshold =
         limit === undefined
           ? "backend default compaction (no plugin threshold)"
-          : `autocompact above ${limit.toLocaleString("en-US")} tokens (${source})`;
+          : `autocompact above ${thresholdTokens(limit, route.contextWindow).toLocaleString("en-US")} tokens${share} (${source})`;
       return {
         kind: "success",
         text: `${key}: ${threshold}. Native automatic compaction: ${nativeOff ? "disabled" : "enabled"}. No configuration written.`,
@@ -408,8 +421,8 @@ export function apply(ctx: Context, config: AutocompactConfig = {}): void {
         definitionId: CommandDefinitionId("@indexyz/dsh-autocompact"),
         name: "autocompact",
         description:
-          "Session-only per-model compaction threshold: /autocompact [300k | off | default]",
-        input: { hint: "300k | off | default" },
+          "Session-only per-model compaction threshold: /autocompact [300k | 80% | off | default]",
+        input: { hint: "300k | 80% | off | default" },
         handler,
       }),
     "dsh-autocompact command",

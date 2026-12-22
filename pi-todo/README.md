@@ -32,8 +32,11 @@ pi -e ./pi-todo/index.ts
   `create`, `update`, `list`, `get`, `delete`, and `clear` actions.
 - Run `/todos` in an interactive session to display all current tasks grouped by
   status.
-- Press `ctrl+shift+t` to collapse or expand the live panel. Configure this key
-  with `collapseKey` or set it to `off`.
+- Press `ctrl+shift+t`, or click the panel's heading in Pi's fullscreen mode, to
+  collapse or expand the live panel. Configure the key with `collapseKey` or set
+  it to `off`.
+- Set `maxWidgetLines` to `0` to turn the panel off. The `todo` tool and `/todos`
+  keep working.
 
 The task model supports statuses, descriptions, active forms, owners,
 `blockedBy` dependencies, metadata, batch creation, and session-scoped task

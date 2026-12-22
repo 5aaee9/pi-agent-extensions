@@ -41,7 +41,6 @@ export function createGhost(doc: Document): GhostElements {
 
   const text = doc.createElement("span");
   const hint = doc.createElement("span");
-  hint.textContent = "Tab";
   Object.assign(hint.style, {
     marginLeft: "8px",
     padding: "0 5px",
@@ -85,6 +84,7 @@ export function findComposer(anchor: HTMLElement | null): ComposerParts | undefi
  * Paint the suggestion over the native placeholder and return its cleanup.
  * @param ghost - the inert row created for this component.
  * @param suggestion - text to display.
+ * @param hint - keys that act on it.
  * @param placeholder - the composer's native placeholder.
  * @returns a disposer restoring the native placeholder, or undefined when the
  *   placeholder has no positioned parent.
@@ -92,6 +92,7 @@ export function findComposer(anchor: HTMLElement | null): ComposerParts | undefi
 export function placeGhost(
   ghost: GhostElements,
   suggestion: string,
+  hint: string,
   placeholder: HTMLElement,
 ): (() => void) | undefined {
   const parent = placeholder.parentElement;
@@ -99,6 +100,7 @@ export function placeGhost(
   const view = placeholder.ownerDocument.defaultView;
   const computed = view?.getComputedStyle(placeholder);
   ghost.text.textContent = suggestion;
+  ghost.hint.textContent = hint;
   ghost.root.style.display = "block";
   if (computed !== undefined) {
     Object.assign(ghost.root.style, {

@@ -69,6 +69,7 @@ const BASE_KEY_ALIASES: Record<string, string> = {
 
 export const DEFAULT_ASK_KEYMAPS: AskConfigKeymaps = {
   global: {
+    collapse: ["ctrl+]"],
     dismiss: ["ctrl+c"],
     settings: ["?"],
   },
@@ -147,7 +148,9 @@ export function matchesDigitShortcut(data: string): number | null {
 
 export function renderFooterKeymaps(config: AskConfig, context: FooterKeymapContext): string {
   const { global, main, editor, noteEditor } = config.keymaps;
-  const settings = `${formatBindingLabel(global.settings)} settings`;
+  const collapse =
+    global.collapse.length > 0 ? ` · ${formatBindingLabel(global.collapse)} collapse` : "";
+  const settings = `${formatBindingLabel(global.settings)} settings${collapse}`;
 
   switch (context) {
     case "input":
@@ -161,6 +164,10 @@ export function renderFooterKeymaps(config: AskConfig, context: FooterKeymapCont
     case "default":
       return ` ${main.changeQuestionType.join(" / ")} question type · ${formatBindingLabel(main.confirm)} confirm · ${formatBindingLabel(main.optionNote)}/${formatBindingLabel(main.questionNote)} note · ${formatBindingLabel(main.cancel)} dismiss · ${settings}`;
   }
+}
+
+export function renderExpandHint(config: AskConfig): string {
+  return `${formatBindingLabel(config.keymaps.global.collapse)} expand`;
 }
 
 export function renderSettingsFooterKeymaps(config: AskConfig): string {
@@ -203,11 +210,21 @@ export function normalizeConfiguredKeymaps(
     }
     normalized[context] = contextResult.keymaps as never;
   }
+  if ((candidate as { global: { collapse?: unknown } }).global.collapse === undefined) {
+    normalized.global.collapse = unboundKeys(normalized, DEFAULT_ASK_KEYMAPS.global.collapse);
+  }
 
   const globalDuplicate = validateCrossContextConflicts(normalized);
   return globalDuplicate
     ? { ok: false, error: globalDuplicate }
     : { ok: true, keymaps: normalized };
+}
+
+/** Files written before an action existed keep their own use of its default key. */
+function unboundKeys(keymaps: AskConfigKeymaps, keys: readonly string[]): string[] {
+  const { global, main, editor, noteEditor } = keymaps;
+  const bound = new Set([global, main, editor, noteEditor].flatMap((c) => Object.values(c).flat()));
+  return keys.filter((key) => !bound.has(key));
 }
 
 function normalizeContextKeymaps(
@@ -220,6 +237,10 @@ function normalizeContextKeymaps(
 
   for (const action of Object.keys(defaults)) {
     const rawValue = rawContext[action];
+    if (action === "collapse" && (rawValue === undefined || isEmptyList(rawValue))) {
+      normalized[action] = [];
+      continue;
+    }
     if (rawValue === undefined) {
       return { ok: false, error: `Missing keymap for ${context}.${action}.` };
     }
@@ -247,6 +268,10 @@ function normalizeContextKeymaps(
   }
 
   return { ok: true, keymaps: normalized };
+}
+
+function isEmptyList(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 0;
 }
 
 function normalizeBindingList(

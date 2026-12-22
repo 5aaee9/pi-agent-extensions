@@ -52,9 +52,12 @@ export function loadConfig(): TodoConfig {
   return currentPath === legacyPath ? {} : (readJsonConfig(legacyPath) ?? {});
 }
 
+/** The panel's row budget; 0 turns the panel off. */
 export function getMaxWidgetLines(): number {
   const lines = loadConfig().maxWidgetLines;
-  return typeof lines === "number" && lines >= 3 ? lines : DEFAULT_MAX_WIDGET_LINES;
+  return typeof lines === "number" && (lines === 0 || lines >= 3)
+    ? lines
+    : DEFAULT_MAX_WIDGET_LINES;
 }
 
 function isValidCollapseKeySpec(spec: string): boolean {

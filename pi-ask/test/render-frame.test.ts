@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { test } from "vitest";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import { createInitialState } from "../src/state/transitions.ts";
-import { renderAskScreen } from "../src/ui/render.ts";
+import { renderAskScreen, renderCollapsedAsk } from "../src/ui/render.ts";
 
 function mockEditor() {
   return {
@@ -28,6 +29,31 @@ function plainTheme() {
     },
   } as never;
 }
+
+test("a collapsed form is one line that names its key first at any width", () => {
+  const state = createInitialState({
+    title: "Demo",
+    questions: [
+      {
+        id: "q1",
+        label: "范围和速度",
+        prompt: "One",
+        options: [{ value: "a", label: "A" }],
+      },
+    ],
+  });
+
+  for (const width of [12, 30, 200]) {
+    const lines = renderCollapsedAsk(DEFAULT_ASK_CONFIG, state, plainTheme(), width);
+    assert.equal(lines.length, 1);
+    assert.ok(visibleWidth(lines[0] ?? "") <= width);
+    assert.ok(lines[0]?.startsWith(" Ctrl+]"));
+  }
+  assert.match(
+    renderCollapsedAsk(DEFAULT_ASK_CONFIG, state, plainTheme(), 200)[0] ?? "",
+    /Ctrl\+\] expand · Question waiting: 范围和速度 \(0\/1 answered\)/,
+  );
+});
 
 test("narrow tab strip keeps submit tab visible when active", () => {
   const state = createInitialState({

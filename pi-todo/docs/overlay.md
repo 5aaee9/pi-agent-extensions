@@ -11,6 +11,7 @@ The widget is mounted above the Pi editor under the key `rpiv-todos`.
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Created    | At the first session start that has a UI. A headless session never creates it.                                                                             |
 | Registered | Only while at least one overlay-visible task exists. The widget unregisters itself when the list empties, and re-registers when a task reappears.          |
+| Off        | With `maxWidgetLines` set to `0`, the panel draws nothing.                                                                                                 |
 | Bound      | Only the foreground session's overlay is refreshed. A detached or child session has its own task state and never rebinds or repaints the foreground panel. |
 | Disposed   | On the foreground session's shutdown. A child session shutting down leaves the overlay alone.                                                              |
 
@@ -78,6 +79,11 @@ session resets that tracking, so a fresh session shows the full list again.
 Press `ctrl+shift+t` to collapse the panel to two lines — the heading plus a dim
 `└─ ctrl+shift+t to expand` hint — and again to expand it. The hint always shows
 the currently configured key.
+
+In Pi's fullscreen mode (its default), a left click on the heading does the same.
+Clicks with a modifier, clicks on other rows, and drags are left to Pi, so text
+in the panel can still be selected. In regular mode the terminal owns the mouse
+and only the shortcut works.
 
 Rebind or disable the shortcut with the `collapseKey` option; see
 [configuration.md](./configuration.md#collapsekey). If the shortcut is set to

@@ -10,13 +10,14 @@ import {
   flush,
   liveConfig,
   MODEL,
+  PLAIN_MODEL,
   promptOf,
   PROVIDER,
-  setLiveEnabled,
+  setLive,
   startTurn,
   until,
 } from "./host-plane.ts";
-import type { Exchange, Responder } from "./model-server.ts";
+import { replyText, type Exchange, type Responder } from "./model-server.ts";
 
 /** A responder that holds each request open until the test releases it. */
 function held(): { responder: Responder; exchanges: Exchange[] } {
@@ -29,6 +30,118 @@ function held(): { responder: Responder; exchanges: Exchange[] } {
     },
   };
 }
+
+/** Answer each request with the next text, then repeat the last one. */
+function sequence(...texts: string[]): Responder {
+  let next = 0;
+  return (exchange) => {
+    replyText(texts[Math.min(next, texts.length - 1)] ?? "")(exchange);
+    next += 1;
+  };
+}
+
+/** Complete one watched turn, so its first suggestion is on the way. */
+async function watchedTurn(plane: Awaited<ReturnType<typeof createHostPlane>>): Promise<void> {
+  addRequestHeader(plane.session);
+  await plane.query(plane.session.id);
+  startTurn(plane.session, 1);
+  addUser(plane.session, "Fix login");
+  addAssistant(plane.session, "Fixed");
+  endTurn(plane.session, 1);
+}
+
+describe("another suggestion for the same reply", () => {
+  it("generates a different one on request and stops at four model requests", async () => {
+    const plane = await createHostPlane(liveConfig(), {
+      responder: sequence("Add a test", "Run the tests", "Run the tests", "Commit it"),
+    });
+    await watchedTurn(plane);
+    const { query, calls, session } = plane;
+    await expect(query(session.id)).resolves.toMatchObject({ texts: ["Add a test"], more: true });
+    // Reading the answer again costs nothing.
+    await query(session.id);
+    expect(calls).toHaveLength(1);
+
+    await expect(query(session.id, undefined, true)).resolves.toMatchObject({
+      texts: ["Add a test", "Run the tests"],
+      more: true,
+    });
+    expect(promptOf(calls[1]!)).toContain('Already suggested (JSON array):\n["Add a test"]');
+
+    // A repeated answer is not listed twice.
+    await expect(query(session.id, undefined, true)).resolves.toMatchObject({
+      texts: ["Add a test", "Run the tests"],
+      more: true,
+    });
+    const last = { texts: ["Add a test", "Run the tests", "Commit it"], more: false };
+    await expect(query(session.id, undefined, true)).resolves.toMatchObject(last);
+    await expect(query(session.id, undefined, true)).resolves.toMatchObject(last);
+    expect(calls).toHaveLength(4);
+
+    // The next reply starts over.
+    startTurn(session, 2);
+    await expect(query(session.id)).resolves.toEqual({ state: "none" });
+  });
+
+  it("does not generate on request before the first suggestion exists", async () => {
+    const { session, query, calls } = await createHostPlane();
+    addRequestHeader(session);
+    startTurn(session, 1);
+    addUser(session, "Fix login");
+    addAssistant(session, "Fixed");
+    endTurn(session, 1);
+    await expect(query(session.id, undefined, true)).resolves.toEqual({ state: "none" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps the earlier suggestion when the request for another is aborted", async () => {
+    const exchanges: Exchange[] = [];
+    const plane = await createHostPlane(liveConfig(), {
+      responder: (exchange) => {
+        exchanges.push(exchange);
+        if (exchanges.length === 1) replyText("Add a test")(exchange);
+        else exchange.chunk({ role: "assistant" });
+      },
+    });
+    await watchedTurn(plane);
+    const { query, session } = plane;
+    await query(session.id);
+    const controller = new AbortController();
+    const pending = query(session.id, controller.signal, true);
+    await until(() => exchanges.length === 2, "the held model request");
+    controller.abort();
+    await pending;
+    await exchanges[1]?.closed;
+    await expect(query(session.id)).resolves.toEqual({
+      state: "ready",
+      texts: ["Add a test"],
+      more: true,
+    });
+  });
+});
+
+describe("suggestion model", () => {
+  it("uses the configured model, live, and the conversation's own when it is cleared", async () => {
+    const config = liveConfig(true, `${PROVIDER}/${PLAIN_MODEL}`);
+    const plane = await createHostPlane(config);
+    await watchedTurn(plane);
+    await plane.query(plane.session.id);
+    expect(plane.calls[0]).toMatchObject({ provider: PROVIDER, model: PLAIN_MODEL });
+
+    setLive(config, "model", "");
+    startTurn(plane.session, 2);
+    addUser(plane.session, "Continue");
+    addAssistant(plane.session, "Continued", 2);
+    endTurn(plane.session, 2);
+    await plane.query(plane.session.id);
+    expect(plane.calls[1]).toMatchObject({ provider: PROVIDER, model: MODEL });
+  });
+
+  it("refuses a model that names no provider", () => {
+    expect(() => liveConfig(true, "local-model")).toThrow(/match|pattern|expected/iu);
+    expect(() => liveConfig(true, "vendor/family/model")).not.toThrow();
+  });
+});
 
 describe("suggestion engine with the real Harness service graph", () => {
   it("generates one low-effort suggestion for a watched completed turn without writing the session", async () => {
@@ -46,7 +159,8 @@ describe("suggestion engine with the real Harness service graph", () => {
     // The query waits on the in-flight generation and answers its real result.
     await expect(query(session.id)).resolves.toEqual({
       state: "ready",
-      text: "Add a regression test",
+      texts: ["Add a regression test"],
+      more: true,
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
@@ -127,7 +241,8 @@ describe("suggestion engine with the real Harness service graph", () => {
     endTurn(session, 10);
     await expect(query(session.id)).resolves.toEqual({
       state: "ready",
-      text: "Add a regression test",
+      texts: ["Add a regression test"],
+      more: true,
     });
     expect(calls).toHaveLength(1);
     const prompt = promptOf(calls[0]!);
@@ -198,7 +313,7 @@ describe("suggestion engine with the real Harness service graph", () => {
   it("honors the live enabled switch the Host settings plane writes", async () => {
     const config = liveConfig(true);
     const { session, query, calls } = await createHostPlane(config);
-    setLiveEnabled(config, false);
+    setLive(config, "enabled", false);
     addRequestHeader(session);
     startTurn(session, 1);
     addUser(session, "Fix login");
@@ -208,7 +323,7 @@ describe("suggestion engine with the real Harness service graph", () => {
     expect(calls).toHaveLength(0);
     await expect(query(session.id)).resolves.toEqual({ state: "disabled" });
 
-    setLiveEnabled(config, true);
+    setLive(config, "enabled", true);
     startTurn(session, 2);
     await expect(query(session.id)).resolves.toEqual({ state: "none" });
     addUser(session, "Continue");
@@ -216,7 +331,8 @@ describe("suggestion engine with the real Harness service graph", () => {
     endTurn(session, 2);
     await expect(query(session.id)).resolves.toEqual({
       state: "ready",
-      text: "Add a regression test",
+      texts: ["Add a regression test"],
+      more: true,
     });
     expect(calls).toHaveLength(1);
   });

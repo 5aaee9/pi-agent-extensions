@@ -64,6 +64,28 @@ scenario(
   },
 );
 
+scenario(
+  "$known inside code reaches the model as written, and one outside still loads the skill",
+  PACKAGES,
+  async ({ world, probeServer, rpc }) => {
+    world.writeAgentFile(SKILL_PATH, SKILL_FILE);
+    const server = await probeServer();
+    const client = rpc(["--no-session", ...PROBE_ARGS]);
+    const quoted = "explain `$known`:\n```sh\necho $known\n```";
+    await client.prompt(quoted);
+    const sent = lastMessages(server).filter((message) => message.role === "user");
+    assert.deepEqual(
+      sent.map((message) => message.text),
+      [quoted],
+    );
+    await client.send({ type: "new_session" });
+    await client.prompt(`${quoted}\nuse $known`);
+    const block = lastMessages(server).find((message) => message.role === "user");
+    assert.equal(block?.text, blockIn(block));
+    assert.deepEqual(client.extensionErrors(), []);
+  },
+);
+
 /** Queues `$known` while a tool-calling turn is held, then returns the requests that followed. */
 async function queueDuringToolTurn(
   { world, probeServer, rpc }: Readonly<Scenario>,

@@ -306,6 +306,7 @@ export async function createRealPlane(): Promise<RealPlane> {
                   name: "Compact Model",
                   contextWindow: 1_000_000,
                   maxTokens: 4096,
+                  promptCache: { short: 1, long: 3600 },
                 },
                 {
                   id: "other-model",

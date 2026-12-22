@@ -12,6 +12,7 @@ import {
   type AutocompleteItem,
   type AutocompleteProvider,
 } from "@earendil-works/pi-tui";
+import { codeRanges } from "./code-ranges.ts";
 
 export interface SkillRef {
   name: string;
@@ -22,7 +23,7 @@ export interface SkillRef {
 
 export const SKILL_MESSAGE_TYPE = "skill";
 
-/** `$skill-name` tokens excluding `$$name`; prompts themselves are never rewritten. */
+/** `$skill-name` tokens excluding `$$name`; tokens in Markdown code are skipped separately. */
 const SKILL_TOKEN_PATTERN = /(?<!\$)\$([a-z0-9]+(?:-[a-z0-9]+)*)/g;
 /** Token before cursor opening `$skill` completion: `$` at line start or after whitespace. */
 const SKILL_COMPLETION_PATTERN = /(?:^|\s)\$([a-z0-9-]*)$/;
@@ -73,11 +74,13 @@ export async function expandSkillTokens(
 }> {
   if (!skills.size || !text.includes("$")) return { expanded: [], failed: [], blocks: [] };
 
+  const code = codeRanges(text);
   const matched = new Map<string, SkillRef>();
-  SKILL_TOKEN_PATTERN.lastIndex = 0;
-  for (let match = SKILL_TOKEN_PATTERN.exec(text); match; match = SKILL_TOKEN_PATTERN.exec(text)) {
-    const skill = skills.get(match[1]);
-    if (skill && !matched.has(skill.name)) matched.set(skill.name, skill);
+  for (const { 1: name, index } of text.matchAll(SKILL_TOKEN_PATTERN)) {
+    const skill = skills.get(name);
+    if (!skill || matched.has(skill.name)) continue;
+    if (code.some(([start, end]) => index >= start && index < end)) continue;
+    matched.set(skill.name, skill);
   }
   if (!matched.size) return { expanded: [], failed: [], blocks: [] };
 

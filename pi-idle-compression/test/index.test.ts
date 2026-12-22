@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 
 import { createRealPlane, sleep, until, type RealPlane, type RealSession } from "./real-plane.ts";
@@ -6,6 +6,8 @@ import { createRealPlane, sleep, until, type RealPlane, type RealSession } from 
 /** 120 ms: short enough to wait for, long enough to act inside. */
 const QUICK = 0.002;
 const QUICK_MS = QUICK * 60_000;
+/** The short cache lifetime `real-plane.ts` declares for the compact model. */
+const CACHE_MS = 1000;
 
 let plane: RealPlane;
 
@@ -14,6 +16,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await plane.close();
 });
 
@@ -146,6 +149,74 @@ describe("idle compaction", () => {
   });
 });
 
+describe("the prompt cache lifetime as the idle time", () => {
+  it("compacts once the model's cache has expired, not before", async () => {
+    await plane.writeGlobalSettings({ piIdleCompression: { idleMinutes: "cache" } });
+    const real = await plane.startSession();
+    await real.turn();
+    await sleep(CACHE_MS / 2);
+    expect(real.compactions()).toHaveLength(0);
+    await until(() => real.compactions().length === 1);
+  });
+
+  it("waits a full lifetime after Pi last refreshed the cache", async () => {
+    await plane.writeGlobalSettings({ piIdleCompression: { idleMinutes: "cache" } });
+    const real = await plane.startSession();
+    await real.turn();
+    // The entry Pi's cache warmer appends after a refresh, halfway through the lifetime.
+    await sleep(CACHE_MS / 2);
+    const reply = real.session.messages.findLast((entry) => entry.role === "assistant");
+    if (reply?.role !== "assistant") throw new Error("The turn left no reply");
+    real.session.sessionManager.appendUsage("cache_warm", "probe", "compact-model", reply.usage);
+    const refreshed = Date.now();
+
+    await until(() => real.compactions().length === 1);
+    expect(Date.now() - refreshed).toBeGreaterThanOrEqual(CACHE_MS);
+  });
+
+  it("uses the lifetime of the retention Pi requests", async () => {
+    vi.stubEnv("PI_CACHE_RETENTION", "long");
+    await plane.writeGlobalSettings({ piIdleCompression: { idleMinutes: "cache" } });
+    const real = await plane.startSession();
+    await real.turn();
+    await real.command();
+    expect(messages(real, "info")).toEqual([
+      expect.stringContaining("compact after 1h 0m idle, counted from the last use"),
+    ]);
+  });
+
+  it("keeps the default time for a model that declares no lifetime", async () => {
+    await plane.writeGlobalSettings({ piIdleCompression: { idleMinutes: "cache" } });
+    const real = await plane.startSession();
+    const other = real.session.modelRuntime.getModel("probe", "other-model");
+    if (!other) throw new Error("The test models.json is missing probe/other-model");
+    await real.session.setModel(other);
+    await real.turn();
+    await real.command();
+    expect(messages(real, "info")).toEqual([
+      expect.stringContaining("compact after 50m idle (the model declares no prompt cache"),
+    ]);
+  });
+});
+
+describe("a context under minContextTokens", () => {
+  it("is left alone without a notice, and the command says so", async () => {
+    await plane.writeGlobalSettings(idle(QUICK, { minContextTokens: 200_000 }));
+    const real = await plane.startSession();
+    await real.turn();
+    await sleep(QUICK_MS * 4);
+    expect(plane.server.summaryRequests()).toBe(0);
+    expect(real.notifications).toEqual([]);
+
+    await plane.writeGlobalSettings(idle(10, { minContextTokens: 200_000 }));
+    await real.turn();
+    await real.command();
+    expect(messages(real, "info")).toEqual([
+      expect.stringContaining("Will not compact: the context has"),
+    ]);
+  });
+});
+
 describe("layered settings", () => {
   it("prefers the model, then the provider, then the top level", async () => {
     await plane.writeGlobalSettings(
@@ -192,7 +263,7 @@ describe("layered settings", () => {
     const real = await plane.startSession();
     await real.turn();
     expect(messages(real, "error")).toEqual([
-      "Idle compression settings: piIdleCompression.idleMinutes must be a number of minutes greater than 0 and at most 35791",
+      'Idle compression settings: piIdleCompression.idleMinutes must be "cache" or a number of minutes greater than 0 and at most 35791',
     ]);
     await sleep(QUICK_MS * 2);
     expect(real.compactions()).toHaveLength(0);

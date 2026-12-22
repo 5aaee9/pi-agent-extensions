@@ -49,28 +49,37 @@ export function pickLowestEffort(
   return efforts[0]?.id;
 }
 
+/** Split a configured `provider/model`; model ids may contain slashes. */
+function parseModel(value: string): { provider: string; model: string } | undefined {
+  const slash = value.indexOf("/");
+  if (slash <= 0 || slash === value.length - 1) return undefined;
+  return { provider: value.slice(0, slash), model: value.slice(slash + 1) };
+}
+
 /**
- * Resolve the current conversation route and its cheapest reasoning effort.
+ * Resolve the route one suggestion uses and its cheapest reasoning effort.
  *
- * The main request header is the source of truth: the suggestion uses the same
- * provider and model that just answered. Before the first request header there
- * is nothing to reuse, so generation stays off.
+ * Without a configured model, the main request header is the source of truth:
+ * the suggestion uses the same provider and model that just answered. Before
+ * the first request header there is nothing to reuse, so generation stays off.
  * @param llm - the LLM service (or a compatible face in tests).
  * @param session - the session whose last request route is reused.
  * @param signal - cancellation for the metadata lookup.
+ * @param model - configured `provider/model`, or empty to follow the session.
  * @returns the route, or undefined when the session has no usable route.
  */
 export async function resolveSuggestionRoute(
   llm: Pick<Context["llm"], "resolveModelInfo">,
   session: Session,
   signal: AbortSignal,
+  model = "",
 ): Promise<SuggestionRoute | undefined> {
-  const config = session.requestHeader()?.config;
-  if (config === undefined || config.provider === "" || config.model === "") return undefined;
+  const route = model === "" ? session.requestHeader()?.config : parseModel(model);
+  if (route === undefined || route.provider === "" || route.model === "") return undefined;
   signal.throwIfAborted();
   let info: LlmResolvedModelInfo | undefined;
   try {
-    info = await llm.resolveModelInfo(config.provider, config.model, signal);
+    info = await llm.resolveModelInfo(route.provider, route.model, signal);
   } catch (error) {
     if (signal.aborted) throw error;
     // A catalog that cannot describe the route must not suppress a working
@@ -78,8 +87,8 @@ export async function resolveSuggestionRoute(
   }
   signal.throwIfAborted();
   return {
-    provider: config.provider,
-    model: config.model,
+    provider: route.provider,
+    model: route.model,
     ...(info === undefined ? {} : { reasoningEffort: pickLowestEffort(info) }),
   };
 }

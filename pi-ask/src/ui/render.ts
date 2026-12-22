@@ -1,6 +1,6 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AskConfig } from "../config/schema.ts";
-import { renderFooterKeymaps } from "../constants/keymaps.ts";
+import { renderExpandHint, renderFooterKeymaps } from "../constants/keymaps.ts";
 import {
   getCurrentQuestion,
   getRenderableOptions,
@@ -72,6 +72,24 @@ export function renderAskScreen(args: {
   }
   lines.push(divider);
   return lines;
+}
+
+/** The whole form in one line. The key comes first, so no width can cut it off. */
+export function renderCollapsedAsk(
+  config: AskConfig,
+  state: AskState,
+  theme: Theme,
+  width: number,
+): string[] {
+  const { questions } = state;
+  const answered = questions.filter((question) => isQuestionAnswered(state, question.id)).length;
+  const waiting = getCurrentQuestion(state)?.label ?? "Review answers";
+  const hint = theme.fg("accent", ` ${renderExpandHint(config)}`);
+  const status = theme.fg(
+    "dim",
+    `${FOOTER_DELIMITER}Question waiting: ${waiting} (${answered}/${questions.length} answered)`,
+  );
+  return [truncateToWidth(`${hint}${status}`, width)];
 }
 
 function renderTabs(state: AskState, theme: Theme, width: number): string {

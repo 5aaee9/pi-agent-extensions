@@ -327,6 +327,13 @@ export async function createRealPlane(): Promise<RealPlane> {
                   contextWindow: 2_000_000,
                   maxTokens: 4096,
                 },
+                {
+                  id: "vendor/summary-model",
+                  name: "Summary Model",
+                  reasoning: true,
+                  contextWindow: 1_000_000,
+                  maxTokens: 4096,
+                },
               ],
             },
           },

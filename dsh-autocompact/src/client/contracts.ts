@@ -10,6 +10,8 @@
  * @module @indexyz/dsh-autocompact/client/contracts
  */
 
+import type { Threshold } from "./limits.ts";
+
 /** Locale namespace, settings entry id, and section id share one name. */
 export const NS = "autocompact";
 
@@ -148,7 +150,7 @@ export interface SettingsDescribe {
 export interface SettingsOp {
   readonly op: "set" | "unset";
   readonly path: readonly string[];
-  readonly value?: number;
+  readonly value?: Threshold;
 }
 
 /** The `settings` Remote namespace face this page writes through. */

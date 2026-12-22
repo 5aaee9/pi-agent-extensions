@@ -82,6 +82,20 @@ describe("suggestion prompt", () => {
     expect(framed).not.toMatch(/[\uD800-\uDFFF](?![\uDC00-\uDFFF])/u);
   });
 
+  it("keeps earlier suggestions inside the same budget", () => {
+    const suggested = ["漢".repeat(200), "🚀".repeat(200), "x".repeat(200)];
+    const prompt = buildSuggestionPrompt(
+      [{ user: "u".repeat(5000), assistant: "a".repeat(5000) }],
+      suggested,
+    );
+    expect(Buffer.byteLength(SUGGESTION_INSTRUCTIONS + prompt, "utf8")).toBeLessThanOrEqual(
+      MAX_INPUT_BYTES,
+    );
+    const [, turns, , listed] = prompt.split("\n");
+    expect(JSON.parse(turns ?? "")).toHaveLength(1);
+    expect(JSON.parse(listed ?? "")).toEqual(suggested);
+  });
+
   it("returns an empty payload when only one enormous exchange exists", () => {
     const prompt = buildSuggestionPrompt([
       { user: "a".repeat(100_000), assistant: "b".repeat(100_000) },

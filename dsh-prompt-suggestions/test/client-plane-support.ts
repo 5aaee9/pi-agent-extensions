@@ -24,6 +24,8 @@ export const SUGGESTION = "Add a regression test";
 export const copy = DICT.en;
 
 interface ModelScript {
+  /** What the endpoint suggests next. */
+  suggestion: string;
   holdMain: boolean;
   holdSuggestion: boolean;
   readonly held: Exchange[];
@@ -55,6 +57,7 @@ interface ComposerContract {
   readonly placeholderVisibility: string;
   readonly ghostVisible: boolean;
   readonly ghostText: string;
+  readonly ghostHint: string;
   readonly draft: string;
 }
 
@@ -94,6 +97,7 @@ interface ClientPlaneHarness {
 
 export function createClientPlaneHarness(): ClientPlaneHarness {
   const script: ModelScript = {
+    suggestion: SUGGESTION,
     holdMain: false,
     holdSuggestion: false,
     held: [],
@@ -114,7 +118,7 @@ export function createClientPlaneHarness(): ClientPlaneHarness {
       if (kind === "suggestion") {
         script.suggestions.push(exchange);
         if (script.holdSuggestion) script.held.push(exchange);
-        else reply(exchange, SUGGESTION);
+        else reply(exchange, script.suggestion);
         return;
       }
       if (kind === "main") {
@@ -251,6 +255,7 @@ export function createClientPlaneHarness(): ClientPlaneHarness {
           placeholder === null ? "" : getComputedStyle(placeholder).visibility,
         ghostVisible: ghost !== undefined,
         ghostText: ghost?.firstElementChild?.textContent ?? "",
+        ghostHint: ghost?.lastElementChild?.textContent ?? "",
         draft: editor?.textContent ?? "",
       });
     })()`);

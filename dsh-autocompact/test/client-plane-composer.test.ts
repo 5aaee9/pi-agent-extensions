@@ -5,7 +5,9 @@ import {
   copy,
   readPage,
   ROUTE,
+  save,
   SECTION,
+  settledNotice,
   STATUS,
   switchState,
   useClientPlaneBrowser,
@@ -70,6 +72,32 @@ describe("composer status entry in the live composer", () => {
         );
       },
     );
+  }, 240_000);
+
+  it("reads a percentage saved in Settings as tokens of the session model's window", async () => {
+    await withPlane(getBrowser, { defaultLimit: "60%" }, async (plane) => {
+      const page = await plane.page();
+      await completeTurn(page, plane);
+      const status = page.locator(STATUS);
+      await expect
+        .poll(async () => await status.locator("span").textContent(), { timeout: 30_000 })
+        .toBe("120K / 600K");
+      await status.click({ timeout: 10_000 });
+      await page.locator(`${SECTION} [role=switch]`).waitFor({ state: "visible", timeout: 20_000 });
+      expect((await readPage(page)).defaultLimit).toBe("60%");
+
+      const input = page.locator(`${SECTION} input[aria-label="${copy["defaultLimit"] ?? ""}"]`);
+      await input.fill("100%");
+      expect(await input.getAttribute("aria-invalid")).toBe("true");
+      await input.fill("80%");
+      await save(page);
+      await settledNotice(page, copy["saved"] ?? "");
+      expect((await readPage(page)).defaultLimit).toBe("80%");
+      await page.keyboard.press("Escape");
+      await expect
+        .poll(async () => await status.locator("span").textContent(), { timeout: 20_000 })
+        .toBe("120K / 800K");
+    });
   }, 240_000);
 
   it("takes no seat in the ambient row for a model without a threshold", async () => {

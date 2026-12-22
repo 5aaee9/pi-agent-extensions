@@ -67,6 +67,39 @@ describe("conversation.input.overlay in a live session", () => {
     180_000,
   );
 
+  it("replaces the suggestion on ArrowDown and accepts the one on screen", async () => {
+    await harness.ensureSwitch(true);
+    const page = await harness.freshSession();
+    await harness.turnWithSuggestion(page);
+    expect((await harness.readComposer(page)).ghostHint).toBe("Tab · ↓");
+    const suggestions = harness.script.suggestions.length;
+    await page.locator(EDITOR).first().focus();
+    const showsNext = async (text: string): Promise<void> => {
+      await page.keyboard.press("ArrowDown");
+      await expect
+        .poll(async () => (await harness.readComposer(page)).ghostText, { timeout: 10_000 })
+        .toBe(text);
+    };
+    try {
+      harness.script.suggestion = "Run the tests";
+      await showsNext("Run the tests");
+      expect(harness.script.suggestions.length).toBe(suggestions + 1);
+      // The model has nothing new, so the step returns to the first suggestion,
+      // and stepping through known ones asks for nothing.
+      await showsNext(SUGGESTION);
+      expect(harness.script.suggestions.length).toBe(suggestions + 2);
+      await showsNext("Run the tests");
+      expect(harness.script.suggestions.length).toBe(suggestions + 2);
+    } finally {
+      harness.script.suggestion = SUGGESTION;
+    }
+    await page.keyboard.press("Tab");
+    await expect
+      .poll(async () => (await harness.readComposer(page)).draft, { timeout: 5_000 })
+      .toBe("Run the tests");
+    await harness.closePages();
+  }, 180_000);
+
   it("dismisses on Escape without inserting", async () => {
     await harness.ensureSwitch(true);
     const page = await harness.freshSession();

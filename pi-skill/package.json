@@ -21,6 +21,7 @@
     "directory": "pi-skill"
   },
   "files": [
+    "code-ranges.ts",
     "index.ts",
     "README.md",
     "CHANGELOG.md",

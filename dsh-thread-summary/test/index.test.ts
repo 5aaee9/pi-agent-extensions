@@ -3,14 +3,16 @@ import { SessionSeq } from "@deepseek-ai/dsh-session";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildSummaryPrompt,
+  Config,
   createTitleProvider,
   MAX_INPUT_BYTES,
   MAX_OUTPUT_TOKENS,
   MAX_TITLE_BYTES,
   MAX_TITLE_CHARACTERS,
   normalizeTitle,
+  OMISSION,
   parseModelRoute,
-  SUMMARY_INSTRUCTIONS,
+  summaryInstructions,
   SUMMARY_TIMEOUT_MS,
 } from "../index.ts";
 import { createLlmPlane, LOCAL_MODEL } from "./llm-plane.ts";
@@ -75,7 +77,7 @@ describe("thread summary provider", () => {
       model: "summary-model",
       purpose: "session-title",
       sessionId: input.session.id,
-      system: SUMMARY_INSTRUCTIONS,
+      system: summaryInstructions(),
       maxTokens: MAX_OUTPUT_TOKENS,
     });
     expect(calls[0]?.tools).toBeUndefined();
@@ -94,7 +96,7 @@ describe("thread summary provider", () => {
     });
     expect(wire.body).not.toHaveProperty("tools");
     const messages = wireMessages(wire.body);
-    expect(messages[0]).toEqual({ role: "system", content: SUMMARY_INSTRUCTIONS });
+    expect(messages[0]).toEqual({ role: "system", content: summaryInstructions() });
     expect(JSON.stringify(messages)).toContain("Fix login");
     expect(JSON.stringify(messages)).not.toContain("Unrelated");
   });
@@ -111,12 +113,74 @@ describe("thread summary provider", () => {
         MAX_INPUT_BYTES,
       );
       const decoded: unknown = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
-      expect(typeof decoded).toBe("string");
-      expect(unit.repeat(200_000).startsWith(String(decoded))).toBe(true);
-      expect(String(decoded)).not.toMatch(/[\uD800-\uDFFF]/u);
-      expect(String(decoded).length).toBeGreaterThan(0);
+      const parts = String(decoded).split(OMISSION);
+      expect(parts).toHaveLength(2);
+      for (const part of parts) {
+        expect(part.length).toBeGreaterThan(0);
+        expect(part).not.toMatch(/[\uD800-\uDFFF]/u);
+      }
+      const whole = unit.repeat(200_000).trim();
+      expect(whole.startsWith(parts[0]!)).toBe(true);
+      expect(whole.endsWith(parts[1]!)).toBe(true);
     },
   );
+
+  it("sends the whole first prompt, and both ends of one that is too long", async () => {
+    const { ctx, server, calls, request } = await createLlmPlane();
+    const provider = createTitleProvider(ctx.llm, config);
+    const ask = "Now fix the logout redirect.";
+    const decode = (index: number): unknown =>
+      JSON.parse(promptOf(calls[index]!).split("\n").slice(1).join("\n"));
+
+    const whole = `Hi! Some context first.\n${"Log line. ".repeat(1_200)}\n${ask}`;
+    server.enqueue(streamText(["Fix logout redirect"]));
+    await provider.generate(request(whole));
+    expect(decode(0)).toBe(whole);
+
+    const long = `Hi! Some context first.\n${"Log line. ".repeat(20_000)}\n${ask}`;
+    server.enqueue(streamText(["Fix logout redirect"]));
+    await provider.generate(request(long));
+    expect(decode(1)).toMatch(/^Hi! Some context first\./u);
+    expect(decode(1)).toContain(OMISSION);
+    expect(String(decode(1)).endsWith(ask)).toBe(true);
+  });
+
+  it("asks a reasoning model for its least effort", async () => {
+    const { ctx, server, calls, request } = await createLlmPlane();
+    server.enqueue(streamText(["Fix login"]));
+    await createTitleProvider(ctx.llm, { model: "local/reasoning-model" }).generate(request());
+    expect(calls[0]).toMatchObject({ reasoningEffort: "low", maxTokens: MAX_OUTPUT_TOKENS });
+    expect(server.requests[0]?.body).toMatchObject({ reasoning_effort: "low" });
+  });
+
+  it("applies the user's title rules and length limit", async () => {
+    const { ctx, server, calls, request } = await createLlmPlane();
+    server.enqueue(streamText(["auth: fix the login redirect"]));
+    const result = await createTitleProvider(ctx.llm, {
+      ...config,
+      instructions: "  Start with the module name.  ",
+      maxCharacters: 12,
+    }).generate(request());
+    expect(calls[0]?.system).toBe(summaryInstructions(12, "Start with the module name."));
+    expect(calls[0]?.system).toContain("at most 12 characters");
+    expect(calls[0]?.system).toContain("\nStart with the module name.\n");
+    expect(result.title).toBe("auth: fix th");
+  });
+
+  it("runs for a session the user asked to rename while automatic titles are off", async () => {
+    const { ctx, server, request } = await createLlmPlane();
+    const input = request();
+    const requested = new WeakSet([input.session]);
+    const provider = createTitleProvider(ctx.llm, { ...config, enabled: false }, requested);
+    server.enqueue(streamText(["Fix login"]));
+    await expect(provider.generate(input)).resolves.toMatchObject({ title: "Fix login" });
+    requested.delete(input.session);
+    await expect(provider.generate(input)).rejects.toThrow("disabled");
+  });
+
+  it.each([7, 81, 12.5])("refuses a title length of %d", (maxCharacters) => {
+    expect(() => Config({ maxCharacters })).toThrow(/expected|step|multiple/iu);
+  });
 
   it("reads volatile settings for each call", async () => {
     const { ctx, server, calls, request } = await createLlmPlane();

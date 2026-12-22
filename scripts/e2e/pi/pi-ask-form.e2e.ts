@@ -28,6 +28,7 @@ const PROMPT = "Ask the questions";
 const NOTICE = "Unsaved ask answers or drafts";
 const SECOND_QUESTION = "ASK_SECOND_PROMPT";
 const CTRL_C = "\u0003";
+const CTRL_CLOSE_BRACKET = "\u001D";
 
 const TWO_QUESTIONS = {
   questions: [
@@ -132,6 +133,40 @@ scenario(
     await press(form, ESCAPE, FINISHED);
     assert.equal(askResultDetails(session)?.["cancelled"], true);
     assert.ok(!form.text().includes(NOTICE));
+  },
+);
+
+scenario(
+  "collapsing the form to one line keeps answers and the draft, and hides it from other keys",
+  PACKAGES,
+  async ({ world, probeServer, terminal }) => {
+    const server = await probeServer(askingScript(TWO_QUESTIONS));
+    const session = join(world.root, "collapse.jsonl");
+    const form = terminal(["--session", session, ...PROBE_ARGS, PROMPT]);
+    await form.waitForText(QUESTION);
+    await press(form, "2", SECOND_QUESTION);
+    form.send(DOWN);
+    await press(form, DOWN, "Type your own");
+    await press(form, "draft text", "draft text");
+    const asked = server.requests.length;
+
+    await press(form, CTRL_CLOSE_BRACKET, "expand · Question waiting: Speed (1/2 answered)");
+    form.send("1");
+    form.send(ENTER);
+    form.send(ESCAPE);
+    form.send(CTRL_C);
+    const expanding = form.mark();
+    await press(form, CTRL_CLOSE_BRACKET, "draft text");
+    assert.equal(server.requests.length, asked, "a collapsed form must not be answered or closed");
+    assert.ok(!form.text().includes(NOTICE), "a collapsed form must not arm the dismiss guard");
+    await form.waitForText(SECOND_QUESTION, { mark: expanding });
+
+    await press(form, ENTER, REVIEW);
+    await press(form, ENTER, FINISHED);
+    assert.equal(
+      sentText(server.requests.at(-1), "tool"),
+      "Scope: Changed packages\nSpeed: draft text",
+    );
   },
 );
 

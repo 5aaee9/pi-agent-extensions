@@ -1,5 +1,10 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
-import { type TUI, truncateToWidth } from "@earendil-works/pi-tui";
+import {
+  type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  truncateToWidth,
+} from "@earendil-works/pi-tui";
 import { COLLAPSE_KEY_OFF, getMaxWidgetLines, resolveCollapseKey } from "./config.ts";
 import { formatOverlayTaskLine, formatStatusLabel, t } from "./format.ts";
 import { getRenderState } from "./state.ts";
@@ -101,6 +106,7 @@ export class TodoOverlay {
           this.tui = tui;
           return {
             render: (width: number) => this.renderWidget(this.uiCtx?.theme ?? factoryTheme, width),
+            handleMouse: (event) => this.handleHeadingClick(event),
             invalidate: () => {},
           };
         },
@@ -142,6 +148,15 @@ export class TodoOverlay {
     this.uiCtx = undefined;
     this.collapsed = false;
     this.resetCompletedDisplayState();
+  }
+
+  /** Only a plain left click on the heading, so text selection, scrolling and
+   * modified clicks keep working. Regular mode sends no mouse events. */
+  private handleHeadingClick(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "click" || event.button !== "left" || event.y !== 0) return undefined;
+    if (event.shift || event.alt || event.ctrl) return undefined;
+    this.toggleCollapse();
+    return { handled: true };
   }
 
   private beginStateSync(nextId: number): boolean {
@@ -188,7 +203,9 @@ export class TodoOverlay {
       overlayTasks.push(task);
     }
     if (activeCompletedIds) this.pruneCompletedSets(activeCompletedIds);
-    if (overlayTasks.length === 0) return [];
+    const maxWidgetLines = getMaxWidgetLines();
+    // While off, no row counts as shown, so none is queued to hide next turn.
+    if (overlayTasks.length === 0 || maxWidgetLines === 0) return [];
 
     const fit = (line: string): string => truncateToWidth(line, width, "…");
     const hasActive = completedCount < overlayTasks.length;
@@ -208,7 +225,7 @@ export class TodoOverlay {
     }
 
     const bodyBudget =
-      this.uiCtx?.getToolsExpanded?.() === true ? overlayTasks.length : getMaxWidgetLines() - 1;
+      this.uiCtx?.getToolsExpanded?.() === true ? overlayTasks.length : maxWidgetLines - 1;
     const layout = selectOverlayLayout(overlayTasks, completedCount, bodyBudget);
     const hasOverflow = layout.hiddenCompleted > 0 || layout.truncatedTail > 0;
     const lines: string[] = [heading];

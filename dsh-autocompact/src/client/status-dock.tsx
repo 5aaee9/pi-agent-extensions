@@ -23,7 +23,7 @@ import * as React from "react";
 import { getSnapshot, load, subscribe } from "./config-store.ts";
 import { NS } from "./contracts.ts";
 import type { Translate } from "./contracts.ts";
-import { formatTokens } from "./limits.ts";
+import { formatThreshold, formatTokens, thresholdTokens } from "./limits.ts";
 import { layoutFace, openSettingsSection } from "./services.ts";
 import { CSS } from "./styles.ts";
 
@@ -208,7 +208,8 @@ export function AutocompactStatus(props: AutocompactStatusProps): React.ReactEle
   // Under an on switch, a model with no threshold is a non-event: no seat.
   if (limit === undefined) return null;
 
-  const threshold = formatTokens(limit);
+  // A percentage reads as the token count it means once the window is known.
+  const threshold = formatThreshold(thresholdTokens(limit, pressure?.contextWindow) ?? limit);
   const now = pressureOf(pressure);
   if (now === undefined) {
     return (

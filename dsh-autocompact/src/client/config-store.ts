@@ -14,7 +14,7 @@
  */
 
 import type { NamespaceView } from "./contracts.ts";
-import { messageOf } from "./limits.ts";
+import { messageOf, type Threshold } from "./limits.ts";
 import { pickNamespace, settingsFace } from "./services.ts";
 import { toDefaultLimit, toEntries } from "./state.ts";
 
@@ -22,9 +22,9 @@ import { toDefaultLimit, toEntries } from "./state.ts";
 interface AutocompactConfig {
   readonly enabled: boolean;
   /** Deployment-wide threshold for models without their own entry, or `undefined` when unset. */
-  readonly defaultLimit: number | undefined;
-  /** Configured absolute token count per `provider/model` key. */
-  readonly limits: Readonly<Record<string, number>>;
+  readonly defaultLimit: Threshold | undefined;
+  /** Configured threshold per `provider/model` key. */
+  readonly limits: Readonly<Record<string, Threshold>>;
   readonly writable: boolean;
   /** Settings namespace the Host reported; writes address it verbatim. */
   readonly ns: string;
@@ -46,7 +46,7 @@ const listeners = new Set<() => void>();
 /** Build one config from a describe view. */
 function configFrom(view: NamespaceView, writable: unknown): AutocompactConfig {
   const value = view.value ?? {};
-  const limits: Record<string, number> = {};
+  const limits: Record<string, Threshold> = {};
   for (const entry of toEntries(value.modelLimits)) limits[entry.key] = entry.value;
   return {
     enabled: value.enabled !== false,

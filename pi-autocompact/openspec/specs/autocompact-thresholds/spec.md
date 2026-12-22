@@ -199,7 +199,7 @@ When autocompact appends a summary at a turn or settlement boundary, it SHALL pr
 
 ### Requirement: Boundary summaries use the session's model options
 
-A boundary summary request SHALL carry the same reasoning effort and output token limit as a native compaction's summary request for the same model and thinking level.
+Unless a summary model or summary thinking level is configured, a boundary summary request SHALL carry the same reasoning effort and output token limit as a native compaction's summary request for the same model and thinking level.
 
 #### Scenario: Reasoning model at a thinking level
 
@@ -225,3 +225,18 @@ Boundary compaction SHALL NOT send a summary request for a turn whose outcome is
 - **WHEN** a summary request fails at `turn_end` and Pi commits another extension's metadata
 - **THEN** `agent_before_settle` SHALL NOT retry the summary in that turn
 - **AND** the next completed turn can retry if usage remains above the threshold
+
+### Requirement: A configured model writes summaries
+
+`piAutocompact.summaryModel` (`provider/model-id`) and `piAutocompact.summaryThinkingLevel` in user settings SHALL each apply to every compaction in the session, whoever starts it and whether or not a threshold is set. Without them the session's model and thinking level SHALL be used.
+
+#### Scenario: Manual compaction with a summary model
+
+- **WHEN** `summaryModel` is set and the user runs `/compact`
+- **THEN** the summary request goes to that model
+- **AND** the conversation keeps its own model
+
+#### Scenario: The summary model fails
+
+- **WHEN** the configured model is unknown or its request fails
+- **THEN** the user gets a warning and the session's model writes the summary

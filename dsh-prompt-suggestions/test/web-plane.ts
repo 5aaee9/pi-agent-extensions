@@ -302,6 +302,9 @@ export function localModelPatch(baseURL: string): string {
         models:
           - id: local-model
             reasoningEfforts: { off: null, low: low, high: high }
+          - id: small-model
+            name: Small model
+            reasoningEfforts: { off: null, low: low }
 - id: agent-default-model
   config:
     provider: local

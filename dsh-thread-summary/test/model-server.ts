@@ -187,6 +187,13 @@ export function localProviders(baseURL: string): Record<string, PiAiProviderProf
           maxTokens: 4_096,
           reasoningEfforts: false,
         },
+        {
+          id: "reasoning-model",
+          name: "Local Reasoning Model",
+          contextWindow: 32_000,
+          maxTokens: 8_192,
+          reasoningEfforts: { low: "low", high: "high" },
+        },
       ],
     },
   };

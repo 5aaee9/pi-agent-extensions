@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ShortcutsFace } from "../src/client/contracts.ts";
 import { findComposer } from "../src/client/ghost.ts";
-import { acceptKeyOf, hasCustomBinding, menuOpen } from "../src/client/input.ts";
+import { gestureOf, hasCustomBinding, menuOpen } from "../src/client/input.ts";
 import { parseSuggestionReply } from "../src/client/query.ts";
 
 function keyEvent(init: KeyboardEventInit): KeyboardEvent {
@@ -15,12 +15,16 @@ function keyEvent(init: KeyboardEventInit): KeyboardEvent {
 describe("wire reply validation", () => {
   it.each([
     [
-      { state: "ready", text: "Add a test" },
-      { state: "ready", text: "Add a test" },
+      { state: "ready", texts: ["Add a test", "Run it"], more: true },
+      { state: "ready", texts: ["Add a test", "Run it"], more: true },
+    ],
+    [
+      { state: "ready", texts: ["Add a test", " ", 3] },
+      { state: "ready", texts: ["Add a test"], more: false },
     ],
     [{ state: "pending" }, { state: "pending" }],
     [{ state: "disabled" }, { state: "disabled" }],
-    [{ state: "ready", text: "   " }, { state: "none" }],
+    [{ state: "ready", texts: ["   "] }, { state: "none" }],
     [{ state: "ready" }, { state: "none" }],
     [{ state: "weird" }, { state: "none" }],
     ["nope", { state: "none" }],
@@ -30,13 +34,20 @@ describe("wire reply validation", () => {
   });
 });
 
-describe("acceptance gesture priority", () => {
-  it("accepts only bare Tab and Right Arrow", () => {
-    expect(acceptKeyOf(keyEvent({ key: "Tab" }))).toBe("Tab");
-    expect(acceptKeyOf(keyEvent({ key: "ArrowRight" }))).toBe("ArrowRight");
-    expect(acceptKeyOf(keyEvent({ key: "Tab", shiftKey: true }))).toBeUndefined();
-    expect(acceptKeyOf(keyEvent({ key: "ArrowRight", ctrlKey: true }))).toBeUndefined();
-    expect(acceptKeyOf(keyEvent({ key: "Enter" }))).toBeUndefined();
+describe("suggestion gesture priority", () => {
+  it("acts only on bare Tab, Right Arrow, and Down Arrow", () => {
+    expect(gestureOf(keyEvent({ key: "Tab" }))).toEqual({ code: "Tab", action: "accept" });
+    expect(gestureOf(keyEvent({ key: "ArrowRight" }))).toEqual({
+      code: "ArrowRight",
+      action: "accept",
+    });
+    expect(gestureOf(keyEvent({ key: "ArrowDown" }))).toEqual({
+      code: "ArrowDown",
+      action: "next",
+    });
+    expect(gestureOf(keyEvent({ key: "Tab", shiftKey: true }))).toBeUndefined();
+    expect(gestureOf(keyEvent({ key: "ArrowDown", ctrlKey: true }))).toBeUndefined();
+    expect(gestureOf(keyEvent({ key: "Enter" }))).toBeUndefined();
   });
 
   it("defers to custom editable and fixed bare bindings only", () => {
@@ -46,14 +57,17 @@ describe("acceptance gesture priority", () => {
       },
       fixedCatalog: {
         getSnapshot: () => [
-          { bindings: [{ code: "ArrowRight", modifiers: ["shift"] }] },
-          { bindings: [{ code: "ArrowRight", modifiers: [] }] },
+          { group: "input", bindings: [{ code: "ArrowRight", modifiers: ["shift"] }] },
+          { group: "input", bindings: [{ code: "ArrowRight", modifiers: [] }] },
+          { group: "menus", bindings: [{ code: "ArrowDown", modifiers: [] }] },
         ],
       },
     } satisfies ShortcutsFace;
     expect(hasCustomBinding(shortcuts, "Tab")).toBe(true);
     expect(hasCustomBinding(shortcuts, "ArrowRight")).toBe(true);
     expect(hasCustomBinding(shortcuts, "Enter")).toBe(false);
+    // The host lists ↓ as menu navigation; no menu is open while a suggestion shows.
+    expect(hasCustomBinding(shortcuts, "ArrowDown")).toBe(false);
     expect(hasCustomBinding(undefined, "Tab")).toBe(false);
     expect(
       hasCustomBinding(

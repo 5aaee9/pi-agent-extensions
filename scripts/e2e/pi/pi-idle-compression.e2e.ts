@@ -15,7 +15,8 @@ import { PROBE_ARGS, sessionEntries } from "./world.ts";
 const PACKAGES = { packages: ["pi-autocompact", "pi-idle-compression"] };
 const LIMIT = { piAutocompact: { modelLimits: { "probe/m": 300_000 } } };
 const OVER_LIMIT_TOKENS = 400_000;
-const UNDER_LIMIT_TOKENS = 1000;
+/** Under the autocompact limit, and enough context for idle compaction to act on. */
+const UNDER_LIMIT_TOKENS = 100_000;
 /** 120 ms: the timer fires well inside the window the scenarios watch. */
 const QUICK_IDLE = { piIdleCompression: { idleMinutes: 0.002 } };
 /** Nothing announces a timer that fired and did nothing, so this is observed by waiting. */

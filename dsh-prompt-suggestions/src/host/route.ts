@@ -63,8 +63,9 @@ export async function handleSuggestionRequest(
       failure("prompt-suggestions/bad-request", "sessionId must be a non-empty string"),
     );
   }
+  const another = isRecord(payload) && payload["another"] === true;
   try {
-    const reply = await engine.request(sessionId, request.signal);
+    const reply = await engine.request(sessionId, request.signal, another);
     return serverResponse(rpcId, { ok: true, value: reply });
   } catch (error) {
     return serverResponse(

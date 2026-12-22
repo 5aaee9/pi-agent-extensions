@@ -6,6 +6,7 @@ import {
   nativeRetainTokens,
   object,
   parseLimit,
+  thresholdTokens,
   validateDefaultLimit,
   validateLimit,
 } from "../settings.ts";
@@ -28,6 +29,24 @@ describe("threshold parsing and validation", () => {
     (text) => expect(() => parseLimit(text)).toThrow(/Usage|Threshold/),
   );
 
+  it.each([
+    ["80%", "80%", 800_000],
+    [" 12.5% ", "12.5%", 125_000],
+  ])("parses %j as a share of the context window", (text, expected, tokens) => {
+    const threshold = parseLimit(text);
+    expect(threshold).toBe(expected);
+    expect(thresholdTokens(threshold, 1_000_000)).toBe(tokens);
+  });
+
+  it.each(["0%", "100%", "250%", "%", "-5%", "8k%"])("rejects the percentage %s", (text) =>
+    expect(() => parseLimit(text)).toThrow(/Usage|Percentage/),
+  );
+
+  it("rounds a share down to whole tokens", () => {
+    expect(thresholdTokens("33.3%", 1000)).toBe(333);
+    expect(thresholdTokens(300_000, 1000)).toBe(300_000);
+  });
+
   it("validates the retained tail and the real context window", () => {
     expect(() => validateLimit(300000, 1000000, 20000)).not.toThrow();
     expect(() => validateLimit(20000, 1000000, 20000)).toThrow(/retained token budget/);
@@ -49,6 +68,8 @@ describe("configuration resolution", () => {
     expect(() => defaultLimits({ modelLimits: { nokey: 300000 } })).toThrow(/Invalid/);
     expect(() => defaultLimits({ modelLimits: { [key]: "300k" } })).toThrow(/Invalid/);
     expect(() => defaultLimits({ modelLimits: { [key]: 0 } })).toThrow(/Invalid/);
+    expect(defaultLimits({ modelLimits: { [key]: "80%" } }).get(key)).toBe("80%");
+    expect(() => defaultLimits({ modelLimits: { [key]: "100%" } })).toThrow(/Invalid/);
   });
 
   it("validates the optional deployment default", () => {
@@ -58,6 +79,8 @@ describe("configuration resolution", () => {
     expect(() => validateDefaultLimit(-1)).toThrow(/defaultLimit/);
     expect(() => validateDefaultLimit(1.5)).toThrow(/defaultLimit/);
     expect(() => validateDefaultLimit("300k")).toThrow(/defaultLimit/);
+    expect(validateDefaultLimit("80%")).toBe("80%");
+    expect(() => validateDefaultLimit("0%")).toThrow(/defaultLimit/);
   });
 });
 
