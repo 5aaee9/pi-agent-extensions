@@ -27,6 +27,7 @@ The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
 /autocompact 300k    # 300,000 tokens, current session/model only
 /autocompact 0.3m    # same threshold; k/m are decimal units
 /autocompact 300000
+/autocompact 80%     # 80% of the current model's context window
 /autocompact         # show current threshold and native enabled state
 /autocompact off     # use the backend defaults, ignoring global plugin defaults in this session
 /autocompact default # clear the session override and inherit the global default
@@ -51,8 +52,8 @@ session inherits, so a threshold can be set without editing YAML:
 - a master switch for all configured thresholds;
 - a **Default threshold** applied to every model that has no threshold of its own,
   left blank to keep those models on the backend's compaction;
-- one row per exact `provider/model` route with its threshold in tokens, editable
-  in place and removable;
+- one row per exact `provider/model` route with its threshold, editable in place
+  and removable;
 - an add-model control fed by the live model catalog, with a manual
   `provider/model` field when the catalog is unavailable.
 
@@ -137,8 +138,9 @@ neither, the click is inert and the reading still renders.
 
 It reads the session's route from the `modelSelection` projection and subscribes
 to the same configuration store the Settings page writes to, so a save there
-updates the line immediately. The configured number is the **deployment
-default** for the route, falling back to the deployment-wide default:
+updates the line immediately. The configured threshold is the **deployment
+default** for the route, falling back to the deployment-wide default; a percentage
+is shown as the token count it means for the session's model:
 `/autocompact` overrides live in Host memory for one session and are not
 published to the client, so the pill shows the persisted threshold and does not
 claim to be the effective value — a session override is not visible here.
@@ -196,16 +198,20 @@ the command:
         defaultLimit: 300000
         modelLimits:
           provider/model-id: 400000
+          provider/other-model: "80%"
 ```
 
 | Field          | Default | Meaning                                                                                                                 |
 | -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `modelLimits`  | `{}`    | Global default thresholds keyed by exact `provider/model`; positive integer token counts.                               |
+| `modelLimits`  | `{}`    | Global default thresholds keyed by exact `provider/model`; token counts or percentages.                                 |
 | `defaultLimit` | unset   | Threshold applied to every model without a `modelLimits` entry; unset means those models keep the backend's compaction. |
 | `retainTokens` | `20000` | Recent-tail fallback budget, used only when the mounted backend publishes no retention policy.                          |
 | `enabled`      | `true`  | Master switch for the automatic pressure check.                                                                         |
 
-Values are positive integer token counts. A `modelLimits` entry overrides
+Values are positive integer token counts, or percentages of the model's context
+window as strings greater than `"0%"` and less than `"100%"`. A percentage is
+rounded down to whole tokens, so one `defaultLimit: "80%"` fits models with
+different windows. A `modelLimits` entry overrides
 `defaultLimit`, and a session command overrides both without changing the row
 configuration. The Settings page above writes `modelLimits`, `defaultLimit`, and
 `enabled`, so YAML and UI stay interchangeable; clearing the default in the page

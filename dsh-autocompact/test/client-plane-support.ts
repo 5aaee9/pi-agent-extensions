@@ -38,8 +38,8 @@ export function useClientPlaneBrowser(): () => Browser {
 }
 
 interface RowConfig {
-  readonly modelLimits?: Readonly<Record<string, number>>;
-  readonly defaultLimit?: number;
+  readonly modelLimits?: Readonly<Record<string, number | string>>;
+  readonly defaultLimit?: number | string;
   readonly enabled?: boolean;
 }
 
@@ -63,7 +63,8 @@ function profilePatch(baseURL: string, row: RowConfig, rowId = "autocompact"): s
     `    model: ${LOCAL_MODEL}`,
   ];
   const config = [`    modelLimits: ${JSON.stringify(row.modelLimits ?? {})}`];
-  if (row.defaultLimit !== undefined) config.push(`    defaultLimit: ${String(row.defaultLimit)}`);
+  if (row.defaultLimit !== undefined)
+    config.push(`    defaultLimit: ${JSON.stringify(row.defaultLimit)}`);
   if (row.enabled !== undefined) config.push(`    enabled: ${String(row.enabled)}`);
   if (rowId === "autocompact") {
     lines.push("- id: autocompact", "  config:", ...config);

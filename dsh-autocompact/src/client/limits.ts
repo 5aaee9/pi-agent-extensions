@@ -8,11 +8,19 @@
  * @module @indexyz/dsh-autocompact/client/limits
  */
 
+/** A token count, or a share of the model's context window such as `"80%"`. */
+export type Threshold = number | `${number}%`;
+
 /** Decimal unit suffixes the threshold grammar accepts. */
 const UNITS: Record<string, number> = { k: 1_000, m: 1_000_000 };
 
-/** Parse the same `300k` / `0.3m` / `300000` grammar the Host command accepts. */
-export function parseLimit(input: unknown): number | undefined {
+/** Parse the same `300k` / `0.3m` / `300000` / `80%` grammar the Host command accepts. */
+export function parseLimit(input: unknown): Threshold | undefined {
+  const percent = /^(\d+(?:\.\d+)?)%$/.exec(String(input).trim());
+  if (percent !== null) {
+    const share = Number(percent[1]);
+    return share > 0 && share < 100 ? `${share}%` : undefined;
+  }
   const match = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(String(input).trim());
   if (match === null) return undefined;
   const limit = Number(match[1]) * (UNITS[match[2].toLowerCase()] ?? 1);
@@ -40,6 +48,21 @@ export function formatTokens(value: number): string {
   if (value < 1_000) return String(value);
   // The rounded reading picks the unit: 999,999 reads as `1M`, never `1000K`.
   return value >= 999_950 ? `${scaled(value / 1_000_000)}M` : `${scaled(value / 1_000)}K`;
+}
+
+/** Render a threshold: a token count in units, a percentage as it is. */
+export function formatThreshold(threshold: Threshold): string {
+  return typeof threshold === "number" ? formatTokens(threshold) : threshold;
+}
+
+/** The token count a threshold means, or `undefined` while a percentage has no window to apply to. */
+export function thresholdTokens(
+  threshold: Threshold,
+  contextWindow: number | undefined,
+): number | undefined {
+  if (typeof threshold === "number") return threshold;
+  if (contextWindow === undefined) return undefined;
+  return Math.floor((contextWindow * Number(threshold.slice(0, -1))) / 100);
 }
 
 /** Message of an unknown thrown value. */

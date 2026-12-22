@@ -11,6 +11,30 @@
 /** Untrusted JSON-shaped configuration object. */
 type Settings = Record<string, unknown>;
 
+/** A token count, or a share of the model's context window such as `"80%"`. */
+export type Threshold = number | `${number}%`;
+
+const USAGE = "Usage: /autocompact [300k | 1m | 300000 | 80% | off | default]";
+
+/** The share a `"80%"` threshold denotes, or `undefined` for any other value. */
+function percentOf(value: unknown): number | undefined {
+  const match = typeof value === "string" ? /^(\d+(?:\.\d+)?)%$/.exec(value) : null;
+  return match === null ? undefined : Number(match[1]);
+}
+
+/** Whether a configured value is a usable threshold. */
+function isThreshold(value: unknown): value is Threshold {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0;
+  const percent = percentOf(value);
+  return percent !== undefined && percent > 0 && percent < 100;
+}
+
+/** The token count a threshold means for one context window. */
+export function thresholdTokens(threshold: Threshold, contextWindow: number): number {
+  if (typeof threshold === "number") return threshold;
+  return Math.floor((contextWindow * Number(threshold.slice(0, -1))) / 100);
+}
+
 /** One exact `provider/model` route key, the unit every threshold is keyed by. */
 export function modelKey(provider: string, model: string): string {
   return `${provider}/${model}`;
@@ -26,12 +50,20 @@ export function object(value: unknown, label: string): Settings {
 }
 
 /**
- * Parse `300k`, `0.3m`, or `300000` into a positive safe integer token count.
- * `k`/`m` are decimal units, matching the reference extension.
+ * Parse `300k`, `0.3m`, or `300000` into a positive safe integer token count,
+ * or `80%` into a share of the context window. `k`/`m` are decimal units,
+ * matching the reference extension.
  */
-export function parseLimit(input: string): number {
+export function parseLimit(input: string): Threshold {
+  const percent = percentOf(input.trim());
+  if (percent !== undefined) {
+    if (percent <= 0 || percent >= 100) {
+      throw new Error("Percentage must be greater than 0% and less than 100%");
+    }
+    return `${percent}%`;
+  }
   const match = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(input.trim());
-  if (!match) throw new Error("Usage: /autocompact [300k | 1m | 300000 | off | default]");
+  if (!match) throw new Error(USAGE);
   const limit = Number(match[1]) * ({ k: 1000, m: 1000000 }[match[2].toLowerCase()] ?? 1);
   if (!Number.isSafeInteger(limit) || limit <= 0) {
     throw new Error("Threshold must be a positive safe integer number of tokens");
@@ -58,13 +90,15 @@ export function validateLimit(limit: number, contextWindow: number, retainTokens
  * Validate the optional deployment-wide threshold.
  *
  * `undefined` means "no default": a model without its own threshold keeps the
- * backend's automatic compaction. A configured value must be a positive safe
- * integer, the same rule every `modelLimits` entry follows.
+ * backend's automatic compaction. A configured value follows the same rule as
+ * every `modelLimits` entry.
  */
-export function validateDefaultLimit(value: unknown): number | undefined {
+export function validateDefaultLimit(value: unknown): Threshold | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    throw new Error("autocompact.defaultLimit must be a positive safe integer number of tokens");
+  if (!isThreshold(value)) {
+    throw new Error(
+      'autocompact.defaultLimit must be a positive safe integer number of tokens or a percentage such as "80%"',
+    );
   }
   return value;
 }
@@ -73,16 +107,11 @@ export function validateDefaultLimit(value: unknown): number | undefined {
  * Optional global defaults from this plugin's own `config`; the command never
  * writes them and a session command overrides them without persisting anything.
  */
-export function defaultLimits(config: { modelLimits?: unknown }): Map<string, number> {
+export function defaultLimits(config: { modelLimits?: unknown }): Map<string, Threshold> {
   const models = object(config.modelLimits, "autocompact.modelLimits");
   return new Map(
     Object.entries(models).map(([key, value]) => {
-      if (
-        !key.includes("/") ||
-        typeof value !== "number" ||
-        !Number.isSafeInteger(value) ||
-        value <= 0
-      ) {
+      if (!key.includes("/") || !isThreshold(value)) {
         throw new Error(`Invalid autocompact.modelLimits entry: ${key}`);
       }
       return [key, value];
@@ -91,7 +120,7 @@ export function defaultLimits(config: { modelLimits?: unknown }): Map<string, nu
 }
 
 /**
- * Resolve the effective absolute threshold for one route.
+ * Resolve the effective threshold for one route.
  *
  * A session override always wins, including an explicit `null` that suppresses
  * every persisted layer. Below it an exact `provider/model` entry wins over the
@@ -99,11 +128,11 @@ export function defaultLimits(config: { modelLimits?: unknown }): Map<string, nu
  * and autocompact stays off for it.
  */
 export function resolveLimit(
-  overrides: ReadonlyMap<string, number | null>,
-  defaults: ReadonlyMap<string, number>,
+  overrides: ReadonlyMap<string, Threshold | null>,
+  defaults: ReadonlyMap<string, Threshold>,
   key: string,
-  defaultLimit?: number,
-): number | undefined {
+  defaultLimit?: Threshold,
+): Threshold | undefined {
   if (overrides.has(key)) return overrides.get(key) ?? undefined;
   return defaults.get(key) ?? defaultLimit;
 }

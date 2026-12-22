@@ -6,7 +6,7 @@
 
 import * as React from "react";
 import type { Translate } from "./contracts.ts";
-import { formatTokens, parseLimit } from "./limits.ts";
+import { formatThreshold, parseLimit } from "./limits.ts";
 import type { Row } from "./state.ts";
 
 /** Everything the row list needs; the page owns the state these props read. */
@@ -41,7 +41,7 @@ export function ThresholdList(props: ThresholdListProps): React.ReactElement {
             {entry.key}
           </span>
           <span className="dsha-hint" style={{ minWidth: 84, textAlign: "right" }}>
-            {parsed === undefined ? "—" : formatTokens(parsed)}
+            {parsed === undefined ? "—" : formatThreshold(parsed)}
           </span>
           <input
             className="dsha-input dsha-value"

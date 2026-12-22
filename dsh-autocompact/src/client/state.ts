@@ -8,12 +8,12 @@
  */
 
 import type { CatalogGroup } from "./contracts.ts";
-import { parseLimit } from "./limits.ts";
+import { parseLimit, type Threshold } from "./limits.ts";
 
 /** One `provider/model` threshold row. */
 export interface Row {
   readonly key: string;
-  readonly value: number;
+  readonly value: Threshold;
 }
 
 /** The editable view of the bundle row, as last read from or written to the Host. */
@@ -24,7 +24,7 @@ export interface ViewState {
   readonly revision?: number;
   readonly enabled: boolean;
   /** Persisted deployment-wide threshold, or `undefined` when unset. */
-  readonly defaultLimit: number | undefined;
+  readonly defaultLimit: Threshold | undefined;
   readonly limits: readonly Row[];
 }
 
@@ -54,19 +54,20 @@ export function toEntries(modelLimits: unknown): Row[] {
   if (modelLimits === null || typeof modelLimits !== "object" || Array.isArray(modelLimits)) {
     return [];
   }
-  return Object.entries(modelLimits)
-    .filter(([, value]) => typeof value === "number")
-    .map(([key, value]) => ({ key, value: value as number }));
+  return Object.entries(modelLimits).flatMap(([key, stored]) => {
+    const value = toDefaultLimit(stored);
+    return value === undefined ? [] : [{ key, value }];
+  });
 }
 
 /**
- * The persisted deployment default, or `undefined` when the row carries none.
+ * One persisted threshold, or `undefined` when the row carries none.
  *
- * Defensive like {@link toEntries}: anything that is not a positive integer is
+ * Defensive: anything that is neither a positive integer nor a percentage is
  * treated as unset, even though the Host validates the row before it is loaded.
  */
-export function toDefaultLimit(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+export function toDefaultLimit(value: unknown): Threshold | undefined {
+  return typeof value === "number" || typeof value === "string" ? parseLimit(value) : undefined;
 }
 
 /** The rows the editor shows: stored limits plus staged additions, minus staged removals. */

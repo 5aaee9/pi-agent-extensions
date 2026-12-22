@@ -59,7 +59,7 @@ describe("session-only thresholds", () => {
     const h = await harness();
     const definition = h.ctx.commands.find(h.agent, "autocompact");
     expect(definition?.name).toBe("autocompact");
-    expect(definition?.input?.hint).toBe("300k | off | default");
+    expect(definition?.input?.hint).toBe("300k | 80% | off | default");
 
     expect(await runCommand(h.ctx, h.agent, "/autocompact 300k")).toMatchObject({
       kind: "success",
@@ -259,6 +259,46 @@ describe("session-only thresholds", () => {
     expect(h.backend?.calls).toHaveLength(1);
   });
 
+  it("applies a percentage to the context window of the model in use", async () => {
+    const small = await harness({ contextWindow: 1000, pluginConfig: { defaultLimit: "10%" } });
+    appendUserMessages(small.session, 4);
+    await step(small.ctx, small.agent);
+    expect(small.backend?.calls).toHaveLength(0);
+    appendUserMessages(small.session, 4);
+    expect(await runCommand(small.ctx, small.agent, "/autocompact")).toMatchObject({
+      kind: "success",
+      text: expect.stringContaining(
+        "above 100 tokens, 10% of the context window (deployment default)",
+      ),
+    });
+    await step(small.ctx, small.agent);
+    expect(small.backend?.calls).toHaveLength(1);
+
+    const large = await harness({ pluginConfig: { defaultLimit: "10%" } });
+    appendUserMessages(large.session, 8);
+    await step(large.ctx, large.agent);
+    expect(large.backend?.calls).toHaveLength(0);
+    expect(warnings(large.ctx)).toEqual([]);
+  });
+
+  it("sets a percentage for the session and refuses one the model cannot use", async () => {
+    const h = await harness({
+      backendConfig: { auto: true, retainRatio: 0.16, retainTokens: 20000 },
+    });
+    expect(await runCommand(h.ctx, h.agent, "/autocompact 80%")).toMatchObject({
+      kind: "success",
+      text: expect.stringContaining("800,000 tokens, 80% of the context window (session)"),
+    });
+    expect(await runCommand(h.ctx, h.agent, "/autocompact 1%")).toMatchObject({
+      kind: "error",
+      text: expect.stringContaining("retained token budget"),
+    });
+    expect(await runCommand(h.ctx, h.agent, "/autocompact 100%")).toMatchObject({
+      kind: "error",
+      text: expect.stringContaining("Percentage"),
+    });
+  });
+
   it("lets a per-model default win over the deployment default", async () => {
     const h = await harness({
       pluginConfig: { defaultLimit: 50, modelLimits: { [ROUTE]: 100 } },
@@ -315,6 +355,9 @@ describe("session-only thresholds", () => {
 
   it("fails plugin load on an invalid deployment default", async () => {
     await expect(harness({ pluginConfig: { defaultLimit: 0 } })).rejects.toThrow(/defaultLimit/);
+    await expect(harness({ pluginConfig: { defaultLimit: "100%" } })).rejects.toThrow(
+      /defaultLimit/,
+    );
   });
 
   it("fails plugin load on an invalid global default", async () => {
