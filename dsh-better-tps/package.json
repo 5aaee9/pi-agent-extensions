@@ -1,6 +1,6 @@
 {
   "name": "@indexyz/dsh-better-tps",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DeepSeek Harness plugin that replaces the composer's speed figure with live and average tokens per second and time to first token, and compares models across sessions",
   "keywords": [
     "cordis",
