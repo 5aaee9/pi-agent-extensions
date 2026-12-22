@@ -4,12 +4,49 @@ import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import { CURRENT_ASK_CONFIG_SCHEMA_VERSION, migrateAskConfig } from "../src/config/migrate.ts";
 
 const INVALID_CONFIG_PATTERN = /Config was invalid or unsupported/;
+const KEYMAPS_NOTICE_PATTERN = /Using default ask keymaps/;
 
 const currentConfigFile = {
   schemaVersion: CURRENT_ASK_CONFIG_SCHEMA_VERSION,
   behaviour: DEFAULT_ASK_CONFIG.behaviour,
   keymaps: DEFAULT_ASK_CONFIG.keymaps,
 };
+
+test("files written before the collapse key existed keep every binding they have", () => {
+  const { keymaps } = DEFAULT_ASK_CONFIG;
+  const { collapse: _collapse, ...global } = keymaps.global;
+  const load = (changed: object) =>
+    migrateAskConfig({
+      ...currentConfigFile,
+      keymaps: { ...keymaps, global, ...changed },
+    });
+
+  const untouched = load({});
+  assert.equal(untouched.notice, undefined);
+  assert.deepEqual(untouched.config.keymaps, keymaps);
+
+  const main = { ...keymaps.main, optionNote: ["ctrl+]"] };
+  const taken = load({ main });
+  assert.equal(taken.notice, undefined);
+  assert.deepEqual(taken.config.keymaps.main.optionNote, ["ctrl+]"]);
+  assert.deepEqual(taken.config.keymaps.global.collapse, []);
+});
+
+test("an empty collapse binding turns collapsing off, and a duplicate one is refused", () => {
+  const { keymaps } = DEFAULT_ASK_CONFIG;
+  const load = (collapse: string[]) =>
+    migrateAskConfig({
+      ...currentConfigFile,
+      keymaps: { ...keymaps, global: { ...keymaps.global, collapse } },
+    });
+
+  const off = load([]);
+  assert.equal(off.notice, undefined);
+  assert.deepEqual(off.config.keymaps.global.collapse, []);
+
+  assert.deepEqual(load(["alt+z"]).config.keymaps.global.collapse, ["alt+z"]);
+  assert.match(load(["n"]).notice ?? "", KEYMAPS_NOTICE_PATTERN);
+});
 
 test("config migration maps previous-version config files into current shape", () => {
   const legacyKeymaps = {

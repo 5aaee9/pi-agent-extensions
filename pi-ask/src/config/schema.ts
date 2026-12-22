@@ -55,7 +55,7 @@ const AskConfigFileV5Schema = Type.Object({
   ),
   keymaps: Type.Optional(
     Type.Object({
-      global: keymapSection(["dismiss", "settings"]),
+      global: keymapSection(["collapse", "dismiss", "settings"]),
       main: keymapSection([
         "cancel",
         "changeQuestionType",
@@ -91,7 +91,8 @@ type EmptyEditorNavKey = (typeof EMPTY_EDITOR_NAV_KEYS)[number];
 
 export interface AskConfigKeymaps {
   editor: Record<EmptyEditorNavKey | "submit", string[]>;
-  global: Record<"dismiss" | "settings", string[]>;
+  /** `collapse` may be empty, which turns collapsing off. */
+  global: Record<"collapse" | "dismiss" | "settings", string[]>;
   main: Record<
     | "cancel"
     | "changeQuestionType"

@@ -37,8 +37,9 @@ import {
 } from "../state/transitions.ts";
 import type { AskParams, AskResult, AskState } from "../types.ts";
 import { maybeAutoSubmitState } from "./auto-submit.ts";
+import { matchesKeys } from "../constants/keymaps.ts";
 import { getInputCommand } from "./input.ts";
-import { renderAskScreen } from "./render.ts";
+import { renderAskScreen, renderCollapsedAsk } from "./render.ts";
 import { getReviewShortcutHint, resolveReviewShortcutDoublePress } from "./review-shortcuts.ts";
 import { showAskSettings } from "./settings-list.ts";
 
@@ -123,6 +124,7 @@ function createAskFlowController(args: {
   let pendingQuestionTypeChangeQuestionId: string | undefined;
   let pendingReviewShortcutActionIndex: number | undefined;
   let settingsOpen = false;
+  let collapsed = false;
   let suppressAutoInputForSelection = false;
   let remoteFlow: RemoteAskFlowHandle | undefined;
 
@@ -281,6 +283,9 @@ function createAskFlowController(args: {
       editor.focused = value;
     },
     render(width: number): string[] {
+      if (collapsed) {
+        return renderCollapsedAsk(config, state, theme, width);
+      }
       return renderAskScreen({
         config,
         editor,
@@ -298,6 +303,15 @@ function createAskFlowController(args: {
       editor.invalidate();
     },
     handleInput(data: string) {
+      if (matchesKeys(data, config.keymaps.global.collapse)) {
+        collapsed = !collapsed;
+        tui.requestRender();
+        return;
+      }
+      // Nothing may answer or discard a form the user cannot see.
+      if (collapsed) {
+        return;
+      }
       const editing = isEditingView(state);
       if (editing) {
         const submitKeys =

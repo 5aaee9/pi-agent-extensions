@@ -20,6 +20,8 @@ Tested against Pi 1.11.0. Releases use tags `@indexyz/pi-ask@<version>`.
 
 The agent calls `ask_user_question` to open tabbed single-select, multi-select, or preview questions. Each question supports a custom answer, question notes, and option notes. Review answers before submitting, request elaboration, or cancel. Unanswered questions do not block submission.
 
+Press `Ctrl+]` to collapse the form to one line while you read the conversation behind it, and again to bring it back. Answers, notes, and an unfinished draft are kept. While the form is collapsed, it ignores every other key, so nothing can be answered or dismissed by accident. Change or turn off the key with [`keymaps.global.collapse`](docs/configuration.md#collapse-key).
+
 Commands:
 
 - `/answer`: extract questions from the latest completed assistant message using a configured model.

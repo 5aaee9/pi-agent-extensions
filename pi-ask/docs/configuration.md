@@ -48,7 +48,7 @@ Unsupported future versions or invalid files are left unchanged and defaults are
     "showFooterHints": true
   },
   "keymaps": {
-    "global": { "dismiss": ["ctrl+c"], "settings": ["?"] },
+    "global": { "collapse": ["ctrl+]"], "dismiss": ["ctrl+c"], "settings": ["?"] },
     "main": {
       "confirm": ["enter"],
       "cancel": ["esc"],
@@ -216,6 +216,7 @@ Arrays are aliases: any listed key triggers the same action.
 ```json
 "keymaps": {
   "global": {
+    "collapse": ["ctrl+]"],
     "dismiss": ["ctrl+c"],
     "settings": ["?"]
   },
@@ -263,6 +264,14 @@ Arrays are aliases: any listed key triggers the same action.
 - `editor`: custom answer editor
 - `noteEditor`: question/option note editor
 - `settingsModal`: `/ask-settings` and `?` settings overlay
+
+### Collapse key
+
+`global.collapse` collapses the form to one line and expands it again.
+
+- default: `["ctrl+]"]`
+- `[]` turns collapsing off and removes the footer hint
+- it is the only action a file may leave out: files written before it existed get the default, unless they already use `ctrl+]` for something else, in which case collapsing stays off
 
 ### Allowed bindings
 
@@ -319,7 +328,7 @@ If configured keymaps are invalid:
 
 Invalid keymaps include:
 
-- missing one of the required contexts or actions
+- missing one of the required contexts or actions (`global.collapse` is optional)
 - unsupported key syntax
 - duplicate bindings within one context
 - duplicate bindings between `global` and `main`, `editor`, or `noteEditor`
@@ -344,6 +353,7 @@ Invalid keymaps include:
   },
   "keymaps": {
     "global": {
+      "collapse": ["ctrl+]"],
       "dismiss": ["ctrl+c"],
       "settings": ["?"]
     },
