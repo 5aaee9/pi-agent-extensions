@@ -1,9 +1,8 @@
-import { setTimeout as sleep } from "node:timers/promises";
-
 import type { Browser, BrowserContext, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
 
-import { startModelServer, type Exchange, type ModelServer } from "./model-server.ts";
+import { startModelServer, type ModelServer } from "./model-server.ts";
+import { finish, type Script } from "./replies.ts";
 import {
   assertFreshBuild,
   launchBrowser,
@@ -17,37 +16,6 @@ import {
 const packageDir = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 
 export const CONTROL = '[data-composer-stat="activity"]';
-
-/** How the local endpoint answers the agent's next requests, in order. */
-export type Script = (exchange: Exchange) => Promise<void>;
-
-export { sleep };
-
-/** Stream `count` chunks of `tokens` tokens, one every `every` ms. */
-export async function stream(
-  exchange: Exchange,
-  field: "content" | "reasoning_content",
-  count: number,
-  tokens: number,
-  every: number,
-): Promise<void> {
-  const startedAt = performance.now();
-  for (let index = 0; index < count; index += 1) {
-    exchange.chunk({ [field]: "word ".repeat(tokens) });
-    await sleep(Math.max(0, startedAt + (index + 1) * every - performance.now()));
-  }
-}
-
-export function finish(exchange: Exchange, outputTokens: number, reason = "stop"): void {
-  exchange.chunk({}, reason);
-  exchange.usage({
-    prompt_tokens: 1000,
-    completion_tokens: outputTokens,
-    total_tokens: 1000 + outputTokens,
-    prompt_tokens_details: { cached_tokens: 800 },
-  });
-  exchange.done();
-}
 
 export interface ClientPlane {
   readonly plane: WebPlane;

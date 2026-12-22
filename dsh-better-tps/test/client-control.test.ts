@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { CONTROL, finish, send, stream, until, useClientPlane } from "./client-support.ts";
+import { CONTROL, send, until, useClientPlane } from "./client-support.ts";
+import { finish, stream } from "./replies.ts";
 
 const plane = useClientPlane();
 

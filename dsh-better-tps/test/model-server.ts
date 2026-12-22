@@ -9,7 +9,7 @@
  * (`docs/conventions.md`, "Tests"; real-environment-testing spec, "Network-shaped
  * code is exercised through a real client").
  */
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 
 /** One chat-completions request as the endpoint received it. */
@@ -26,6 +26,8 @@ export interface Exchange {
   chunk(delta: Record<string, unknown>, finishReason?: string | null): void;
   /** Report the request's token usage. */
   usage(usage: Record<string, unknown>): void;
+  /** Write one Responses API event as an SSE `data:` line. */
+  event(event: Record<string, unknown>): void;
   /** Write the terminal `data: [DONE]` line and close the stream. */
   done(): void;
   /** Close the response without a terminal line. */
@@ -74,10 +76,7 @@ export async function startModelServer(
 ): Promise<ModelServer> {
   let current = responder;
   const requests: ReceivedRequest[] = [];
-  const open = new Set<ServerResponse>();
   const server = createServer((incoming, response) => {
-    open.add(response);
-    response.on("close", () => open.delete(response));
     void (async () => {
       const received: ReceivedRequest = {
         path: incoming.url ?? "",
@@ -119,6 +118,10 @@ export async function startModelServer(
         usage(usage) {
           write({ choices: [], usage });
         },
+        event(event) {
+          start();
+          response.write(`data: ${JSON.stringify(event)}\n\n`);
+        },
         done() {
           start();
           response.end("data: [DONE]\n\n");
@@ -148,8 +151,10 @@ export async function startModelServer(
       current = next;
     },
     async close() {
-      for (const response of open) response.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      // Clients keep idle connections open, which would delay the close by seconds.
+      server.closeAllConnections();
+      await closed;
     },
   };
 }
