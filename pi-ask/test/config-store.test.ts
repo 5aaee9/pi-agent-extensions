@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "vitest";
@@ -97,6 +107,53 @@ test("config store writes full normalized config on save", async () => {
       },
     }),
   );
+  await rm(dirname(path), { force: true, recursive: true });
+});
+
+test("a reader never sees a half-written config while it is being saved", async () => {
+  const path = await makeTempPath("pi-ask-config-atomic-");
+  const store = new AskConfigStore(path);
+  await store.save(DEFAULT_ASK_CONFIG);
+
+  let saving = true;
+  const saves = (async () => {
+    for (let round = 0; round < 100; round++) {
+      await store.save(DEFAULT_ASK_CONFIG);
+    }
+    saving = false;
+  })();
+  while (saving) {
+    JSON.parse(await readFile(path, "utf-8"));
+  }
+  await saves;
+
+  assert.deepEqual(await readdir(dirname(path)), ["pi-ask.json"]);
+  await rm(dirname(path), { force: true, recursive: true });
+});
+
+test("saving keeps the config's symlink and permissions", async () => {
+  const path = await makeTempPath("pi-ask-config-link-");
+  const target = join(dirname(path), "dotfiles.json");
+  await writeFile(target, "{}");
+  await chmod(target, 0o600);
+  await symlink(target, path);
+
+  await new AskConfigStore(path).save(DEFAULT_ASK_CONFIG);
+
+  assert.equal((await lstat(path)).isSymbolicLink(), true);
+  assert.equal((await stat(target)).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(await readFile(target, "utf-8")), expectedConfigFile());
+  await rm(dirname(path), { force: true, recursive: true });
+});
+
+test.skipIf(process.getuid?.() === 0)("saving leaves a read-only config alone", async () => {
+  const path = await makeTempPath("pi-ask-config-readonly-");
+  await writeFile(path, "{}");
+  await chmod(path, 0o444);
+
+  await assert.rejects(new AskConfigStore(path).save(DEFAULT_ASK_CONFIG), SAVE_FAILURE_PATTERN);
+
+  assert.equal(await readFile(path, "utf-8"), "{}");
   await rm(dirname(path), { force: true, recursive: true });
 });
 

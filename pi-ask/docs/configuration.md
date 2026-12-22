@@ -45,6 +45,7 @@ Unsupported future versions or invalid files are left unchanged and defaults are
     "confirmDismissWhenDirty": true,
     "doublePressReviewShortcuts": true,
     "presentSingleAsMulti": false,
+    "questionTimeoutSeconds": 0,
     "showFooterHints": true
   },
   "keymaps": {
@@ -52,6 +53,8 @@ Unsupported future versions or invalid files are left unchanged and defaults are
     "main": {
       "confirm": ["enter"],
       "cancel": ["esc"],
+      "cancelWithReason": ["c"],
+      "skipQuestion": ["s"],
       "toggle": ["space"],
       "changeQuestionType": ["t"],
       "nextTab": ["tab", "right"],
@@ -125,7 +128,7 @@ pi auth check --provider openai-codex --model gpt-5.4-mini
 
 - type: boolean
 - default: `false`
-- effect: when enabled, a fully answered ask flow with no notes can auto-submit from the review tab
+- effect: when enabled, an ask flow with no notes can auto-submit from the review tab once every question is answered or skipped
 
 ### `behaviour.confirmDismissWhenDirty`
 
@@ -151,6 +154,17 @@ pi auth check --provider openai-codex --model gpt-5.4-mini
 - scope: this is a default presentation policy for new/replayed ask flows; it is not hot-applied to the current ask flow
 - current-flow override: use the configurable main-flow `changeQuestionType` hotkey (default `t`) to change the active question type live: non-preview questions toggle `single <-> multi`; preview questions toggle `preview <-> multi`
 - destructive confirmation: changing `multi -> single` with multiple selected answers requires pressing the type hotkey again; the pending confirmation has no timeout and clears when another navigation/action is used
+
+### `behaviour.questionTimeoutSeconds`
+
+- type: integer from `0` to `86400`; other numbers are rounded down and limited to that range
+- default: `0`, which waits for an answer forever
+- effect: a form that nobody touches for this long closes, and the agent is told to continue with its best judgment
+- the form counts down during the last 60 seconds; any key stops the countdown for good
+- in RPC mode the timeout applies to the first dialog; after any response, the remaining dialogs wait
+- forms with a `required: true` question, forms opened with a command, and forms recovered after a restart always wait
+- settings UI: steps through off, 1, 2, 5, 10 and 30 minutes; the file accepts any value
+- scope: applies to forms opened after the change
 
 ### `behaviour.showFooterHints`
 
@@ -223,7 +237,9 @@ Arrays are aliases: any listed key triggers the same action.
   "main": {
     "confirm": ["enter"],
     "cancel": ["esc"],
+    "cancelWithReason": ["c"],
     "changeQuestionType": ["t"],
+    "skipQuestion": ["s"],
     "toggle": ["space"],
     "nextTab": ["tab", "right"],
     "previousTab": ["shift+tab", "left"],
@@ -261,17 +277,20 @@ Arrays are aliases: any listed key triggers the same action.
 
 - `global`: active in the main ask flow and editors; duplicates with those contexts are invalid
 - `main`: question and review flow
-- `editor`: custom answer editor
+- `editor`: custom answer editor; `submit` and `close` also apply to the cancel reason editor
 - `noteEditor`: question/option note editor
 - `settingsModal`: `/ask-settings` and `?` settings overlay
 
-### Collapse key
+### Optional keys
 
-`global.collapse` collapses the form to one line and expands it again.
+| Action                  | Default      | Effect                                                 |
+| ----------------------- | ------------ | ------------------------------------------------------ |
+| `global.collapse`       | `["ctrl+]"]` | Collapses the form to one line and expands it again.   |
+| `main.skipQuestion`     | `["s"]`      | Skips the current question, or takes the skip back.    |
+| `main.cancelWithReason` | `["c"]`      | Asks for a reason, then cancels the form and sends it. |
 
-- default: `["ctrl+]"]`
-- `[]` turns collapsing off and removes the footer hint
-- it is the only action a file may leave out: files written before it existed get the default, unless they already use `ctrl+]` for something else, in which case collapsing stays off
+- `[]` turns the action off and removes its footer hint
+- these are the only actions a file may leave out: they then get the default key, unless the file already uses that key for something else, in which case the action stays off
 
 ### Allowed bindings
 
@@ -328,7 +347,7 @@ If configured keymaps are invalid:
 
 Invalid keymaps include:
 
-- missing one of the required contexts or actions (`global.collapse` is optional)
+- missing one of the required contexts or actions ([optional keys](#optional-keys) may be left out)
 - unsupported key syntax
 - duplicate bindings within one context
 - duplicate bindings between `global` and `main`, `editor`, or `noteEditor`
@@ -412,6 +431,7 @@ When editing this config for a user:
 - keep `schemaVersion` at `5`
 - preserve `answer.extractionModels` as explicit provider/id pairs
 - keep `answer.extractionRetries` between `0` and `3`
+- set `behaviour.questionTimeoutSeconds` only when the user wants agents to continue without them
 - do not assign fixed numeric shortcuts (`1` through `9`) to configurable actions
 - do not create duplicate bindings within a context or between `global` and `main`, `editor`, or `noteEditor`
 - preserve existing `notifications.channels` unless the user asks to change notification targets

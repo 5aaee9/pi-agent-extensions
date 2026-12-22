@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { test } from "vitest";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
-import { createInitialState } from "../src/state/transitions.ts";
+import { createInitialState, enterCancelReasonMode } from "../src/state/transitions.ts";
 import { renderAskScreen, renderCollapsedAsk } from "../src/ui/render.ts";
 
 function mockEditor() {
@@ -53,6 +53,27 @@ test("a collapsed form is one line that names its key first at any width", () =>
     renderCollapsedAsk(DEFAULT_ASK_CONFIG, state, plainTheme(), 200)[0] ?? "",
     /Ctrl\+\] expand · Question waiting: 范围和速度 \(0\/1 answered\)/,
   );
+});
+
+test("the cancel reason screen fits any width", () => {
+  const state = enterCancelReasonMode(
+    createInitialState({
+      questions: [
+        { id: "q1", label: "范围🎯", prompt: "One", options: [{ value: "a", label: "A" }] },
+      ],
+    }),
+  );
+  for (const width of [12, 30, 100]) {
+    const lines = renderAskScreen({
+      config: DEFAULT_ASK_CONFIG,
+      state,
+      theme: plainTheme(),
+      width,
+      editor: mockEditor(),
+    });
+    assert.ok(lines.every((line) => visibleWidth(line) <= width));
+    assert.match(lines.join(" "), /Cancel/);
+  }
 });
 
 test("narrow tab strip keeps submit tab visible when active", () => {

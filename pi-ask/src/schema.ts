@@ -53,7 +53,8 @@ const AskQuestionSchema = Type.Object({
   ),
   required: Type.Optional(
     Type.Boolean({
-      description: "Advisory only; marks the question as important but never blocks submission",
+      description:
+        "Set to true only when you cannot continue without an answer: the form then never times out. The user can still skip the question",
     }),
   ),
   options: Type.Array(AskOptionSchema, {

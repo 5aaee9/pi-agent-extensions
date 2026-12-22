@@ -50,8 +50,8 @@ export function registerAskTool(pi: ExtensionAPI, remoteAsk?: RemoteAskRuntime) 
     promptGuidelines: [...ASK_TOOL_PROMPT_GUIDELINES],
     parameters: AskParamsSchema,
     prepareArguments: (args) => prepareAskParams(args) as AskParams,
-    execute: (toolCallId, params, _signal, _onUpdate, ctx) =>
-      executeAskTool(pi, toolCallId, params as AskParams, ctx, remoteAsk),
+    execute: (toolCallId, params, signal, _onUpdate, ctx) =>
+      executeAskTool(pi, toolCallId, params as AskParams, ctx, signal, remoteAsk),
     renderCall: renderAskToolCall,
     renderResult: renderAskToolResult,
   });
@@ -62,6 +62,7 @@ async function executeAskTool(
   toolCallId: string,
   params: AskParams,
   ctx: ExtensionContext,
+  signal?: AbortSignal,
   remoteAsk?: RemoteAskRuntime,
 ) {
   const config = await getAskConfigStore().getConfig();
@@ -72,7 +73,7 @@ async function executeAskTool(
     return invalidPayloadResponse(params, validation.issues);
   }
   appendAskPayload(pi, { params, source: "tool", sourceEntryId: toolCallId });
-  if (ctx.mode !== "tui") {
+  if (!ctx.hasUI) {
     return {
       content: [{ type: "text" as const, text: formatNonInteractiveMessage(validation.state) }],
       details: { ...toAskResult(validation.state), cancelled: true },
@@ -83,6 +84,11 @@ async function executeAskTool(
       await runAskFlow(ctx, params, {
         initialState: validation.state,
         remote: remoteAsk ? { runtime: remoteAsk, source: "tool", toolCallId } : undefined,
+        signal,
+        // The agent marks a question required when it cannot go on without the answer.
+        timeoutSeconds: validation.state.questions.some((question) => question.required)
+          ? 0
+          : config.behaviour.questionTimeoutSeconds,
       }),
     ),
   );
@@ -187,8 +193,8 @@ function renderAskToolResult(
 
 function formatNonInteractiveMessage(state: AskState): string {
   const lines = [
-    "Needs user input: ask_user_question requires interactive TUI mode.",
-    "Run same tool call in interactive TUI mode, or ask user these questions manually:",
+    "Needs user input: ask_user_question requires interactive TUI or RPC mode.",
+    "Run same tool call in one of those modes, or ask user these questions manually:",
   ];
 
   for (let index = 0; index < state.questions.length; index++) {

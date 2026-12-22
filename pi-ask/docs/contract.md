@@ -40,7 +40,7 @@ This document defines the stable external behavior. It does not explain internal
 - recommended options render warning-colored `(recommended)` followed by muted ` | <description>`, or only `(recommended)` when no description exists, but are not preselected
 - `type` defaults to `single`
 - `required` defaults to `false`
-- `required` is metadata only; it never blocks submission
+- `required` never blocks submission or skipping; a form with a `required: true` question never times out
 - preview questions require preview text for every declared option; option descriptions do not satisfy this requirement, and invalid preview payloads report a fix hint to add preview text or switch to `type: "single"`
 - all questions get an internal `Type your own` option
 
@@ -52,6 +52,8 @@ This document defines the stable external behavior. It does not explain internal
   details: {
     title?: string;
     cancelled: boolean;
+    cancelReason?: string;
+    timedOut?: true;
     error?: {
       kind: "invalid_input";
       issues: Array<{
@@ -76,6 +78,7 @@ This document defines the stable external behavior. It does not explain internal
         customText?: string;
         note?: string;
         optionNotes?: Record<string, string>;
+        skipped?: true;
       }
     >;
     continuation?: {
@@ -90,7 +93,7 @@ This document defines the stable external behavior. It does not explain internal
         optionNotes?: Record<string, string>;
       }>;
       questionStates: Record<string, {
-        status: "answered" | "needs_clarification" | "unanswered";
+        status: "answered" | "needs_clarification" | "skipped" | "unanswered";
       }>;
     };
     elaboration?: {
@@ -167,7 +170,11 @@ This document defines the stable external behavior. It does not explain internal
 
 ## Output rules
 
-- `cancelled: true` means the user dismissed the flow, UI was unavailable, or the payload was invalid before UI opened
+- `cancelled: true` means the user dismissed the flow, the form timed out, UI was unavailable, or the payload was invalid before UI opened
+- `cancelReason` is what the user wrote when cancelling with a reason; result text is then `User cancelled the ask flow: <reason>`
+- `timedOut: true` means nobody touched the form before `behaviour.questionTimeoutSeconds` ran out; result text tells the agent to continue with its best judgment, state its assumptions, and not ask the same questions again
+- `answers[id].skipped: true` means the user deliberately skipped the question; `values`, `labels` and `indices` are empty, a question note is the reason, and result text is `<label>: (skipped by the user)` in summary mode and `⊘ <label>: (skipped)` in transcript rendering
+- answering a skipped question clears `skipped`
 - semantically invalid payloads that reach tool execution return `error.kind === "invalid_input"` with structured `issues` and a transcript-friendly `Invalid ask_user_question payload:` message; their rendered status is `Invalid tool payload`
 - payloads missing schema-required fields fail Pi's schema validation before tool execution and use Pi's standard tool-error result without structured `details`
 - `mode: "submit"` is normal completion; `mode: "elaborate"` means the user asked the agent to continue with follow-up clarification based on notes
@@ -176,7 +183,8 @@ This document defines the stable external behavior. It does not explain internal
 - `continuation.strategy === "refine_only"` means the next ask should refine the current flow rather than restart it
 - `continuation.preservedAnswers` contains previously committed answers that should be kept as context and not re-asked
 - `continuation.affectedQuestionIds` lists the only questions that should be revisited
-- `continuation.questionStates` marks each question as `answered`, `needs_clarification`, or `unanswered`
+- `continuation.questionStates` marks each question as `answered`, `needs_clarification`, `skipped`, or `unanswered`; a skipped question with notes is `needs_clarification`
+- elaborate result text names the questions that are `skipped`
 - single-select answers still use arrays
 - recommendation markers never change canonical submitted labels or values
 - when `behaviour.presentSingleAsMulti` is enabled, requested single-select questions are presented and handled as multi-select in future/replayed ask flows; result question metadata keeps the requested `type`, adds `presentedType` when final presentation differs, and result text uses one compact note when any answered questions were presented differently
@@ -213,8 +221,11 @@ This document defines the stable external behavior. It does not explain internal
 - question notes via `Shift+N`
 - option notes via `n`
 - number-key quick selection
+- skipping a question on purpose, and taking the skip back
+- cancelling with a reason for the agent
+- an optional timeout for forms nobody touches
 - submit/elaborate/cancel review tab
-- on the review tab, `Submit` and `Cancel` preview notes only for answered questions
+- on the review tab, `Submit` and `Cancel` preview notes only for answered and skipped questions
 - on the review tab, `Elaborate` preview expands to all question notes and all option notes, including notes on unselected options
 - transcript-friendly call and result rendering
 - `/answer` command to convert the latest completed assistant message into an `AskParams` form through a synthetic `ask_user_question` tool call and open the ask UI
@@ -227,7 +238,7 @@ This document defines the stable external behavior. It does not explain internal
 - settings attempt to persist immediately when changed: `Auto-submit when answered without notes`, `Confirm dismiss when dirty`, `Double-press review shortcuts`, `Notifications`, and `Show footer hints`; `Present single-select as multi-select` persists immediately when saving succeeds but applies only to new/replayed ask flows; save failures revert the setting and show a manual-edit message; resetting config to defaults requires pressing the reset action twice within a short confirmation window
 - `Keymaps` is a persisted, context-aware config section for global, main-flow, editor, note-editor, and settings-modal actions
 - the settings list shows the absolute config file path for customizing keymaps, notifications, and extraction settings
-- if the flow is already on the review tab, all questions are answered, and no notes exist, enabling auto-submit can complete the current ask flow immediately
+- if the flow is already on the review tab, all questions are answered or skipped, and no notes exist, enabling auto-submit can complete the current ask flow immediately
 - elaborate results are phrased as direct follow-up instructions, for example: `User asked to elaborate on question "Which option would you like to select?" option "Option A" with note "why this one?"`
 
 ## Keyboard behavior
@@ -240,6 +251,8 @@ Main flow:
 - `main.nextOption` / `main.previousOption` move between options or review actions; defaults: `Down`, `Up`
 - `main.confirm`, `main.cancel`, and `main.toggle` confirm, cancel, or toggle; defaults: `Enter`, `Esc`, `Space`
 - `main.changeQuestionType` changes the active question type (non-preview: `single <-> multi`; preview: `preview <-> multi`); default: `t`; destructive `multi -> single` changes require pressing the type hotkey again, with no timeout, and the pending confirmation clears on other navigation/actions
+- `main.skipQuestion` skips the current question, clears its selected answer, keeps its notes, and moves to the next tab; on a skipped question it takes the skip back; default: `s`
+- `main.cancelWithReason` opens an editor for the reason from any question or the review tab; default: `c`. `editor.submit` cancels the form with the text, or without a reason when it is empty. `editor.close` returns to the form and keeps the text as a draft, which a plain cancel does not send
 - `main.optionNote` and `main.questionNote` open option/question notes; defaults: `n`, `Shift+N`
 - `1..9` is fixed and selects or toggles the matching option; on the review tab, `1`, `2`, and `3` trigger `Submit`, `Elaborate`, and `Cancel`
 - when `Double-press review shortcuts` is enabled, review-tab `1`, `2`, and `3` require the same key twice without a timeout, and the review screen shows an inline hint for the pending action
@@ -266,9 +279,29 @@ Dirty dismiss:
 - when `Confirm dismiss when dirty` is enabled, cancelling or dismissing a dirty ask flow requires the same action a second time
 - the dirty-dismiss warning stays visible until the user changes tabs in the ask flow
 
-## Non-TUI and non-interactive modes
+Timeout:
 
-The rich ask flow uses `ctx.ui.custom()` and opens only in TUI mode. In print, JSON, RPC, or any other non-TUI mode, the tool returns a `Needs user input: ask_user_question requires interactive TUI mode.` message in `content` and a cancelled result in `details` instead of opening custom UI.
+- the countdown runs only for forms the tool opened, starts when the form opens, and is shown during its last 60 seconds
+- any key, including `global.collapse`, stops it for good
+
+## RPC mode
+
+The rich ask flow uses `ctx.ui.custom()` and opens only in TUI mode. In RPC mode the tool asks through Pi's `select` and `input` dialogs, which reach the client as `extension_ui_request` events:
+
+- one `select` per question, in order; its title holds the form title, label, position, prompt and any option previews
+- entries are the numbered options, `Type your own answer`, `Skip this question`, and `Cancel and tell the agent why`
+- multi-select questions ask again after every pick with `[x]` marks, and end with a `Done (<n> selected)` entry
+- a response that is none of the entries counts as a typed answer
+- closing a `select` cancels the form; closing an `input` returns to the question
+- aborting the turn cancels the form
+- notes, elaboration, review, question type changes and earlier questions are not available
+- a remote submission settles the form and closes the open dialog on Pi's side
+
+The commands and the recovery of interrupted forms still need TUI mode.
+
+## Print and JSON modes
+
+Without a UI, the tool returns a `Needs user input: ask_user_question requires interactive TUI or RPC mode.` message in `content` and a cancelled result in `details`.
 
 The public tool schema requires question `id` and `prompt` plus option `value` and `label`, and it restricts question `type` to `single`, `multi`, or `preview`, so malformed structural fields fail before execution. The tool still validates trimmed text, uniqueness, option counts, and preview requirements during execution and returns structured issues for those failures. Result rendering falls back to Pi's raw tool-error text when schema validation prevents execution.
 
@@ -280,7 +313,7 @@ When enabled, pi-ask emits one best-effort external notification per ask session
 
 ## Remote inter-extension events
 
-pi-ask exposes a local `pi.events` contract for trusted Pi extensions. It does not expose a network API and does not automate terminal keystrokes. RPC or headless integrations should use a trusted in-process bridge extension that consumes these events rather than expecting the TUI-only custom surface to open.
+pi-ask exposes a local `pi.events` contract for trusted Pi extensions. It does not expose a network API and does not automate terminal keystrokes. The events work in TUI and RPC mode. Print and JSON modes open no flow and emit none.
 
 Channels:
 
@@ -300,7 +333,7 @@ See [`remote-events.md`](remote-events.md) for payload shapes, examples, and a l
 - `/answer` sends the preceding user message as context with the latest assistant text and asks the extractor for one synthetic `ask_user_question` tool call
 - missing or invalid tool calls are retried according to `answer.extractionRetries`; raw or fenced JSON text remains supported as a last-resort fallback
 - `{ "questions": [] }` from extraction means no questions were found and is not treated as an invalid ask payload
-- command-flow cancellation closes with a notification and does not send a message to the agent
+- command-flow cancellation closes with a notification and does not send a message to the agent, unless the user gives a reason, which is sent
 - submitted or elaborated command-flow results are sent back with user-message semantics
 - replay commands scan only `ctx.sessionManager.getBranch()`, ignore sibling/future branch payloads, and revalidate stored payloads before opening the UI
 

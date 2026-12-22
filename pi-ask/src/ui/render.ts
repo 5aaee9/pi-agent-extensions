@@ -1,15 +1,22 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AskConfig } from "../config/schema.ts";
 import { renderExpandHint, renderFooterKeymaps } from "../constants/keymaps.ts";
+import { UI_DIMENSIONS, UI_TEXT } from "../constants/ui.ts";
 import {
   getCurrentQuestion,
   getRenderableOptions,
   isQuestionAnswered,
+  isQuestionSkipped,
   isSubmitTab,
 } from "../state/selectors.ts";
 import { wrapText } from "../text.ts";
 import type { AskState } from "../types.ts";
-import type { QuestionRenderContext, Theme } from "./render-helpers.ts";
+import {
+  pushWrappedText,
+  type QuestionRenderContext,
+  renderEditorBlock,
+  type Theme,
+} from "./render-helpers.ts";
 import { renderQuestionScreen } from "./render-question.ts";
 import { renderSubmitScreen } from "./render-submit.ts";
 
@@ -42,7 +49,21 @@ export function renderAskScreen(args: {
   }
   lines.push(renderTabs(state, theme, width), "");
 
-  if (isSubmitTab(state)) {
+  if (state.view.kind === "cancelReason") {
+    pushWrappedText(lines, UI_TEXT.cancelReasonTitle, width, theme, "text", " ", " ");
+    renderEditorBlock({
+      lines,
+      editorLines: editor.render(
+        Math.max(UI_DIMENSIONS.editorMinWidth, width - UI_DIMENSIONS.editorContentPadding),
+      ),
+      width,
+      theme,
+      indent: " ",
+      availableWidth: width - 1,
+      placeholder: UI_TEXT.editorPlaceholderCancelReason,
+      isEmpty: editor.getText().length === 0,
+    });
+  } else if (isSubmitTab(state)) {
     renderSubmitScreen(lines, state, theme, width, reviewShortcutHint);
   } else {
     const question = getCurrentQuestion(state);
@@ -101,7 +122,8 @@ function renderTabs(state: AskState, theme: Theme, width: number): string {
   for (let index = 0; index < questionCount; index++) {
     const question = state.questions[index];
     const answered = isQuestionAnswered(state, question.id);
-    const text = ` ${answered ? "☒" : "☐"} ${question.label} `;
+    const mark = answered ? "☒" : isQuestionSkipped(state, question.id) ? "⊘" : "☐";
+    const text = ` ${mark} ${question.label} `;
     answeredFlags.push(answered);
     texts.push(text);
     widths.push(visibleWidth(text));
@@ -177,11 +199,13 @@ function renderFooter(config: AskConfig, state: AskState, width: number): string
       ? "input"
       : state.view.kind === "note"
         ? "note"
-        : isSubmitTab(state)
-          ? "submit"
-          : getCurrentQuestion(state)?.type === "multi"
-            ? "multi"
-            : "default";
+        : state.view.kind === "cancelReason"
+          ? "cancelReason"
+          : isSubmitTab(state)
+            ? "submit"
+            : getCurrentQuestion(state)?.type === "multi"
+              ? "multi"
+              : "default";
 
   const lines: string[] = [];
   let currentWidth = 0;

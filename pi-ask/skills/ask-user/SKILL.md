@@ -84,6 +84,14 @@ After attempt 2:
 - for `high_stakes` or `both`: stop as blocked until explicit decision
 - for `ambiguous` only: if user delegates ("your call"), proceed with the most reversible default and state assumptions
 
+## Results without an answer
+
+- Skipped question: the user chose not to decide. Use the most reversible default, state it, and do not ask again.
+- Cancelled with a reason: follow the reason before anything else.
+- No answer in time: the user may be away. Continue with your best judgment and state your assumptions. Leave out `high_stakes` steps and say so.
+
+Set `required: true` only when you cannot continue without the answer. It keeps the form open however long the user is away.
+
 ## ask_user_question payload quality
 
 - Ask one concrete decision at a time.

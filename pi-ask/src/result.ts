@@ -1,4 +1,4 @@
-import { hasAnswerNotes, isAnswerAnswered } from "./state/selectors.ts";
+import { hasAnswerNotes, isAnswerAnswered, isQuestionSkipped } from "./state/selectors.ts";
 import type {
   AskContinuationPayload,
   AskElaborationPayload,
@@ -13,9 +13,12 @@ import type {
 const ELABORATION_INSTRUCTION =
   "First answer the user's noted clarification directly and concisely using the provided question and option context. Do not treat these notes as final answers. Then re-ask only the affected questions if a choice is still needed afterward. Do not jump straight to a follow-up question unless the note is already resolved.";
 const CANCELLED_SUMMARY = "User cancelled the ask flow";
+const TIMED_OUT_SUMMARY =
+  "The user did not answer in time and may be away. Continue with your best judgment and state the assumptions you make. Do not ask the same questions again. Leave out any step that is too risky to take without an answer, and say so.";
 const SUBMITTED_SUMMARY = "User submitted the ask flow";
 const ELABORATED_SUMMARY = "User asked for elaboration based on notes";
 const CANCELLED_RESULT_TEXT = "Cancelled";
+const TIMED_OUT_RESULT_TEXT = "No answer in time. Use /ask:replay to answer now.";
 const SUBMITTED_RESULT_TEXT = "Submitted";
 const ELABORATED_RESULT_TEXT = "Elaboration requested";
 
@@ -41,6 +44,8 @@ export function toAskResult(state: AskState): AskResult {
   return {
     title: state.title,
     cancelled: state.cancelled,
+    ...(state.cancelled && state.cancelReason ? { cancelReason: state.cancelReason } : {}),
+    ...(state.timedOut ? { timedOut: true } : {}),
     mode: state.mode,
     questions: state.questions.map((question) => ({
       id: question.id,
@@ -69,11 +74,14 @@ export function toReviewAnswer(
   const serialized = serializeAnswer(answer);
   const hasCommittedAnswer = isResultAnswerCommitted(serialized);
   if (!showAllNotes) {
-    return hasCommittedAnswer ? serialized : undefined;
+    return hasCommittedAnswer || serialized.skipped ? serialized : undefined;
   }
 
   const extraOptionNotes = getExtraOptionNotes(answer, question.options, serialized.values);
-  if (!(hasCommittedAnswer || serialized.note) && extraOptionNotes.length === 0) {
+  if (
+    !(hasCommittedAnswer || serialized.skipped || serialized.note) &&
+    extraOptionNotes.length === 0
+  ) {
     return;
   }
 
@@ -130,6 +138,7 @@ function serializeAnswer(answer: AskStateAnswer): AskResultAnswer {
     customText: selectedCustomText,
     note: answer.note,
     optionNotes: selectedNotes,
+    ...(answer.skipped ? { skipped: true } : {}),
   };
 }
 
@@ -149,6 +158,7 @@ function isResultAnswerEmpty(answer: AskResultAnswer): boolean {
     answer.values.length === 0 &&
     answer.labels.length === 0 &&
     answer.indices.length === 0 &&
+    !answer.skipped &&
     !answer.customText &&
     !answer.note &&
     (!answer.optionNotes || Object.keys(answer.optionNotes).length === 0)
@@ -215,7 +225,9 @@ function serializeContinuation(
       questionStates[question.id] = { status: "answered" };
       continue;
     }
-    questionStates[question.id] = { status: "unanswered" };
+    questionStates[question.id] = {
+      status: isQuestionSkipped(state, question.id) ? "skipped" : "unanswered",
+    };
   }
 
   return {
@@ -312,8 +324,12 @@ function cloneOption(option: AskOption): AskOption {
 }
 
 function formatAskResult(result: AskResult, mode: "summary" | "render"): string {
+  if (result.timedOut) {
+    return mode === "summary" ? TIMED_OUT_SUMMARY : TIMED_OUT_RESULT_TEXT;
+  }
   if (result.cancelled) {
-    return mode === "summary" ? CANCELLED_SUMMARY : CANCELLED_RESULT_TEXT;
+    const cancelled = mode === "summary" ? CANCELLED_SUMMARY : CANCELLED_RESULT_TEXT;
+    return result.cancelReason ? `${cancelled}: ${result.cancelReason}` : cancelled;
   }
   if (result.mode === "elaborate") {
     return (
@@ -334,9 +350,13 @@ function formatResultLines(result: AskResult, mode: "summary" | "render"): strin
 
   for (const question of result.questions) {
     const answer = result.answers[question.id];
-    const unanswered = isSummary
-      ? `${question.label}: (no answer)`
-      : `? ${question.label}: (no answer)`;
+    const unanswered = answer?.skipped
+      ? isSummary
+        ? `${question.label}: (skipped by the user)`
+        : `⊘ ${question.label}: (skipped)`
+      : isSummary
+        ? `${question.label}: (no answer)`
+        : `? ${question.label}: (no answer)`;
     if (!answer) {
       lines.push(unanswered);
       continue;
@@ -385,6 +405,16 @@ function formatResultLines(result: AskResult, mode: "summary" | "render"): strin
 }
 
 function formatElaborationLines(result: AskResult): string[] {
+  const lines = formatElaborationRequests(result);
+  for (const question of result.questions) {
+    if (result.continuation?.questionStates[question.id]?.status === "skipped") {
+      lines.push(`User skipped question ${JSON.stringify(question.prompt)}`);
+    }
+  }
+  return lines;
+}
+
+function formatElaborationRequests(result: AskResult): string[] {
   const items = result.elaboration?.items ?? [];
   if (items.length > 0) {
     return items.map((item) => {

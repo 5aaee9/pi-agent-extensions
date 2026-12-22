@@ -1,4 +1,16 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  access,
+  chmod,
+  constants,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_ASK_CONFIG, normalizeAskConfig, toAskConfigFileV5 } from "./defaults.ts";
@@ -59,7 +71,7 @@ export class AskConfigStore {
     const content = `${JSON.stringify(toAskConfigFileV5(normalized), null, 2)}\n`;
     try {
       await mkdir(dirname(this.configPath), { recursive: true });
-      await writeFile(this.configPath, content, "utf-8");
+      await replaceFile(this.configPath, content);
     } catch (error) {
       throw new Error(
         `Unable to save ask config at ${this.configPath}. The file may be read-only or managed outside pi-ask; edit it manually and run /reload. ${formatError(error)}`,
@@ -149,6 +161,36 @@ export function resetAskConfigStore(): void {
 
 export function getAskConfigPath(): string {
   return join(getAgentDir(), "pi-ask.json");
+}
+
+/**
+ * Swaps the content in one step, so another Pi process never reads half a file. The rename would
+ * also replace a read-only file or a symlink, so those are checked and followed first.
+ */
+async function replaceFile(path: string, content: string): Promise<void> {
+  let target = path;
+  let mode: number | undefined;
+  try {
+    target = await realpath(path);
+    await access(target, constants.W_OK);
+    const stats = await stat(target);
+    mode = stats.mode;
+  } catch (error) {
+    if (!isMissingFileError(error)) {
+      throw error;
+    }
+  }
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, content, "utf-8");
+    if (mode !== undefined) {
+      await chmod(temporary, mode);
+    }
+    await rename(temporary, target);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 function formatError(error: unknown): string {

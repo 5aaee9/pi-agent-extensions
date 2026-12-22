@@ -13,6 +13,7 @@ import type {
 const DEFAULT_EXTRACTION_RETRIES = 1;
 const MAX_EXTRACTION_RETRIES = 3;
 const DEFAULT_EXTRACTION_TIMEOUT_MS = 30_000;
+const MAX_QUESTION_TIMEOUT_SECONDS = 24 * 60 * 60;
 
 export const DEFAULT_ASK_CONFIG: AskConfig = {
   answer: {
@@ -29,6 +30,7 @@ export const DEFAULT_ASK_CONFIG: AskConfig = {
     confirmDismissWhenDirty: true,
     doublePressReviewShortcuts: true,
     presentSingleAsMulti: false,
+    questionTimeoutSeconds: 0,
     showFooterHints: true,
   },
   keymaps: cloneKeymaps(DEFAULT_ASK_KEYMAPS),
@@ -75,6 +77,12 @@ export function normalizeAskConfig(
         behaviour?.doublePressReviewShortcuts ?? defaults.behaviour.doublePressReviewShortcuts,
       presentSingleAsMulti:
         behaviour?.presentSingleAsMulti ?? defaults.behaviour.presentSingleAsMulti,
+      questionTimeoutSeconds: clampInteger(
+        behaviour?.questionTimeoutSeconds,
+        0,
+        MAX_QUESTION_TIMEOUT_SECONDS,
+        defaults.behaviour.questionTimeoutSeconds,
+      ),
       showFooterHints: behaviour?.showFooterHints ?? defaults.behaviour.showFooterHints,
     },
     keymaps: resolvedKeymaps ?? mergeKeymaps(config?.keymaps),

@@ -73,6 +73,9 @@ function renderReviewQuestion(
     return;
   }
 
+  if (answer.skipped) {
+    lines.push(truncateToWidth(`   ${theme.fg("dim", UI_TEXT.skipped)}`, width));
+  }
   if (answer.note) {
     pushSavedNote({ lines, note: answer.note, width, theme, indent: "     " });
   }

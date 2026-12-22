@@ -53,6 +53,8 @@ export interface AskStateAnswer {
   note?: string;
   optionNotes?: Record<string, string>;
   selected: AskSelectedOption[];
+  /** The user chose not to answer. Committing an answer clears it. */
+  skipped?: boolean;
 }
 
 export interface AskResultAnswer {
@@ -61,6 +63,7 @@ export interface AskResultAnswer {
   labels: string[];
   note?: string;
   optionNotes?: Record<string, string>;
+  skipped?: boolean;
   values: string[];
 }
 
@@ -108,7 +111,7 @@ export interface AskElaborationPayload {
 }
 
 interface AskContinuationQuestionState {
-  status: "answered" | "needs_clarification" | "unanswered";
+  status: "answered" | "needs_clarification" | "skipped" | "unanswered";
 }
 
 export interface AskContinuationPayload {
@@ -121,17 +124,22 @@ export interface AskContinuationPayload {
 export interface AskResult {
   answers: Record<string, AskResultAnswer>;
   cancelled: boolean;
+  /** What the user wants the agent to know about cancelling. */
+  cancelReason?: string;
   continuation?: AskContinuationPayload;
   elaboration?: AskElaborationPayload;
   error?: AskValidationError;
   mode: "submit" | "elaborate";
   questions: AskQuestionSummary[];
+  /** Nobody touched the form before `behaviour.questionTimeoutSeconds` ran out. */
+  timedOut?: boolean;
   title?: string;
 }
 
 export type ViewState =
   | { kind: "navigate" }
   | { kind: "submit" }
+  | { kind: "cancelReason" }
   | { kind: "input"; questionId: string }
   | { kind: "note"; questionId: string; optionValue?: string };
 
@@ -141,9 +149,12 @@ export interface AskState {
   activeTabIndex: number;
   answers: Record<string, AskStateAnswer>;
   cancelled: boolean;
+  /** A draft until the flow is cancelled with it. */
+  cancelReason?: string;
   completed: boolean;
   mode: "submit" | "elaborate";
   questions: AskQuestion[];
+  timedOut?: boolean;
   title?: string;
   view: ViewState;
 }

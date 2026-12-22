@@ -15,6 +15,7 @@ const savedConfig: AskConfig = {
     confirmDismissWhenDirty: true,
     doublePressReviewShortcuts: true,
     presentSingleAsMulti: false,
+    questionTimeoutSeconds: 0,
     showFooterHints: true,
   },
   keymaps: DEFAULT_ASK_CONFIG.keymaps,
@@ -84,6 +85,32 @@ test("settings list shows save failures and reverts the toggle", async () => {
   assert(text.includes("disk nope"));
   assert(text.includes("Auto-submit when answered without notes"));
   assert(text.includes("[off]"));
+});
+
+test("the timeout setting steps through its choices and returns to off", async () => {
+  let current = { ...savedConfig };
+  const list = createList({
+    onSave: (config) => {
+      current = config;
+      return Promise.resolve(config);
+    },
+    savedConfig: {
+      ...savedConfig,
+      behaviour: { ...savedConfig.behaviour, questionTimeoutSeconds: 90 },
+    },
+  });
+  list.handleInput("\x1b[A");
+  list.handleInput("\x1b[A");
+  assert.match(list.render(72).join("\n"), /❯ Continue without an answer after\s+\[1m 30s\]/);
+
+  const seen: number[] = [];
+  for (let press = 0; press < 5; press++) {
+    list.handleInput(" ");
+    await new Promise((resolve) => setImmediate(resolve));
+    seen.push(current.behaviour.questionTimeoutSeconds);
+  }
+  assert.deepEqual(seen, [120, 300, 600, 1800, 0]);
+  assert.match(list.render(72).join("\n"), /Continue without an answer after\s+\[off\]/);
 });
 
 test("settings list uses configured navigation and close keys", async () => {

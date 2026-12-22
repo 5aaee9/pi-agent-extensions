@@ -4,6 +4,7 @@ import { DEFAULT_ASK_CONFIG, normalizeAskConfig } from "../config/defaults.ts";
 import type { AskConfig } from "../config/schema.ts";
 import { type AskConfigNotice, getAskConfigPath, getAskConfigStore } from "../config/store.ts";
 import { matchesKeys, renderSettingsFooterKeymaps } from "../constants/keymaps.ts";
+import { formatSeconds } from "../text.ts";
 
 interface Theme {
   bg(color: string, text: string): string;
@@ -29,7 +30,9 @@ const RESET_CONFIRMATION_MS = 2000;
 const SETTING_PREFIX_WIDTH = 2;
 
 type SettingSection = "Actions" | "Defaults for future asks" | "Live settings";
-type ToggleSettingKey = keyof AskConfig["behaviour"] | "notifications.enabled";
+type ToggleSettingKey =
+  | Exclude<keyof AskConfig["behaviour"], "questionTimeoutSeconds">
+  | "notifications.enabled";
 
 type Setting =
   | {
@@ -41,11 +44,21 @@ type Setting =
     }
   | {
       description: string;
+      key: "questionTimeoutSeconds";
+      label: string;
+      section: SettingSection;
+      type: "duration";
+    }
+  | {
+      description: string;
       key: ToggleSettingKey;
       label: string;
       section: SettingSection;
       type: "toggle";
     };
+
+/** What the timeout setting steps through; the config file accepts any number of seconds. */
+const TIMEOUT_CHOICES = [60, 120, 300, 600, 1800];
 
 const SETTINGS = [
   {
@@ -92,6 +105,14 @@ const SETTINGS = [
     section: "Defaults for future asks",
     label: "Present single-select as multi-select",
     type: "toggle",
+  },
+  {
+    description:
+      "Let the agent continue on its own when nobody touches its form for this long. Any key stops the countdown. Forms with a required question always wait.",
+    key: "questionTimeoutSeconds",
+    section: "Defaults for future asks",
+    label: "Continue without an answer after",
+    type: "duration",
   },
   {
     description:
@@ -276,9 +297,11 @@ export class AskSettingsList {
         ? Date.now() <= this.resetConfirmUntil
           ? "confirm reset"
           : "reset all"
-        : this.getSettingValue(setting.key)
-          ? "on"
-          : "off";
+        : setting.type === "duration"
+          ? formatSeconds(this.config.behaviour[setting.key]) || "off"
+          : this.getSettingValue(setting.key)
+            ? "on"
+            : "off";
     const styledValue = selected
       ? this.theme.bg("selectedBg", this.theme.fg("accent", valueText))
       : this.theme.fg("muted", valueText);
@@ -328,6 +351,16 @@ export class AskSettingsList {
       return;
     }
     this.resetConfirmUntil = 0;
+    if (setting.type === "duration") {
+      const current = this.config.behaviour[setting.key];
+      const next = TIMEOUT_CHOICES.find((seconds) => seconds > current) ?? 0;
+      this.saveConfig({
+        ...this.config,
+        behaviour: { ...this.config.behaviour, [setting.key]: next },
+      });
+      this.tui.requestRender();
+      return;
+    }
     const enabled = !this.getSettingValue(setting.key);
     const nextConfig: AskConfig =
       setting.key === "notifications.enabled"
