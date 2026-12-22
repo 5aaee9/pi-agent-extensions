@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+### Minor Changes
+
+- Choose a separate, cheaper model for suggestions in Settings, and press Down Arrow for a different suggestion.
+
 ## 0.2.1
 
 ### Patch Changes

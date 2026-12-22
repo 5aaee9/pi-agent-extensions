@@ -1,6 +1,6 @@
 {
   "name": "@indexyz/dsh-thread-summary",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Generate concise session titles from the whole first user prompt, with custom rules and on-demand regeneration",
   "license": "MIT",
   "author": "5aaee9",

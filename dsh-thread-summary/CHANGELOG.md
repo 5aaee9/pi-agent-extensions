@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+### Minor Changes
+
+- Title sessions from the whole first prompt, regenerate a title from the session menu, and set your own title rules and length. Titles get a larger output budget and the least reasoning effort, so reasoning models are less likely to run out before writing one.
+
 ## 0.2.1
 
 ### Patch Changes

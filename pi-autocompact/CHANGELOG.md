@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+### Minor Changes
+
+- Choose the model and thinking level that write compaction summaries with piAutocompact.summaryModel and piAutocompact.summaryThinkingLevel.
+
 ## 0.3.5
 
 ### Patch Changes

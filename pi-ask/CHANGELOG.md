@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+### Minor Changes
+
+- Press Ctrl+] to collapse an open question to one line and read the conversation behind it. Change or turn off the key with keymaps.global.collapse.
+
 ## 0.3.2
 
 ### Patch Changes

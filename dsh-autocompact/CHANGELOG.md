@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+### Minor Changes
+
+- Accept percentages of the context window, such as 80%, in /autocompact, Settings, and the profile.
+
 ## 0.3.2
 
 ### Patch Changes

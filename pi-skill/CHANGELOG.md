@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.49
+
+### Patch Changes
+
+- Ignore $name inside fenced and inline code, so pasted shell or PHP no longer loads a skill named like a variable.
+
 ## 0.1.48
 
 ### Patch Changes
