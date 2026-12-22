@@ -213,6 +213,45 @@ describe("expandSkillTokens", () => {
   });
 });
 
+describe("skill tokens in Markdown code", () => {
+  const skills = new Map<string, SkillRef>();
+
+  beforeEach(async () => {
+    skills.clear();
+    for (const name of ["known", "other"]) {
+      const filePath = await writeSkill(name, name, `Body ${name}.`);
+      skills.set(name, { name, filePath, baseDir: join(filePath, "..") });
+    }
+  });
+
+  it.each([
+    ["an inline span", "run `echo $known` please"],
+    ["a double-backtick span holding a backtick", "run ``echo ` $known`` please"],
+    ["a span wrapped onto the next line", "run `echo\n$known` please"],
+    ["a fenced block", "look:\n```sh\necho $known\n```\ndone"],
+    ["a tilde fence", "~~~\necho $known\n~~~"],
+    ["a fence holding a shorter fence", "````\n```\n$known\n```\n$known\n````"],
+    ["a fence in a list item", "- ```sh\n  echo\n\n  $known\n  ```"],
+    ["a fence in a quote", "> ```\n> $known\n> ```"],
+    ["a fence that is never closed", "```\necho\n\n$known"],
+    ["a CRLF fence", "```\r\n$known\r\n```\r\n"],
+  ])("ignores a token in %s", async (_label, text) => {
+    expect((await expandSkillTokens(text, skills)).expanded).toEqual([]);
+  });
+
+  it.each([
+    ["after a span", "`$other` then $known"],
+    ["after a closed fence", "```\n$other\n```\n$known"],
+    ["after a CRLF fence", "```\r\n$other\r\n```\r\n$known"],
+    ["after a lone backtick", "a ` stray, $known"],
+    ["when the backtick closes only in the next paragraph", "a ` $known\n\nb ` c"],
+    ["between unequal backtick runs", "a `` $known ` b"],
+    ["after an inline triple-backtick span", "```x``` $known"],
+  ])("still loads a token %s", async (_label, text) => {
+    expect((await expandSkillTokens(text, skills)).expanded).toEqual(["known"]);
+  });
+});
+
 describe("skill autocomplete provider", () => {
   const signal = new AbortController().signal;
 
