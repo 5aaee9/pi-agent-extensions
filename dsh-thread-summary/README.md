@@ -2,7 +2,7 @@
 
 Generates a concise session title from the first user prompt with a configurable summary model.
 
-This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.2`.
+This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.4`.
 The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
 `@indexyz/dsh-thread-summary@0.1.2`.
 

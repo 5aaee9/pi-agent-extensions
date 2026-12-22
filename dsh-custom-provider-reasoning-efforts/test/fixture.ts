@@ -595,7 +595,7 @@ export function routeProviders(
  * The real settings service as the seam the writer consumes.
  *
  * Boundary: the pinned `SettingsForms.writable` getter returns `true`
- * unconditionally (`@deepseek-ai/dsh-settings` 0.3.0-rc.2), so no real
+ * unconditionally (`@deepseek-ai/dsh-settings` 0.3.0-rc.4), so no real
  * profile state reaches the writer's readonly branch. Tests of this branch
  * override only `writable`. Reads and writes still go to the real service.
  *

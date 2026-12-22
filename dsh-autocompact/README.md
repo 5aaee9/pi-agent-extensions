@@ -19,7 +19,7 @@ dsh plugin --profile web add ./dsh-autocompact
 Build output is Git-ignored. Local `link:` installs read that output directly;
 `npm pack` builds it automatically before creating a published package.
 
-This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.2`.
+This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.4`.
 The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
 `@indexyz/dsh-autocompact@0.2.2`.
 
