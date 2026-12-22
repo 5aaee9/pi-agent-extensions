@@ -211,3 +211,29 @@ scenario(
     assert.ok(!shown.includes("<skill name="), "the block must not show its raw XML");
   },
 );
+
+scenario(
+  "a skill sent in one Pi is the first one $ offers in the next",
+  PACKAGES,
+  async ({ world, probeServer, rpc, terminal }) => {
+    for (const name of ["alpha", "bravo", "charlie"]) {
+      world.writeAgentFile(
+        `skills/${name}/SKILL.md`,
+        `---\nname: ${name}\ndescription: the ${name} skill\n---\n\nDo ${name}.\n`,
+      );
+    }
+    await probeServer(() => ({ text: "skill reply" }));
+    const client = rpc(["--no-session", ...PROBE_ARGS]);
+    await client.prompt("$charlie hi");
+    assert.deepEqual(client.extensionErrors(), []);
+    const pi = terminal(["--no-session", ...PROBE_ARGS]);
+    await pi.waitForText("[Extensions]");
+    const ready = pi.mark();
+    pi.send("$");
+    await pi.waitForText("the bravo skill", { mark: ready });
+    const offered = pi.mark();
+    pi.send("\t");
+    // Tab takes the first suggestion.
+    await pi.waitForText("$charlie ", { mark: offered });
+  },
+);

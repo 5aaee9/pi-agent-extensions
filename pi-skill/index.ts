@@ -1,10 +1,12 @@
 import { readFile, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
+  getAgentDir,
   parseSkillBlock,
   SkillInvocationMessageComponent,
   stripFrontmatter,
   type ExtensionAPI,
+  type ExtensionContext,
   type SlashCommandInfo,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -13,6 +15,7 @@ import {
   type AutocompleteProvider,
 } from "@earendil-works/pi-tui";
 import { codeRanges } from "./code-ranges.ts";
+import { SkillUsage } from "./usage.ts";
 
 export interface SkillRef {
   name: string;
@@ -25,6 +28,8 @@ export const SKILL_MESSAGE_TYPE = "skill";
 
 /** `$skill-name` tokens excluding `$$name`; tokens in Markdown code are skipped separately. */
 const SKILL_TOKEN_PATTERN = /(?<!\$)\$([a-z0-9]+(?:-[a-z0-9]+)*)/g;
+/** Pi's own command for a skill, which it expands after the `input` event. */
+const SKILL_COMMAND_PATTERN = /^\/skill:(\S+)/;
 /** Token before cursor opening `$skill` completion: `$` at line start or after whitespace. */
 const SKILL_COMPLETION_PATTERN = /(?:^|\s)\$([a-z0-9-]*)$/;
 const MAX_SUGGESTIONS = 20;
@@ -103,9 +108,11 @@ export async function expandSkillTokens(
   return { expanded, failed, blocks };
 }
 
+/** @param getScores - how much each skill was used lately; higher scores are offered first. */
 export function createSkillAutocompleteProvider(
   current: AutocompleteProvider,
   getSkills: () => ReadonlyMap<string, SkillRef>,
+  getScores: () => Promise<ReadonlyMap<string, number>>,
 ): AutocompleteProvider {
   let cachedMap: ReadonlyMap<string, SkillRef> | undefined;
   let cachedItems: SkillCompletionItem[] = [];
@@ -129,9 +136,11 @@ export function createSkillAutocompleteProvider(
           });
         }
         const query = match[1];
-        const matched = query
-          ? fuzzyFilter(cachedItems, query, (item) => item[SKILL_COMPLETION])
-          : cachedItems;
+        const scores = await getScores();
+        const scoreOf = (item: SkillCompletionItem) => scores.get(item[SKILL_COMPLETION]) ?? 0;
+        // Both sorts are stable: unused skills keep Pi's order, and equal matches keep this one.
+        const ranked = cachedItems.toSorted((a, b) => scoreOf(b) - scoreOf(a));
+        const matched = fuzzyFilter(ranked, query, (item) => item[SKILL_COMPLETION]);
         if (matched.length)
           return { prefix: `$${query}`, items: matched.slice(0, MAX_SUGGESTIONS) };
       }
@@ -164,6 +173,17 @@ export default function piSkill(pi: ExtensionAPI) {
   const invalidate = (): void => {
     cachedSkills = undefined;
   };
+  const usage = new SkillUsage(join(getAgentDir(), "pi-skill-usage.json"));
+  let saveFailed = false;
+  const recordUse = async (names: Iterable<string>, ctx: ExtensionContext): Promise<void> => {
+    try {
+      await usage.record(names);
+    } catch (error) {
+      // The order of suggestions is a convenience, so say it once and send the prompt anyway.
+      if (!saveFailed) ctx.ui.notify(`Failed to save skill usage: ${String(error)}`, "warning");
+      saveFailed = true;
+    }
+  };
 
   pi.registerMessageRenderer(SKILL_MESSAGE_TYPE, ({ content }, { expanded, outputPad }) => {
     const text =
@@ -180,18 +200,23 @@ export default function piSkill(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     invalidate();
     ctx.ui.addAutocompleteProvider((current) =>
-      createSkillAutocompleteProvider(current, getSkills),
+      createSkillAutocompleteProvider(current, getSkills, () => usage.scores()),
     );
   });
   pi.on("resources_discover", invalidate);
   pi.on("session_shutdown", invalidate);
 
-  pi.on("input", async ({ text, streamingBehavior }, ctx) => {
-    if (!text.includes("$")) return;
+  pi.on("input", async ({ text, source, streamingBehavior }, ctx) => {
+    const command = SKILL_COMMAND_PATTERN.exec(text)?.[1];
+    if (command === undefined && !text.includes("$")) return;
     const skills = getSkills();
     if (!skills.size) return;
 
-    const { blocks, failed } = await expandSkillTokens(text, skills);
+    const { blocks, expanded, failed } = await expandSkillTokens(text, skills);
+    const used = new Set(expanded);
+    if (command !== undefined && skills.has(command)) used.add(command);
+    // Only what a person sends says which skills they reach for.
+    if (used.size && source !== "extension") await recordUse(used, ctx);
     for (const name of failed) ctx.ui.notify(`Failed to read skill "${name}"`, "warning");
     if (!blocks.length) return;
 
