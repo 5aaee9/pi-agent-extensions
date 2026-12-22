@@ -26,7 +26,7 @@ export interface ClientPlane {
 }
 
 /** One real `dsh web` server, model endpoint and browser for a test file. */
-export function useClientPlane(): () => ClientPlane {
+export function useClientPlane(prepare?: (home: string) => void): () => ClientPlane {
   let server: ModelServer | undefined;
   let plane: WebPlane | undefined;
   let browser: Browser | undefined;
@@ -46,6 +46,7 @@ export function useClientPlane(): () => ClientPlane {
     plane = await openWebPlane([packageDir], {
       patch: localModelPatch(server.baseURL),
       env: { [LOCAL_KEY_REF]: "local-endpoint-key" },
+      prepare,
     });
     browser = await launchBrowser();
   }, 300_000);

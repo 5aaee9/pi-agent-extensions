@@ -34,9 +34,19 @@ To get the built-in control back, run `dsh plugin --profile web remove @indexyz/
 
 The first icon tells whether a turn is running, completed, or did not complete. Point at a figure to see its name. Live figures are green from 75 % of the average, amber from 40 %, and red below; TTFT is compared the other way round. A lightning icon marks burst throughput (see below).
 
-Click the control for the details: both figures compared with their averages, the current request, and the session's steps, LLM time, tool time, input and cache tokens.
+Click the control for the details: both figures compared with their averages, the current request, and the session's steps, LLM time, tool time, input and cache tokens. Once the model has ten measured requests in the last 30 days, the details also say how much slower or faster it is now than usual. **Compare all models** opens the page below.
 
 **Settings → Performance & usage** applies here too: _Compact_ shows only TPS and TTFT. Labels are in English and Chinese.
+
+## Compare models
+
+**Settings → Model speed** ranks every provider and model you used on this machine, over all sessions, by output speed or by time to first token, for the last 7 or 30 days or all time.
+
+- The bar is the median. The line across it covers the middle 80 % of requests, so a long line means an uneven model.
+- **Details** shows the figure per day, thinking and answer speed, how often the output paused, and when you last used the model.
+- A model is ranked once it has ten requests with the figure. Below the ranking, the page lists the others and says why: too few requests, or replies that arrive in one piece and have no speed.
+
+The page reads the stored records described below, so turns from before the plugin was installed are missing. Interrupted requests are left out.
 
 ## How it measures
 
@@ -55,7 +65,7 @@ After each turn the plugin saves the details of every request: TTFT, thinking an
 <dsh home>/storages/better_tps/sessions/<session id>.json
 ```
 
-Turns that ended before the plugin was installed have no record there, although they count in the averages. The files stay when the plugin is removed or a session is deleted; you can delete them while the Harness is stopped.
+The Model speed page is built from these files. Turns that ended before the plugin was installed have no record there, although they count in the averages. The files stay when the plugin is removed or a session is deleted; you can delete them while the Harness is stopped.
 
 ## Limits
 

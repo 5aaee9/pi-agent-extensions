@@ -41,6 +41,13 @@ export class RecordStore {
     });
   }
 
+  /** Every stored turn of every session, including the writes accepted so far. */
+  async turns(): Promise<TurnRecord[]> {
+    await this.#tail;
+    const sessions = [...(await this.#domain).table("sessions").entries()];
+    return sessions.flatMap(([, { turns }]) => turns);
+  }
+
   /** Finish the accepted writes, then release the storage. */
   async close(): Promise<void> {
     this.#enqueue(async () => {

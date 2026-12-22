@@ -70,19 +70,41 @@ export interface DockProps {
   readonly t: Translate;
 }
 
+/** The browser half of DSH's Connection, which carries calls to the host half. */
+export interface ConnectionFace {
+  readonly rpc: {
+    call(
+      channel: string,
+      method: string,
+      payload: unknown,
+    ): Promise<{ ok: true; value: unknown } | { ok: false; error?: { message?: string } }>;
+  };
+}
+
+/** An entry of a slot, as far as the settings shell's own store is reached through it. */
+interface SlotEntry {
+  readonly store?: {
+    readonly spec?: { readonly actions?: Readonly<Record<string, unknown>> };
+    create(): { readonly actions?: Readonly<Record<string, (id: string) => void>> };
+  };
+}
+
 /** The plugin context this half receives from the module loader. */
 export interface ClientContext {
   effect(effect: () => unknown, label?: string): unknown;
   readonly locale: {
     register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void;
+    bind(namespace: string): Translate;
   };
   readonly slots: {
     inject(slot: string, register: () => unknown): unknown;
-    register(
+    register<Props = DockProps>(
       options: Readonly<Record<string, unknown>>,
-      render: (props: DockProps) => unknown,
+      render: (props: Props) => unknown,
     ): unknown;
+    entries?(slot: string): readonly SlotEntry[];
   };
+  readonly connection: ConnectionFace;
   readonly sessions: SessionsFace;
   readonly configForms: { get(entryId: string): Observable<ChatSettings> };
 }

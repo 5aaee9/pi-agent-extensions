@@ -160,6 +160,32 @@ button.better-tps-pill[aria-expanded="true"] { background: var(--dsw-alias-inter
   height: 8px;
   background: var(--dsw-alias-label-primary);
 }
+.better-tps-usual {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.better-tps-usual span span { color: var(--dsw-alias-label-primary); }
+.better-tps-usual strong { font-weight: 500; }
+.better-tps-compare {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
 .better-tps-dialog h4 {
   margin: 14px 0 6px;
   color: var(--dsw-alias-label-primary);

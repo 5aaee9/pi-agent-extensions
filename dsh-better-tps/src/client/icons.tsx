@@ -10,10 +10,12 @@ export type IconName =
   | "completed"
   | "stopped"
   | "busy"
-  | "burst";
+  | "burst"
+  | "forward"
+  | "expand";
 
 /**
- * Artwork on a 16-unit grid. All but the last three are copied from DSH's icon set
+ * Artwork on a 16-unit grid. All but the last five are copied from DSH's icon set
  * (MIT, Copyright (c) 2026 DeepSeek), which plugins cannot import, so the control
  * matches the ones beside it.
  */
@@ -155,16 +157,29 @@ const ART: Readonly<Record<IconName, { readonly box?: string; readonly body: Rea
       />
     ),
   },
+  forward: { body: <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" /> },
+  expand: { body: <path d="M3.5 6L8 10.5L12.5 6" stroke="currentColor" /> },
 };
 
 /** An icon, decorative unless it has a label of its own. */
-export function Icon({ name, label }: { readonly name: IconName; readonly label?: string }) {
+export function Icon({
+  name,
+  label,
+  size,
+}: {
+  readonly name: IconName;
+  readonly label?: string;
+  /** Pixels, for places this package's styles do not reach. */
+  readonly size?: number;
+}) {
   const { box = "0 0 16 16", body } = ART[name];
   return (
     <svg
       className="better-tps-icon"
       data-icon={name}
       viewBox={box}
+      width={size}
+      height={size}
       fill="none"
       role={label === undefined ? undefined : "img"}
       aria-label={label}
