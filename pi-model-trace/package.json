@@ -1,6 +1,6 @@
 {
   "name": "@indexyz/pi-model-trace",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Probe Pi models and score their numeric fingerprints locally with Dubias (/model-trace)",
   "keywords": [
     "fingerprint",

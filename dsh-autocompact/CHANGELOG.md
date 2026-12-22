@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+### Patch Changes
+
+- Verify compatibility with DeepSeek Harness 0.3.0-rc.4.
+
 ## 0.3.1
 
 ### Patch Changes

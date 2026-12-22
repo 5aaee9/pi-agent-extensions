@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+### Patch Changes
+
+- Verify compatibility with Pi 1.11.0.
+
 ## 0.4.1
 
 ### Patch Changes

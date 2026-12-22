@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+### Patch Changes
+
+- Dispose the temporary ModelRuntime created while loading cached built-in model metadata on Pi 1.11.0+.
+- Enable Persistent on every Codex model that advertises it. Press Shift+Tab at the highest available thinking level, even on models without max.
+
 ## 0.9.0
 
 ### Minor Changes
