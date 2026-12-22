@@ -1,7 +1,9 @@
 import type { ReactNode, RefObject } from "react";
 import { Fragment, useEffect, useRef } from "react";
 
-import type { BetterTpsView } from "../shared/telemetry.ts";
+import type { BetterTpsView, ModelFigures } from "../shared/telemetry.ts";
+import { MIN_SAMPLES } from "../shared/comparison.ts";
+import { useComparison, type Compare } from "./compare/data.ts";
 import type { DockProps, SessionStats, Translate } from "./contracts.ts";
 import { formatDuration, formatTokens } from "./format.ts";
 import { Icon, type IconName } from "./icons.tsx";
@@ -112,6 +114,50 @@ function sessionRows(
   ];
 }
 
+/** From this share on, a speed is worth calling different from the usual one. */
+const NOTABLE_CHANGE = 0.1;
+
+/** The model's current speed against its own last 30 days, over all sessions. */
+function Usual({
+  model,
+  speed,
+  compare,
+  t,
+}: {
+  model: ModelFigures;
+  speed: Comparison;
+  compare: Compare;
+  t: Translate;
+}) {
+  const { models } = useComparison(compare, 30);
+  const usual = models?.find(
+    ({ provider, model: name }) => provider === model.provider && name === model.model,
+  )?.tps;
+  if (usual == null || usual.count < MIN_SAMPLES || speed.burst) return null;
+  const live = speed.live?.value ?? null;
+  const current = live ?? speed.average?.value ?? null;
+  const change = current === null ? null : current / usual.median - 1;
+  const verdict = (): ReactNode => {
+    if (change === null) return null;
+    if (Math.abs(change) < NOTABLE_CHANGE) return <span>{t("asUsual")}</span>;
+    const percent = Math.round(Math.abs(change) * 100);
+    const key = change < 0 ? "Slower" : "Faster";
+    return (
+      <strong data-tone={change < 0 ? "warning" : "good"}>
+        {t(live === null ? `session${key}` : `now${key}`, { percent })}
+      </strong>
+    );
+  };
+  return (
+    <p className="better-tps-usual">
+      <span>
+        {t("usual")} <span>{`${usual.median.toFixed(1)} ${t("perSecond")}`}</span>
+      </span>
+      {verdict()}
+    </p>
+  );
+}
+
 /** The figures in detail, above the control that opened it. */
 export function Dialog({
   anchor,
@@ -120,6 +166,8 @@ export function Dialog({
   live,
   onClose,
   useProjection,
+  compare,
+  openPage,
   t,
 }: Pick<DockProps, "useProjection" | "t"> & {
   readonly anchor: RefObject<HTMLElement | null>;
@@ -127,6 +175,9 @@ export function Dialog({
   readonly view: BetterTpsView;
   readonly live: LiveReading;
   readonly onClose: () => void;
+  readonly compare: Compare;
+  /** Yields nothing where Settings cannot be opened on a page. */
+  readonly openPage: () => (() => void) | undefined;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const stats = useProjection("sessionStats");
@@ -157,6 +208,7 @@ export function Dialog({
   }, [anchor, onClose]);
 
   const speed = speedOf(view.model, live.request);
+  const open = openPage();
   const burstOnly = speed.burst && speed.live === null;
   return (
     <div
@@ -187,8 +239,22 @@ export function Dialog({
           t={t}
         />
       </div>
+      {view.model && <Usual model={view.model} speed={speed} compare={compare} t={t} />}
       <Section title={t("request")} rows={requestRows(live.request, t)} />
       <Section title={t("session")} rows={sessionRows(view.totals, stats, t)} />
+      {open && (
+        <button
+          type="button"
+          className="better-tps-compare"
+          onClick={() => {
+            onClose();
+            open();
+          }}
+        >
+          {t("compareAll")}
+          <Icon name="forward" />
+        </button>
+      )}
     </div>
   );
 }

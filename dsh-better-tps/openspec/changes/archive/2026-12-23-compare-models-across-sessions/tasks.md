@@ -1,0 +1,5 @@
+- [x] 1. Summarise stored requests per model in the host half and serve them on the Connection API
+- [x] 2. Model speed page: ranking, period, details, unranked models, empty and failed states
+- [x] 3. Dialog: usual speed and link to the page
+- [x] 4. Browser tests over stored records of several sessions
+- [x] 5. README and release intent

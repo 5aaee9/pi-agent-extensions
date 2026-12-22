@@ -2,6 +2,7 @@ import { useCallback, useId, useRef, useState, useSyncExternalStore, type ReactN
 
 import { NO_RATIOS } from "../shared/average.ts";
 import type { BetterTpsView } from "../shared/telemetry.ts";
+import type { Compare } from "./compare/data.ts";
 import type { ChatSettings, DockProps, Observable, SessionsFace, Translate } from "./contracts.ts";
 import { Dialog } from "./dialog.tsx";
 import { formatDuration } from "./format.ts";
@@ -64,9 +65,13 @@ export function SpeedControl({
   t,
   sessions,
   chatSettings,
+  compare,
+  openPage,
 }: DockProps & {
   readonly sessions: SessionsFace;
   readonly chatSettings: Observable<ChatSettings>;
+  readonly compare: Compare;
+  readonly openPage: () => (() => void) | undefined;
 }) {
   const view = useProjection("betterTps") ?? NO_VIEW;
   const detail = useSyncExternalStore(
@@ -143,6 +148,8 @@ export function SpeedControl({
           live={live}
           onClose={close}
           useProjection={useProjection}
+          compare={compare}
+          openPage={openPage}
           t={t}
         />
       )}

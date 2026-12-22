@@ -90,6 +90,8 @@ export interface WebPlane {
 interface WebPlaneOptions {
   /** Extra rows appended to the profile's own `cordis.patch.yml`. */
   readonly patch?: string;
+  /** Fills the throwaway home before the server starts, for example with stored records. */
+  readonly prepare?: (home: string) => void;
   /** Extra environment for the server process. */
   readonly env?: Readonly<Record<string, string>>;
   /** Startup budget for install plus server boot. */
@@ -223,6 +225,7 @@ export async function openWebPlane(
       const file = join(home, "profiles", "web", "cordis.patch.yml");
       writeFileSync(file, options.patch);
     }
+    options.prepare?.(home);
     child = spawnTracked([hostCli(), "web", "--no-open", "--port", "0"], env);
     const pageUrl = await startWebServer(child, timeoutMs);
     const addWorkspace = (name: string): string => {
