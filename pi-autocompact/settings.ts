@@ -18,6 +18,7 @@ const SAVE_FLAGS = {
   "--save-global": "global",
 } as const;
 const CAP_SOURCES = ["provider", "global"] as const;
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const LOCK_STALE_MS = 10_000;
 const LOCK_ATTEMPTS = 25;
 const LOCK_DELAY_MS = 20;
@@ -31,6 +32,12 @@ export type SaveDestination =
   | { readonly target: "model"; readonly key: string }
   | { readonly target: "provider"; readonly provider: string }
   | { readonly target: "global" };
+
+/** What writes compaction summaries; an absent field means the session's own. */
+export interface SummaryChoice {
+  readonly model?: { readonly provider: string; readonly id: string };
+  readonly thinkingLevel?: (typeof THINKING_LEVELS)[number];
+}
 
 type LimitSource = "session" | "model" | "provider" | "global" | "window";
 
@@ -200,6 +207,27 @@ export function defaultLimits(settings: Settings) {
         ? undefined
         : limitFromSettings(config.globalLimit, "piAutocompact.globalLimit"),
   };
+}
+
+/** Optional user settings `summaryModel` (`"provider/model-id"`) and `summaryThinkingLevel`. */
+export function summaryChoice(settings: Settings): SummaryChoice {
+  const { summaryModel, summaryThinkingLevel } = object(settings.piAutocompact, "piAutocompact");
+  const choice: { -readonly [K in keyof SummaryChoice]: SummaryChoice[K] } = {};
+  if (summaryModel !== undefined) {
+    // Model IDs may contain slashes; provider names may not.
+    const match = typeof summaryModel === "string" ? /^([^/]+)\/(.+)$/.exec(summaryModel) : null;
+    if (!match) throw new Error('Invalid piAutocompact.summaryModel: expected "provider/model-id"');
+    choice.model = { provider: match[1], id: match[2] };
+  }
+  if (summaryThinkingLevel !== undefined) {
+    choice.thinkingLevel = THINKING_LEVELS.find((level) => level === summaryThinkingLevel);
+    if (!choice.thinkingLevel) {
+      throw new Error(
+        `Invalid piAutocompact.summaryThinkingLevel: expected ${THINKING_LEVELS.join(", ")}`,
+      );
+    }
+  }
+  return choice;
 }
 
 export async function readSettings(path: string): Promise<Settings> {

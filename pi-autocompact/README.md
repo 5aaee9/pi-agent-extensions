@@ -106,6 +106,35 @@ defaults are read only from user settings; trusted project settings still
 participate in native compaction configuration. A session command without
 `--save` overrides the saved value without changing the file.
 
+## Summary model
+
+By default the session's own model writes the summary, at the session's thinking
+level. To use a cheaper or faster one, set either or both of these fields in the
+same user `settings.json`:
+
+```json
+{
+  "piAutocompact": {
+    "summaryModel": "provider/model-id",
+    "summaryThinkingLevel": "low"
+  }
+}
+```
+
+`summaryThinkingLevel` is `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or
+`max`. Both apply to every compaction in the session: this plugin's threshold,
+`/compact`, Pi's own automatic compaction and overflow recovery, and compaction
+started by another extension. They work without any threshold, and
+`/autocompact` shows what is in use.
+
+The model needs working credentials and a context window large enough for the
+history it summarizes. If it is unknown or the request fails, you get a warning
+and the session's model writes that summary instead.
+
+If another extension also supplies its own summary for Pi's compactions, the
+extension loaded last wins. Pi does not carry the read and modified file lists
+of an extension-supplied summary into the next compaction.
+
 ## Behavior and limitations
 
 - Above the threshold, summarize at safe `turn_end` / `agent_before_settle`
@@ -120,9 +149,10 @@ participate in native compaction configuration. A session command without
   Entries proposed by earlier extensions at the same boundary are preserved in
   order before the new compaction entry.
   The threshold must exceed `keepRecentTokens` and be below the real model window.
-- Boundary summaries use the active registered provider and standard Pi summary
-  generator; they do **not** invoke `session_before_compact` custom/native relay
-  hooks. Pi's own auto/overflow/manual compaction remains untouched.
+- Boundary summaries use the standard Pi summary generator with the
+  [summary model](#summary-model); they do **not** invoke `session_before_compact`
+  custom/native relay hooks. With no summary model or thinking level set, Pi's own
+  auto/overflow/manual compaction remains untouched.
 - Native `compaction.enabled: false` is respected. Enable it via `/settings`
   before setting a threshold. Plugin defaults load from user settings at each
   session start (including after `/reload`); native compaction settings are

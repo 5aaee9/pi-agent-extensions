@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import {
   CONFIG_DIR_NAME,
+  compact,
   estimateTokens,
   generateSummaryWithUsage,
   getAgentDir,
@@ -18,9 +19,11 @@ import {
   readSettings,
   resolveLimit,
   saveLimit,
+  summaryChoice,
   unusableReason,
   validateLimit,
   type LimitValue,
+  type SummaryChoice,
 } from "./settings.ts";
 
 const [major = 0, minor = 0, patch = 0] = /^\d+\.\d+\.\d+$/.test(VERSION)
@@ -63,6 +66,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
   // Only `/autocompact <threshold> --save*` writes user settings.
   const overrides = new Map<string, LimitValue | null>();
   let defaults = defaultLimits({});
+  let summaryBy: SummaryChoice = {};
   let active: AbortController | undefined;
   let shutdown = false;
   let attemptedThisTurn = false;
@@ -72,7 +76,48 @@ export default function piAutocompact(pi: ExtensionAPI) {
     defaults.models.clear();
     defaults.providers.clear();
     defaults.global = undefined;
+    summaryBy = {};
   };
+
+  const summaryLabel = (): string =>
+    [
+      summaryBy.model && `${summaryBy.model.provider}/${summaryBy.model.id}`,
+      summaryBy.thinkingLevel && `thinking ${summaryBy.thinkingLevel}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+
+  type Model = NonNullable<ExtensionContext["model"]>;
+  type Summarize<T> = (model: Model, level: ExtensionContext["thinkingLevel"]) => Promise<T>;
+
+  /** Summarize as configured. Undefined, after a warning if it failed, means the
+   * session's own model and thinking level should write the summary. */
+  const summarizeAsConfigured = async <T>(
+    ctx: ExtensionContext,
+    signal: AbortSignal,
+    summarize: Summarize<T>,
+  ): Promise<T | undefined> => {
+    const { model: ref, thinkingLevel } = summaryBy;
+    if (!ref && !thinkingLevel) return undefined;
+    try {
+      const model = ref ? ctx.modelRegistry.find(ref.provider, ref.id) : ctx.model;
+      if (!model) throw new Error("model not found");
+      return await summarize(model, thinkingLevel ?? ctx.thinkingLevel);
+    } catch (error) {
+      if (!shutdown && !signal.aborted) {
+        ctx.ui.notify(
+          `Compaction summary with ${summaryLabel()} failed: ${errMsg(error)}. Using the session model.`,
+          "warning",
+        );
+      }
+      return undefined;
+    }
+  };
+
+  const streamFor =
+    (ctx: ExtensionContext): NonNullable<Parameters<typeof generateSummaryWithUsage>[9]> =>
+    (model, transcript, options) =>
+      ctx.modelRegistry.streamSimple(model, transcript, options);
 
   const limitOf = (model: NonNullable<ExtensionContext["model"]>, key: string) =>
     overrides.size === 0 &&
@@ -172,7 +217,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
             ? "Pi default compaction (plugin thresholds off in this session)"
             : "Pi default compaction (no plugin threshold)";
         ctx.ui.notify(
-          `${key}: ${threshold}. Native automatic compaction: ${settings.enabled ? "enabled" : "disabled"}. ${persistence}`,
+          `${key}: ${threshold}. Native automatic compaction: ${settings.enabled ? "enabled" : "disabled"}. ${summaryLabel() && `Summaries: ${summaryLabel()}. `}${persistence}`,
           "info",
         );
       } catch (error) {
@@ -205,7 +250,9 @@ export default function piAutocompact(pi: ExtensionAPI) {
     attemptedThisTurn = false;
     clearState();
     try {
-      defaults = defaultLimits(await readSettings(userSettings()));
+      const settings = await readSettings(userSettings());
+      defaults = defaultLimits(settings);
+      summaryBy = summaryChoice(settings);
     } catch (error) {
       ctx.ui.notify(`Autocompact settings: ${errMsg(error)}`, "error");
     }
@@ -246,18 +293,25 @@ export default function piAutocompact(pi: ExtensionAPI) {
         ...(ctx.signal ? [ctx.signal] : []),
       ]);
       ctx.ui.setStatus("autocompact", `Compacting above ${formatCount(target.limit)} tokens…`);
-      const summary = await generateSummaryWithUsage(
-        plan.messages,
-        target.model,
-        settings.reserveTokens,
-        undefined,
-        undefined,
-        signal,
-        undefined,
-        undefined,
-        ctx.thinkingLevel,
-        (model, transcript, options) => ctx.modelRegistry.streamSimple(model, transcript, options),
-      );
+      const summarize: Summarize<Awaited<ReturnType<typeof generateSummaryWithUsage>>> = (
+        model,
+        level,
+      ) =>
+        generateSummaryWithUsage(
+          plan.messages,
+          model,
+          settings.reserveTokens,
+          undefined,
+          undefined,
+          signal,
+          undefined,
+          undefined,
+          level,
+          streamFor(ctx),
+        );
+      let summary = await summarizeAsConfigured(ctx, signal, summarize);
+      signal.throwIfAborted();
+      summary ??= await summarize(target.model, ctx.thinkingLevel);
       if (signal.aborted) return;
       return {
         entries: [
@@ -284,6 +338,24 @@ export default function piAutocompact(pi: ExtensionAPI) {
   };
   pi.on("turn_end", checkBoundary);
   pi.on("agent_before_settle", checkBoundary);
+
+  // Every compaction Pi runs itself: /compact, its own threshold, overflow
+  // recovery, other extensions' ctx.compact(), and the idle input path below.
+  pi.on("session_before_compact", async ({ preparation, customInstructions, signal }, ctx) => {
+    const compaction = await summarizeAsConfigured(ctx, signal, (model, level) =>
+      compact(
+        preparation,
+        model,
+        undefined,
+        undefined,
+        customInstructions,
+        signal,
+        level,
+        streamFor(ctx),
+      ),
+    );
+    return compaction && { compaction };
+  });
 
   // Idle input can also compact before a large existing session's next prompt.
   // This path uses native compaction, including session_before_compact hooks.
