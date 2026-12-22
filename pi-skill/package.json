@@ -23,6 +23,7 @@
   "files": [
     "code-ranges.ts",
     "index.ts",
+    "usage.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

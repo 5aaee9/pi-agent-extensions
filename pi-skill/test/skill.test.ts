@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,7 @@ import {
   skillsFromCommands,
   type SkillRef,
 } from "../index.ts";
+import { SkillUsage } from "../usage.ts";
 
 const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
 
@@ -264,6 +265,12 @@ describe("skill autocomplete provider", () => {
    */
   const workFiles = ["hello.md", "$HOME-notes.txt", "$zz-notes.txt", "$$code-notes.md"];
 
+  /** Scores the provider below ranks by; a test sets them before asking. */
+  let scores: Record<string, number> = {};
+  beforeEach(() => {
+    scores = {};
+  });
+
   async function providerFor(...names: string[]) {
     for (const [index, name] of names.entries()) {
       await writeSkill(`skill-${index}`, name, `Body for ${name}.`);
@@ -278,7 +285,11 @@ describe("skill autocomplete provider", () => {
     );
     return {
       current,
-      provider: createSkillAutocompleteProvider(current, () => skills),
+      provider: createSkillAutocompleteProvider(
+        current,
+        () => skills,
+        async () => new Map(Object.entries(scores)),
+      ),
     };
   }
 
@@ -305,6 +316,30 @@ describe("skill autocomplete provider", () => {
       "$code-review",
       "$codebase-design",
     ]);
+  });
+
+  it("offers the most used skills first, and the rest in Pi's order", async () => {
+    const { provider } = await providerFor("alpha", "bravo", "charlie", "delta");
+    const order = async () => {
+      const result = await provider.getSuggestions(["$"], 0, 1, { signal });
+      return result?.items.map((item) => item.value);
+    };
+    const piOrder = (await order()) ?? [];
+    scores = { delta: 1, charlie: 3 };
+    expect(await order()).toEqual([
+      "$charlie",
+      "$delta",
+      ...piOrder.filter((value) => value !== "$charlie" && value !== "$delta"),
+    ]);
+  });
+
+  it("keeps the best match first, and lets use decide between equal matches", async () => {
+    const { provider } = await providerFor("tdd", "test-a", "test-b", "attd");
+    scores = { attd: 9, "test-b": 1 };
+    const tdd = await provider.getSuggestions(["$tdd"], 0, 4, { signal });
+    expect(tdd?.items[0]?.value).toBe("$tdd");
+    const test = await provider.getSuggestions(["$test"], 0, 5, { signal });
+    expect(test?.items.map((item) => item.value)).toEqual(["$test-b", "$test-a"]);
   });
 
   it("delegates when there is no `$` token or no match", async () => {
@@ -406,6 +441,73 @@ describe("input handler", () => {
     ).toEqual({ action: "continue" });
     expect(session.messages).toEqual([]);
     expect(notifications).toEqual([]);
+  });
+});
+
+describe("skill usage", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const usageFile = () => join(agentDir, "pi-skill-usage.json");
+  const ranking = async (now?: number) =>
+    [...(await new SkillUsage(usageFile()).scores(now))]
+      .sort(([, a], [, b]) => b - a)
+      .map(([name]) => name);
+
+  it("counts what a person sends as `$name` or `/skill:name`, once per prompt", async () => {
+    for (const name of ["known", "other", "quiet"]) await writeSkill(name, name, "Body.");
+    const { session } = await startSession();
+    const send = (text: string, source: "interactive" | "rpc" | "extension" = "interactive") =>
+      session.extensionRunner.emitInput(text, undefined, source);
+
+    await send("$known and $known again");
+    await send("/skill:other please");
+    await send("$other", "rpc");
+    await send("$quiet", "extension");
+    await send("`$quiet` /skill:quiet $missing");
+
+    const scores = await new SkillUsage(usageFile()).scores();
+    expect([...scores.keys()].sort()).toEqual(["known", "other"]);
+    expect(scores.get("known")).toBeCloseTo(1, 3);
+    expect(scores.get("other")).toBeCloseTo(2, 3);
+  });
+
+  it("lets recent use overtake old use, and forgets skills nobody uses", async () => {
+    const usage = new SkillUsage(usageFile());
+    for (let i = 0; i < 4; i++) await usage.record(["old"], 0);
+    await usage.record(["new"], 14 * DAY);
+    expect(await ranking(14 * DAY)).toEqual(["old", "new"]);
+    await usage.record(["new"], 42 * DAY);
+    expect(await ranking(42 * DAY)).toEqual(["new", "old"]);
+    await usage.record(["new"], 365 * DAY);
+    expect(await ranking(365 * DAY)).toEqual(["new"]);
+  });
+
+  it("keeps counts another Pi process saved in between", async () => {
+    const [first, second] = [new SkillUsage(usageFile()), new SkillUsage(usageFile())];
+    await first.record(["a-skill"]);
+    await second.record(["b-skill"]);
+    await first.record(["a-skill"]);
+    expect(await ranking()).toEqual(["a-skill", "b-skill"]);
+  });
+
+  it("starts over from a damaged file", async () => {
+    await writeFile(usageFile(), '{"skills":{"known":{"sco');
+    expect(await ranking()).toEqual([]);
+    await new SkillUsage(usageFile()).record(["known"]);
+    expect(await ranking()).toEqual(["known"]);
+  });
+
+  it("still loads the skill when the counts cannot be saved, and says so once", async () => {
+    await writeSkill("known", "known", "Known.");
+    // A directory in the file's place makes every save fail.
+    await mkdir(usageFile());
+    const { session, notifications } = await startSession();
+    await session.extensionRunner.emitInput("$known", undefined, "interactive");
+    await session.extensionRunner.emitInput("$known", undefined, "interactive");
+    expect(customMessages(session)).toHaveLength(2);
+    expect(notifications).toEqual([
+      { message: expect.stringContaining("Failed to save skill usage"), type: "warning" },
+    ]);
+    expect(await readdir(agentDir)).not.toContainEqual(expect.stringMatching(/\.tmp$/));
   });
 });
 

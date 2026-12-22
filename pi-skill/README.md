@@ -48,7 +48,8 @@ $code-review                          # whole prompt is the skill
 
 Typing `$` at the start of a token (line start or after whitespace) opens an
 autocomplete popup listing every loaded skill with its description, just like
-`/skill:` completion. Suggestions fuzzy-match on the skill name.
+`/skill:` completion. Suggestions fuzzy-match on the skill name. The skills you
+use most come first, and the rest follow in Pi's order.
 
 - Works with every skill pi has loaded: global (`~/.pi/agent/skills`, `~/.agents/skills`), project (`.pi/skills`, `.agents/skills`), package, settings, and `--skill` paths — including skills marked `disable-model-invocation`, which never appear in the system prompt.
 - Every distinct referenced skill gets its own native `[skill] name` block; use Pi's tool-output expansion key to reveal the full instructions.
@@ -58,6 +59,12 @@ autocomplete popup listing every loaded skill with its description, just like
 - A `$name` inside Markdown code, fenced or in backticks, does not invoke a skill, so pasted shell or PHP never loads a skill whose name matches a variable. Indented text without a fence counts as prose.
 - `$$name` does not invoke a skill, and the model receives `$$name` with both dollar signs.
 - While the model is answering, the block travels inside your queued message, as Pi does for `/skill:`, so it arrives with your words rather than in a model turn of its own. With several skills queued in one message, the terminal collapses only the first.
+
+## Which skills come first
+
+Each prompt you send with `$name` or `/skill:name` counts as one use of that skill, in every project. A use counts half as much after two weeks, so the order follows what you work on now. While you type a name, the best match still comes first; your use decides between equal matches.
+
+The counts are in `~/.pi/agent/pi-skill-usage.json` (under `PI_CODING_AGENT_DIR` when it is set). The file holds skill names and numbers only. Delete it to start over.
 
 ## Development
 
