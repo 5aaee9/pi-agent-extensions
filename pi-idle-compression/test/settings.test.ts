@@ -12,10 +12,36 @@ describe("resolveIdleSettings", () => {
         models: { "p/m": { idleMinutes: 10 }, "q/x": { enabled: true } },
       },
     };
-    expect(resolveIdleSettings(settings, "p", "m")).toEqual({ enabled: true, idleMinutes: 10 });
-    expect(resolveIdleSettings(settings, "p", "other")).toEqual({ enabled: true, idleMinutes: 30 });
-    expect(resolveIdleSettings(settings, "q", "x")).toEqual({ enabled: true, idleMinutes: 50 });
-    expect(resolveIdleSettings(settings, "q", "y")).toEqual({ enabled: false, idleMinutes: 50 });
+    const resolved = (provider: string, model: string) =>
+      resolveIdleSettings(settings, provider, model);
+    expect(resolved("p", "m")).toMatchObject({ enabled: true, idleMinutes: 10 });
+    expect(resolved("p", "other")).toMatchObject({ enabled: true, idleMinutes: 30 });
+    expect(resolved("q", "x")).toMatchObject({ enabled: true, idleMinutes: 50 });
+    expect(resolved("q", "y")).toMatchObject({ enabled: false, idleMinutes: 50 });
+  });
+
+  it("lets a layer choose the cache lifetime and its own context minimum", () => {
+    const settings = {
+      piIdleCompression: {
+        idleMinutes: "cache",
+        minContextTokens: 60_000,
+        models: { "p/m": { idleMinutes: 10, minContextTokens: 0 } },
+      },
+    };
+    expect(resolveIdleSettings(settings, "p", "m")).toMatchObject({
+      idleMinutes: 10,
+      minContextTokens: 0,
+    });
+    expect(resolveIdleSettings(settings, "p", "other")).toMatchObject({
+      idleMinutes: "cache",
+      minContextTokens: 60_000,
+    });
+  });
+
+  it.each([-1, 1.5, "20k"])("rejects minContextTokens %s", (minContextTokens) => {
+    expect(() =>
+      resolveIdleSettings({ piIdleCompression: { minContextTokens } }, "p", "m"),
+    ).toThrow("piIdleCompression.minContextTokens must be a whole number of tokens, 0 or more");
   });
 
   it("accepts fractional minutes up to the largest timer delay", () => {
@@ -28,7 +54,7 @@ describe("resolveIdleSettings", () => {
 
   it.each([0, Number.NaN, MAX_IDLE_MINUTES + 1, "50"])("rejects idleMinutes %s", (idleMinutes) => {
     expect(() => resolveIdleSettings({ piIdleCompression: { idleMinutes } }, "p", "m")).toThrow(
-      /piIdleCompression\.idleMinutes must be a number of minutes/,
+      /piIdleCompression\.idleMinutes must be "cache" or a number of minutes/,
     );
   });
 
