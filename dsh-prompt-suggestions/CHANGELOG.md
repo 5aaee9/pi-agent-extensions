@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Patch Changes
+
+- Show suggestions that sometimes went missing: after a reply that ended almost at once, on a slow or busy page, and when the same session was also open in a page you left.
+
 ## 0.3.0
 
 ### Minor Changes
