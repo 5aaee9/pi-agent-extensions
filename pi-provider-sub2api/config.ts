@@ -155,7 +155,7 @@ export function parseRelayConfig(provider: string, value: unknown): RelayConfig 
   const xai = entry.api === XAI_API_SELECTOR;
   if (xai) {
     // xAI entries support neither native Codex compaction settings nor hosted tools.
-    for (const field of ["compress_service_tier", "compress_model"] as const) {
+    for (const field of ["compress_service_tier", "compress_model", "native_compaction"] as const) {
       if (entry[field] !== undefined && entry[field] !== null) {
         fail(`${field} is not supported with api xai; omit it or set it to null`);
       }
@@ -180,6 +180,10 @@ export function parseRelayConfig(provider: string, value: unknown): RelayConfig 
   const compressModel = entry.compress_model;
   if (compressModel !== undefined && compressModel !== null && !isSafeModelId(compressModel)) {
     fail("compress_model must be a valid model ID or null");
+  }
+  const nativeCompaction = entry.native_compaction ?? true;
+  if (typeof nativeCompaction !== "boolean") {
+    fail("native_compaction must be true, false, or null");
   }
 
   const configuredApi = xai ? "openai-responses" : (entry.api as SupportedApi | undefined);
@@ -230,6 +234,7 @@ export function parseRelayConfig(provider: string, value: unknown): RelayConfig 
     xai,
     compressServiceTier,
     compressModel,
+    nativeCompaction,
     serverTools,
     requestModes,
     modelRequestModes,

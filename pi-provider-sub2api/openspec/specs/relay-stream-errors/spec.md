@@ -36,5 +36,5 @@ The handler SHALL leave every other error message unchanged, so a permanent fail
 
 #### Scenario: Context overflow
 
-- **WHEN** a relay stream reports that the input exceeds the context window
+- **WHEN** a relay stream reports that the input exceeds the context window on a provider that keeps native compaction
 - **THEN** Pi compacts through native compaction and retries the turn with the checkpoint replayed

@@ -426,6 +426,15 @@ describe("relay configuration", () => {
     expect(error).toContain("compress_model must be a valid model ID or null");
   });
 
+  it("rejects a native_compaction string instead of leaving native compaction on", async () => {
+    const error = await loadError({
+      baseURL: "https://invalid.example",
+      token: "config-secret",
+      native_compaction: "false",
+    });
+    expect(error).toBe("provider invalid native_compaction must be true, false, or null");
+  });
+
   it.each([
     { label: "not set", name: "SUB2API_ENV_UNSET_TOKEN_TEST", value: undefined },
     { label: "set to whitespace", name: "SUB2API_ENV_WS_TOKEN_TEST", value: "   " },
