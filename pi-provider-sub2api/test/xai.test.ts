@@ -30,6 +30,7 @@ describe("xAI entry configuration", () => {
         api: "xai",
         compress_model: null,
         compress_service_tier: null,
+        native_compaction: null,
         serverTools: { responses: [], anthropic: [] },
         requestModes: { serviceTier: "fast" },
         modelRequestModes: { "grok-4.7": { daybreak: "blue" } },
@@ -81,6 +82,10 @@ describe("xAI entry configuration", () => {
     [
       { compress_service_tier: "fast" },
       /^provider grok compress_service_tier is not supported with api xai/,
+    ],
+    [
+      { native_compaction: false },
+      /^provider grok native_compaction is not supported with api xai/,
     ],
     [
       { serverTools: { responses: [{ type: "web_search" }] } },

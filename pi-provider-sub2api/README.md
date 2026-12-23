@@ -117,7 +117,7 @@ The entry key (`zero-aicoding-xai` here) is the Pi provider ID: models appear as
 
 An xAI entry rejects settings that do not apply to it, naming the provider and field:
 
-- `compress_model` and `compress_service_tier` must be omitted or `null`.
+- `compress_model`, `compress_service_tier`, and `native_compaction` must be omitted or `null`.
 - `serverTools` may be omitted or contain only empty groups; hosted tools are outside this entry type.
 - `requestModes` and `modelRequestModes` are validated and kept in the file, but stay inactive for every model of the entry.
 
@@ -261,6 +261,27 @@ The current official Codex client does the same for every model: its Responses r
 
 This is the Codex wire shape, not a cache-billing change. GPT-6.2 and later bill top-level `instructions` as uncached input, so keeping Pi's own prompt out of that field avoids that extra charge for Pi's text. GPT-6.1 and earlier can still cache `instructions`. Either way, a missing `instructions` field can still receive the gateway's own default. This extension does not carry a copy of that prompt, and there is no setting for the rename. A `cacheCodexInstructions` key in `sub2api.json` is ignored.
 
+### Native Codex compaction
+
+Codex models compact through OpenAI's native compaction by default, whether `/compact`, Pi's threshold, or overflow recovery starts it. To have Pi write its ordinary text summary instead, set `native_compaction` to `false` on the provider:
+
+```json
+{
+  "codex-relay": {
+    "baseURL": "https://relay.example.com/v1",
+    "token": "${SUB2API_TOKEN}",
+    "api": "openai-codex-responses",
+    "native_compaction": false
+  }
+}
+```
+
+Only compaction changes: chat requests keep the Codex transport, and Pi's summary follows the instructions in `/compact <text>`. `true`, `null`, or omitting the field keeps native compaction.
+
+Turn native compaction off when another extension rewrites the messages Pi keeps after a compaction. A native checkpoint replays only while those messages are unchanged; once they differ, the model receives the checkpoint's placeholder instead of the earlier history.
+
+The setting does not convert a session that already holds a native checkpoint. That session keeps replaying the checkpoint and compacting it natively, because Pi could summarize only the placeholder. `/openai-compress` also stays native, so a session you run it in compacts natively from then on. Start a new session to get text summaries.
+
 ### Codex compaction model
 
 Set `compress_model` on a provider in `sub2api.json` to use a different model for native Codex compaction:
@@ -295,7 +316,7 @@ When discovery finds models routed through `openai-codex-responses` and the host
 
 Both arguments are optional. A single `default`, `fast`, or `ultrafast` argument is treated as the tier, not a model name. Explicit arguments override `compress_model` / `compress_service_tier` for this compaction only; omitted arguments keep the configured defaults and then fall back to the current conversation model and its resolved tier. `default` explicitly sends `service_tier: "default"`, `fast` sends `"priority"`, and `ultrafast` sends `"ultrafast"`.
 
-This does not change the selected conversation model, request modes, configuration, or later automatic compactions. Failed command-triggered native compaction is cancelled rather than silently falling back to a different textual compaction path. The command remains registered when switching models, but rejects unsupported models at execution time.
+This does not change the selected conversation model, request modes, or configuration. Later compactions stay as configured, except that a session on a provider with [`native_compaction: false`](#native-codex-compaction) compacts natively afterwards. Failed command-triggered native compaction is cancelled rather than silently falling back to a different textual compaction path. The command remains registered when switching models, but rejects unsupported models at execution time.
 
 ### Codex compaction service tier
 
@@ -434,7 +455,7 @@ Anthropic models are registered directly with pi's built-in Anthropic Messages i
 
 Codex models use pi's Codex Responses adapter so requests keep the Codex shape (system prompt first in `input`, `store: false`, encrypted reasoning, forced SSE). Sub2API relays do not expose ChatGPT's `/v1/codex/responses` passthrough route, so at the request boundary the extension rewrites the request URL to the relay's standard `/v1/responses` endpoint, drops the generated `chatgpt-account-id` header, and replaces only the fake JWT bearer credential with the relay token.
 
-Codex models also use OpenAI's Remote Compaction V2 protocol when pi runs `/compact`, threshold compaction, or overflow recovery. As in Codex, `input` starts with the current system prompt (when nonempty), continues with the conversation, and ends with `compaction_trigger`; there is no top-level `instructions`. Native compaction ignores custom instructions (`/compact <text>`) and shows a notice when text is supplied. The extension streams `POST /v1/responses` with `x-codex-beta-features: remote_compaction_v2` and the real relay bearer token. It retains the newest replayable messages locally within budgets of 64,000 estimated tokens and 16 MiB, collects exactly one encrypted `compaction` output item from `response.output_item.done`, waits for `response.completed`, and persists that native window in the compaction entry's `details`. Before later Codex Responses calls, it replaces pi's textual summary replay plus its pre-compaction kept window with the stored native window, followed by the live post-compaction tail. Repeated compactions compact the previous native window together with the new tail instead of nesting textual checkpoint markers. New checkpoints exclude the system prompt, so replay preserves the current turn’s prompt even after a tool change. If a checkpoint written by 0.6.0 on Pi 1.6.0 retained a stale copy of the system prompt, it is carried forward until the retention budget evicts it or a new session starts.
+Unless the provider sets [`native_compaction`](#native-codex-compaction) to `false`, Codex models also use OpenAI's Remote Compaction V2 protocol when pi runs `/compact`, threshold compaction, or overflow recovery. As in Codex, `input` starts with the current system prompt (when nonempty), continues with the conversation, and ends with `compaction_trigger`; there is no top-level `instructions`. Native compaction ignores custom instructions (`/compact <text>`) and shows a notice when text is supplied. The extension streams `POST /v1/responses` with `x-codex-beta-features: remote_compaction_v2` and the real relay bearer token. It retains the newest replayable messages locally within budgets of 64,000 estimated tokens and 16 MiB, collects exactly one encrypted `compaction` output item from `response.output_item.done`, waits for `response.completed`, and persists that native window in the compaction entry's `details`. Before later Codex Responses calls, it replaces pi's textual summary replay plus its pre-compaction kept window with the stored native window, followed by the live post-compaction tail. Repeated compactions compact the previous native window together with the new tail instead of nesting textual checkpoint markers. New checkpoints exclude the system prompt, so replay preserves the current turn’s prompt even after a tool change. If a checkpoint written by 0.6.0 on Pi 1.6.0 retained a stale copy of the system prompt, it is carried forward until the retention budget evicts it or a new session starts.
 
 If the first native compact request fails, pi's normal textual compaction remains the fallback. Once an opaque native checkpoint is active, a failed repeated compaction is cancelled rather than replacing the only replayable checkpoint with a summary of its local marker. Native checkpoints are bound to the provider, model, API, and normalized relay Responses URL; switching any of those leaves the opaque state untouched rather than forwarding it to a different endpoint. Existing version-1 checkpoints created through the retired standalone endpoint remain replayable and are upgraded when they are compacted again.
 
@@ -511,7 +532,7 @@ Use HTTPS for remote relays. Plain HTTP is accepted for trusted local developmen
 - **Requests fail:** confirm the configured API is supported by the relay: Anthropic Messages uses `/v1/messages`, Codex generation and Remote Compaction V2 both use `/v1/responses`, OpenAI Responses uses `/v1/responses`, and Chat Completions uses `/v1/chat/completions`.
 - **Fast or Ultrafast is rejected:** select a Sub2API Codex model and run `/sub2api-refresh` to update its metadata. If the relay omits `service_tiers` or returns an empty list, neither mode is available. If the model advertises the tier but the relay rejects the request, check the account's access and the relay's tier policy.
 - **Request mode save fails:** the error names the cause; fix the file (valid JSON object, provider present) and run `/sub2api-save` again. Unsaved toggles remain in effect until reload.
-- **Native compaction falls back:** verify that the relay supports Remote Compaction V2 on streamed `POST /v1/responses`: the request must end with a `compaction_trigger`, and the SSE response must contain exactly one encrypted `compaction` item in `response.output_item.done` followed by `response.completed`. The extension also accepts the `compaction_summary` type emitted by compatible Codex relays.
+- **Native compaction falls back:** verify that the relay supports Remote Compaction V2 on streamed `POST /v1/responses`: the request must end with a `compaction_trigger`, and the SSE response must contain exactly one encrypted `compaction` item in `response.output_item.done` followed by `response.completed`. The extension also accepts the `compaction_summary` type emitted by compatible Codex relays. If the relay does not support it, set [`native_compaction`](#native-codex-compaction) to `false` to skip the failing attempt.
 - **Usage unavailable:** verify that the relay's `/v1/usage` endpoint returns JSON with subscription, quota, rate-limit, or usage data for the configured bearer token. The root `/usage` route is probed only for compatibility with other relays.
 - **Price multiplier missing:** verify that `<baseURL>/v1/sub2api/billing` returns the v1 token-billing contract: `object: "sub2api.key_billing"`, `schema_version: 1`, `billing_scope: "token"`, non-negative `group_rate_multiplier`, `resolved_rate_multiplier`, and `effective_rate_multiplier` values, plus a boolean `peak_rate_enabled`. Sub2API simple mode returns 404 and therefore uses pi's standard built-in prices.
 - **Custom agent directory:** ensure `sub2api.json` is directly inside the directory named by `PI_CODING_AGENT_DIR`.

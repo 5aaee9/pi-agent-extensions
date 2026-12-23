@@ -66,6 +66,8 @@ export interface RelayConfig {
   xai: boolean;
   compressServiceTier?: "fast" | "ultrafast" | null;
   compressModel?: string | null;
+  // False leaves compaction to Pi in a session that holds no native checkpoint.
+  nativeCompaction: boolean;
   serverTools?: RelayServerTools;
   requestModes: RequestModes;
   modelRequestModes: Map<string, RequestModes>;

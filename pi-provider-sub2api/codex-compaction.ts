@@ -790,6 +790,8 @@ export function registerCodexCompaction(
       return { cancel: true };
     }
     const activeCheckpoint = prior.status === "valid" ? prior.checkpoint : undefined;
+    // Pi can summarize only a checkpoint's marker, so a session that holds one stays native.
+    if (!relay.nativeCompaction && !activeCheckpoint && !command) return undefined;
     try {
       const input = buildCompactionInput(rt, pi, model, branch, activeCheckpoint);
       const compressModelId = command?.model ?? relay.compressModel ?? model.id;
