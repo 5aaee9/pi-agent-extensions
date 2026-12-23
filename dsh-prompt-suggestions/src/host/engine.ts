@@ -178,12 +178,12 @@ export class SuggestionEngine {
       await this.waitForChange(state, signal, ENDPOINT_WAIT_MS);
       // The browser aborts this query when the composer disappears, the
       // session switches, the switch turns off, or the user dismisses the
-      // suggestion. No one can observe the result then, so release the
-      // in-flight model call instead of spending the rest of its deadline.
-      if (signal.aborted && state.controller !== undefined) {
+      // suggestion. Unless another page still waits, no one can observe the
+      // result then, so release the in-flight model call instead of spending
+      // the rest of its deadline.
+      if (signal.aborted && state.controller !== undefined && state.waiters.size === 0) {
         this.cancel(state);
         if (state.texts.length === 0) state.completedTurn = undefined;
-        this.notify(state);
       }
     }
 

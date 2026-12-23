@@ -288,6 +288,22 @@ describe("suggestion engine with the real Harness service graph", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("keeps an in-flight suggestion another page waits for when one query is aborted", async () => {
+    const hold = held();
+    const plane = await createHostPlane(liveConfig(), { responder: hold.responder });
+    await watchedTurn(plane);
+    await until(() => hold.exchanges.length === 1, "the held model request");
+
+    const closing = new AbortController();
+    const closed = plane.query(plane.session.id, closing.signal);
+    const waiting = plane.query(plane.session.id);
+    await flush();
+    closing.abort();
+    await closed;
+    replyText("Add a test")(hold.exchanges[0]!);
+    await expect(waiting).resolves.toMatchObject({ state: "ready", texts: ["Add a test"] });
+  });
+
   it("aborts an in-flight suggestion when a new turn starts", async () => {
     const hold = held();
     const { session, query, calls } = await createHostPlane(liveConfig(), {

@@ -49,6 +49,7 @@ export function SuggestionOverlay({
   const [shown, setShown] = useState<Shown>(NOTHING);
   const [asking, setAsking] = useState(false);
   const anotherRef = useRef<AbortController>();
+  const lifetimeRef = useRef<AbortController>();
   const suggestion = shown.texts[shown.index] ?? "";
   const [themeTick, setThemeTick] = useState(0);
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -91,23 +92,35 @@ export function SuggestionOverlay({
     if (running || !enabled) hide();
   }, [running, enabled]);
 
-  // Ask for the session whether or not the draft is empty: the first query
-  // marks the session watched, and a completed turn must generate even when the
-  // user already has text, attachments or a popup. Painting and acceptance stay
+  // Aborts only once this composer can no longer show an answer: the Host takes
+  // an aborted query as that and cancels the model call it was waiting for.
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetimeRef.current = controller;
+    return () => controller.abort();
+  }, [sessionId, connection, enabled]);
+
+  // Ask as soon as the composer shows the session, whether or not it has started
+  // or the draft is empty: the first query marks the session watched, and a reply
+  // that ends before that never gets a suggestion. Painting and acceptance stay
   // gated by `eligible`/`visible` below. A completed turn flips `running` back to
   // false and re-runs this effect; an in-flight Host generation answers
-  // `pending`, so the loop retries until a terminal answer.
+  // `pending`, so the loop retries until a terminal answer. An older query may
+  // still wait for that generation, so a newer one replaces its answer without
+  // aborting it.
   useEffect(() => {
-    if (connection === undefined || !enabled || sessionId === "" || blank) return;
-    if (openState !== "open") return;
-    const controller = new AbortController();
-    void awaitSuggestion(connection, sessionId, controller.signal).then((reply) => {
-      if (reply === undefined) return;
+    const lifetime = lifetimeRef.current;
+    if (connection === undefined || !enabled || sessionId === "" || lifetime === undefined) return;
+    let latest = true;
+    void awaitSuggestion(connection, sessionId, lifetime.signal).then((reply) => {
+      if (reply === undefined || !latest) return;
       if (reply.state === "ready") setShown({ ...reply, index: 0 });
       else if (reply.state === "disabled") setEnabled(false);
       else setShown(NOTHING);
     });
-    return () => controller.abort();
+    return () => {
+      latest = false;
+    };
   }, [sessionId, connection, enabled, running, blank, openState]);
 
   /**

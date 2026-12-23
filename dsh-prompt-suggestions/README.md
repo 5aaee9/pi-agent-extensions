@@ -45,12 +45,12 @@ If the chosen model is unavailable or fails, no suggestion appears; the plugin d
 ## Behavior
 
 - A suggestion is generated only after a **live completed turn** that contains a direct human message and visible assistant text. Failed, aborted, interrupted, blocked, max-token, text-free, restored, replayed, and replayed/forked turns do not trigger generation.
-- The composer marks its session watched on the first query, even when the draft is not empty. A session whose composer was never open does not spend a request.
+- The composer marks its session watched as soon as it opens, before the first message and even when the draft is not empty. A session whose composer was never open does not spend a request.
 - The suggestion uses the chosen model, or the conversation's current provider/model when none is chosen, with the lowest reasoning effort that route advertises (`low`, then `off`/`minimal`/`none`, otherwise the lowest available).
 - <kbd>↓</kbd> asks for one more suggestion and tells the model which ones you already saw. Each reply gets at most three extra suggestions; after that, <kbd>↓</kbd> cycles through the ones it has. If the model repeats itself, <kbd>↓</kbd> returns to the first one.
 - Only the **eight most recent visible user/assistant exchanges** are sent, bounded to 4,096 UTF-8 bytes. Reasoning, tool results, tool arguments, system prompts, synthetic context, attachments, hooks, connectors, and environment state are never sent.
 - The auxiliary call is tool-free, writes no session events, inherits no goal, does not appear in the conversation, and is discarded after the turn. It has a **30-second deadline** and 512 output tokens.
-- A new turn, session switch, or disabled switch invalidates the pending result and aborts the in-flight auxiliary call.
+- A new turn, session switch, or disabled switch invalidates the pending result and aborts the in-flight auxiliary call. Leaving a session keeps the call while another page still waits for it.
 
 ### Keys and priority
 

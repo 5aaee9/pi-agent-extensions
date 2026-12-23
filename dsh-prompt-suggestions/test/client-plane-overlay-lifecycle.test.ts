@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "playwright";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,8 +11,17 @@ import {
   ROW,
   SUGGESTION,
 } from "./client-plane-support.ts";
+import type { Exchange } from "./model-server.ts";
+import { SUGGEST_PATH } from "../src/host/constants.ts";
 
 const harness = createClientPlaneHarness();
+
+/** Send a prompt and return its model request, which stays open until the test replies. */
+async function heldPrompt(page: Page): Promise<Exchange> {
+  await harness.sendPrompt(page, "Fix the login redirect");
+  await expect.poll(() => harness.script.held.length, { timeout: 30_000 }).toBe(1);
+  return harness.script.held.shift()!;
+}
 
 describe("conversation.input.overlay lifecycle in a live session", () => {
   it("hides while typing and shows the fetched suggestion again once the draft is cleared", async () => {
@@ -79,26 +89,79 @@ describe("conversation.input.overlay lifecycle in a live session", () => {
     await harness.closePages();
   }, 180_000);
 
+  it("shows the suggestion for a first reply that ends before the page asks about it", async () => {
+    await harness.ensureSwitch(true);
+    const { page, queries } = await harness.gatedSession();
+    const suggestions = harness.script.suggestions.length;
+    queries.close();
+    await harness.sendPrompt(page, "Fix the login redirect");
+    // The Host starts the suggestion on its own, because the composer was open.
+    await expect
+      .poll(() => harness.script.suggestions.length, { timeout: 30_000 })
+      .toBe(suggestions + 1);
+    queries.open();
+    await expect
+      .poll(async () => (await harness.readComposer(page)).ghostText, { timeout: 30_000 })
+      .toBe(SUGGESTION);
+    await harness.closePages();
+  }, 180_000);
+
+  it("keeps the suggestion being written when the page asks for it again", async () => {
+    await harness.ensureSwitch(true);
+    const { page, queries, events } = await harness.gatedSession();
+    const { script } = harness;
+    const suggestions = script.suggestions.length;
+    script.holdMain = script.holdSuggestion = true;
+    try {
+      queries.close();
+      const asked = page.waitForRequest(`**${SUGGEST_PATH}`, { timeout: 30_000 });
+      const main = await heldPrompt(page);
+      await asked;
+      // The reply ends, but the page does not hear of it yet: what it asked while
+      // the reply was running reaches the Host while the suggestion is being written.
+      events.close();
+      reply(main, "Done.");
+      await expect.poll(() => script.suggestions.length, { timeout: 30_000 }).toBe(suggestions + 1);
+      queries.open();
+      await page.waitForTimeout(500);
+      // Then the page learns of the end and asks again. That question stays on its way
+      // long enough for the Host to notice if the page aborted the first one.
+      queries.close();
+      const askedAgain = page.waitForRequest(`**${SUGGEST_PATH}`, { timeout: 30_000 });
+      events.open();
+      await askedAgain;
+      await page.waitForTimeout(500);
+      queries.open();
+    } finally {
+      script.holdMain = script.holdSuggestion = false;
+      for (const exchange of script.held.splice(0)) reply(exchange, SUGGESTION);
+    }
+    await expect
+      .poll(async () => (await harness.readComposer(page)).ghostText, { timeout: 30_000 })
+      .toBe(SUGGESTION);
+    expect(script.suggestions.length).toBe(suggestions + 1);
+    await harness.closePages();
+  }, 180_000);
+
   it("aborts the pending query when the overlay unmounts, cancelling the model call", async () => {
     await harness.ensureSwitch(true);
+    // Another page showing the session would keep the model call alive.
+    await harness.closePages();
     const page = await harness.freshSession();
-    harness.script.holdSuggestion = true;
+    harness.script.holdMain = harness.script.holdSuggestion = true;
     try {
       const suggestions = harness.script.suggestions.length;
-      // The overlay's query for the finished turn, which the host parks while the
-      // held generation is pending.
-      const query = page.waitForRequest(
-        (request) =>
-          request.postData()?.includes("prompt-suggestions/suggest") === true &&
-          harness.script.suggestions.length > suggestions,
-        { timeout: 30_000 },
-      );
-      await harness.sendPrompt(page, "Fix the login redirect");
+      const main = await heldPrompt(page);
+      const stop = page.getByRole("button", { name: "Stop generating" });
+      await stop.waitFor({ state: "visible", timeout: 30_000 });
+      reply(main, "Done.");
       await expect
         .poll(() => harness.script.suggestions.length, { timeout: 30_000 })
         .toBeGreaterThan(suggestions);
       const pending = harness.script.suggestions.at(-1)!;
-      await query;
+      // Once the page sees the reply end it asks for the suggestion, and the host
+      // parks that query while the held generation is pending.
+      await stop.waitFor({ state: "hidden", timeout: 30_000 });
       // Leaving the session unmounts the overlay; its in-flight query aborts, the
       // host cancels the generation, and the real client hangs up on the model.
       await page.getByRole("button", { name: "New session" }).first().click({ timeout: 10_000 });
@@ -109,7 +172,7 @@ describe("conversation.input.overlay lifecycle in a live session", () => {
         ),
       ]);
     } finally {
-      harness.script.holdSuggestion = false;
+      harness.script.holdMain = harness.script.holdSuggestion = false;
       for (const exchange of harness.script.held.splice(0)) exchange.end();
     }
   }, 180_000);

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect } from "vitest";
 import type { Browser, BrowserContext, Page } from "playwright";
 
 import { DICT } from "../src/client/dictionary.ts";
-import { SUGGESTION_INSTRUCTIONS } from "../src/host/constants.ts";
+import { SUGGEST_PATH, SUGGESTION_INSTRUCTIONS } from "../src/host/constants.ts";
 import { startModelServer, type Exchange, type ModelServer } from "./model-server.ts";
 import {
   assertFreshBuild,
@@ -46,6 +46,32 @@ export function reply(exchange: Exchange, text: string): void {
   exchange.done();
 }
 
+/** Holds one direction of a page's traffic back, as a busy page or a slow connection would. */
+interface Gate {
+  close(): void;
+  open(): void;
+  /** Resolves at once while open, otherwise when the gate next opens. */
+  pass(): Promise<void>;
+}
+
+function createGate(): Gate {
+  let release = (): void => {};
+  let opened = Promise.resolve();
+  return {
+    close: () => void (opened = new Promise((resolve) => (release = resolve))),
+    open: () => release(),
+    pass: () => opened,
+  };
+}
+
+interface GatedSession {
+  readonly page: Page;
+  /** The page's questions to this package's Host half. */
+  readonly queries: Gate;
+  /** What the Host tells the page, such as that a reply ended. */
+  readonly events: Gate;
+}
+
 interface ComposerContract {
   readonly anchors: number;
   readonly anchorLabel: string;
@@ -84,6 +110,8 @@ interface ClientPlaneHarness {
   ensureSwitch(enabled: boolean): Promise<void>;
   readComposer(page: Page): Promise<ComposerContract>;
   freshSession(): Promise<Page>;
+  /** A new session behind open gates, once its composer has asked the Host. */
+  gatedSession(): Promise<GatedSession>;
   sendPrompt(page: Page, text: string): Promise<void>;
   turnWithSuggestion(page: Page): Promise<void>;
   holdsFor(
@@ -262,12 +290,36 @@ export function createClientPlaneHarness(): ClientPlaneHarness {
     return JSON.parse(String(raw)) as ComposerContract;
   };
 
-  const freshSession = async (): Promise<Page> => {
+  const openSession = async (page: Page): Promise<Page> => {
     workspaces += 1;
     const workspace = live().plane.addWorkspace(`dsh-ps-workspace-${String(workspaces)}`);
-    const page = await newPage();
     await openLiveSession(page, live().plane.pageUrl, workspace);
     return page;
+  };
+
+  const freshSession = async (): Promise<Page> => await openSession(await newPage());
+
+  const gatedSession = async (): Promise<GatedSession> => {
+    const page = await newPage();
+    const queries = createGate();
+    const events = createGate();
+    let answered = false;
+    page.on("requestfinished", (request) => {
+      if (request.url().endsWith(SUGGEST_PATH)) answered = true;
+    });
+    await page.route(`**${SUGGEST_PATH}`, async (route) => {
+      await queries.pass();
+      await route.continue();
+    });
+    await page.routeWebSocket("**/api/remote.mux", (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => void events.pass().then(() => socket.send(message)));
+    });
+    await openSession(page);
+    await expect
+      .poll(() => answered, { timeout: 10_000, message: "the open composer asked the Host" })
+      .toBe(true);
+    return { page, queries, events };
   };
 
   const sendPrompt = async (page: Page, text: string): Promise<void> => {
@@ -312,6 +364,7 @@ export function createClientPlaneHarness(): ClientPlaneHarness {
     ensureSwitch,
     readComposer,
     freshSession,
+    gatedSession,
     sendPrompt,
     turnWithSuggestion,
     holdsFor,
