@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+### Minor Changes
+
+- Measure sustained delivery for live and settled speed, show throughput while a model has no timed rate, and use only sustained-basis records in model speed rankings.
+
 ## 0.2.0
 
 ### Minor Changes
