@@ -8,12 +8,12 @@ Connect a Sub2API Grok group through a separately authenticated xAI entry with d
 
 ### Requirement: Supported Pi baseline
 
-The package SHALL require Pi 1.6.1 or newer and SHALL use Pi 1.7.0 for baseline implementation and acceptance. The installation instructions SHALL state the minimum.
+The package SHALL require Pi 1.6.1 or newer. Its development and acceptance baseline SHALL be the exact version of `@earendil-works/pi-coding-agent` pinned in the package's `devDependencies`. The installation instructions SHALL state the minimum.
 
 #### Scenario: Baseline acceptance
 
 - **WHEN** the extension is verified for release
-- **THEN** host loading and the xAI conversation checks run on Pi 1.7.0
+- **THEN** host loading and the xAI conversation checks run on the pinned Pi version
 - **AND** the packed extension replays a Codex checkpoint across an effort change on the minimum host, Pi 1.6.1
 
 ### Requirement: Explicit xAI entry
