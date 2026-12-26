@@ -46,6 +46,42 @@ describe.concurrent("model averages", () => {
     expect(totals).toMatchObject({ turns: 2, requests: 2 });
   });
 
+  it("records a fallback throughput average until a sustained rate exists", async () => {
+    using root = new TemporaryRoot();
+    {
+      await using host = await mountHost(root);
+      const chat = await host.open("fallback");
+      await chat.ask(async (exchange) => {
+        await sleep(1000);
+        exchange.chunk({ content: words(100) });
+        await sleep(200);
+        exchange.chunk({ content: words(100) });
+        await sleep(200);
+        exchange.chunk({ content: words(100) });
+        finish(exchange, 300);
+      });
+      expect(chat.view().model).toMatchObject({
+        tps: null,
+        throughput: { count: 1 },
+        ttftMs: { count: 1 },
+      });
+      await chat.ask(reply(100, 20, 10));
+      expect(chat.view().model).toMatchObject({
+        tps: { count: 1 },
+        throughput: { count: 1 },
+      });
+    }
+    const request = root.storedTurns("fallback")[0]?.requests[0];
+    expect(request).toMatchObject({
+      burst: false,
+      burstReason: null,
+      rateBasis: "sustained",
+      tps: null,
+      activeTps: null,
+    });
+    expect(request?.throughputTps).toBeGreaterThan(150);
+  });
+
   it("limit an outlier after ten samples", async () => {
     using root = new TemporaryRoot();
     await using host = await mountHost(root);
@@ -94,12 +130,23 @@ describe.concurrent("calibration", () => {
     await using host = await mountHost(root);
     const chat = await host.open("unseen", RESPONSES);
     const thought = { startsAt: 0, lasts: 1000, chunks: 20 };
-    const summary = { after: 100, text: words(60) };
     await chat.ask(reasoned({ ...thought, outputTokens: 300 }));
-    await chat.ask(reasoned({ ...thought, summary, outputTokens: 1500 }));
+    await chat.ask(reasoned({ ...thought, outputTokens: 1500 }));
     const { model } = chat.view();
     expect(model?.tps?.count).toBe(2);
     expect(model?.ratios).toEqual({ output: null, thinking: null });
+  });
+
+  it("trains the output ratio from streamed thinking without a reasoning count", async () => {
+    using root = new TemporaryRoot();
+    await using host = await mountHost(root);
+    const chat = await host.open("streamed-ratio");
+    await chat.ask(async (exchange) => {
+      await stream(exchange, "reasoning_content", 10, 10, 50);
+      await stream(exchange, "content", 10, 10, 50);
+      finish(exchange, 240);
+    });
+    expect(chat.view().model?.ratios).toEqual({ output: 1.2, thinking: null });
   });
 });
 
@@ -158,7 +205,14 @@ describe.concurrent("stored records", () => {
       [true, ["completed", "completed"]],
       [false, ["aborted"]],
     ]);
-    expect(turns[0]?.requests[0]).toMatchObject({ thinking: "none", thinkingTps: null });
+    expect(turns[0]?.requests[0]).toMatchObject({
+      thinking: "none",
+      thinkingTps: null,
+      burst: false,
+      burstReason: null,
+      rateBasis: "sustained",
+    });
+    expect(turns[0]?.requests[0]?.generationMs).toBeGreaterThan(0);
   });
 
   it("skip turns without a measured request", async () => {

@@ -191,7 +191,7 @@ function fold(state: State, event: SessionEvent): State {
 /** Folds a session's log into per-model averages, calibration, totals and the last turn's record. */
 export const betterTpsProjection = {
   key: PROJECTION_KEY,
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema,
   init: (): State => ({
     view: { model: null, turn: null, completed: null, totals: null },

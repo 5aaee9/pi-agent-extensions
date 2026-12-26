@@ -16,15 +16,22 @@ function request(provider: string, model: string, figures: Partial<RequestRecord
     model,
     startedAt: Date.now(),
     outcome: "completed",
-    burst: null,
+    burst: false,
+    burstReason: null,
+    rateBasis: "sustained",
     ttftMs: 500,
     ttftTextMs: 500,
     elapsedMs: 3000,
     thinkingMs: 0,
     outputMs: 2500,
+    generationMs: 2500,
+    generatedTokens: 250,
     tps: null,
+    activeTps: null,
     outputTps: figures.tps ?? null,
     thinkingTps: null,
+    endToEndTps: null,
+    stallRatio: null,
     throughputTps: null,
     thinking: "none",
     estimated: false,
@@ -41,11 +48,46 @@ function request(provider: string, model: string, figures: Partial<RequestRecord
   };
 }
 
+/** An entry in the shape written before the sustained basis. */
+function legacyRequest(
+  provider: string,
+  model: string,
+  figures: { readonly burst: string | null; readonly tps: number | null; readonly ttftMs: number },
+): Record<string, unknown> {
+  return {
+    provider,
+    model,
+    startedAt: Date.now(),
+    outcome: "completed",
+    burst: figures.burst,
+    ttftMs: figures.ttftMs,
+    ttftTextMs: figures.ttftMs,
+    elapsedMs: 3000,
+    thinkingMs: 0,
+    outputMs: 2500,
+    tps: figures.tps,
+    outputTps: figures.tps,
+    thinkingTps: null,
+    throughputTps: null,
+    thinking: "none",
+    estimated: false,
+    inputTokens: 1000,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 250,
+    visibleTokens: 250,
+    thinkingTokens: 0,
+    fragments: 50,
+    stalls: 0,
+    stallMs: 0,
+  };
+}
+
 const times = <T>(count: number, make: (index: number) => T): T[] =>
   Array.from({ length: count }, (_, index) => make(index));
 
 /** Writes the documents earlier sessions would have left, in the plugin's stored format. */
-function storeSessions(home: string, sessions: Readonly<Record<string, RequestRecord[]>>): void {
+function storeSessions(home: string, sessions: Readonly<Record<string, readonly unknown[]>>): void {
   const directory = join(home, "storages", "better_tps", "sessions");
   mkdirSync(directory, { recursive: true });
   for (const [id, requests] of Object.entries(sessions)) {
@@ -69,9 +111,17 @@ const plane = useClientPlane((home) => {
       ...times(30, () => request("local", "local-model", { tps: 1, outcome: "aborted" })),
     ],
     relay: times(12, () => request("relay", "local-model", { tps: 60, ttftMs: 200 })),
-    bursty: times(12, () => request("local", "bursty", { burst: "few-batches", ttftMs: 900 })),
+    bursty: times(12, () =>
+      request("local", "bursty", { burst: true, burstReason: "few-batches", ttftMs: 900 }),
+    ),
     rare: times(3, () => request("local", "rare", { tps: 300 })),
     old: times(15, () => request("local", "old", { tps: 200, startedAt: now - 60 * DAY })),
+    legacy: times(5, () =>
+      legacyRequest("local", "legacy", { burst: null, tps: 300, ttftMs: 500 }),
+    ),
+    legacyCluster: times(2, () =>
+      legacyRequest("local", "legacyCluster", { burst: "cluster", tps: null, ttftMs: 500 }),
+    ),
   });
 });
 
@@ -106,7 +156,9 @@ describe("model speed page", () => {
     ]);
     expect(await listed(section, "ul")).toEqual([
       "bursty local Replies arrive in one piece, so speed cannot be measured",
+      "legacy local 0 of the 10 requests needed",
       "rare local 3 of the 10 requests needed",
+      "legacyCluster local Replies arrive in one piece, so speed cannot be measured",
     ]);
 
     await section.getByRole("button", { name: "First token" }).click();
@@ -114,6 +166,11 @@ describe("model speed page", () => {
       "local-model relay 0.2s Output speed 60.0 tok/s 12 requests Details",
       "local-model local 0.5s Output speed 100.0 tok/s 40 requests Details",
       "bursty local 0.9s 12 requests Details",
+    ]);
+    expect(await listed(section, "ul")).toEqual([
+      "legacy local 5 of the 10 requests needed",
+      "rare local 3 of the 10 requests needed",
+      "legacyCluster local 2 of the 10 requests needed",
     ]);
 
     await section.getByRole("button", { name: "Output speed" }).click();

@@ -34,7 +34,7 @@ describe.concurrent("time to first token", () => {
 });
 
 describe.concurrent("settled speed", () => {
-  it("leaves the buffered opening and stalls out", async () => {
+  it("excludes the opening batch while stalls stay in sustained speed", async () => {
     const request = await measured(async (exchange) => {
       exchange.chunk({ content: words(200) });
       await sleep(100);
@@ -43,19 +43,45 @@ describe.concurrent("settled speed", () => {
       await stream(exchange, "content", 25, 10, 100);
       finish(exchange, 700);
     });
-    expectPaced(request.tps);
+    // 500 timed tokens over about 6.4 s including the 1.5 s stall.
+    expect(request.tps).toBeGreaterThan(65);
+    expect(request.tps).toBeLessThan(90);
+    // The adaptive recovery filter leaves out the opening and the stall.
+    expect(request.activeTps).toBeGreaterThan(80);
+    expect(request.activeTps).toBeLessThan(120);
     expect(request.stalls).toBe(1);
     expect(request.stallMs).toBeGreaterThan(1400);
+    expect(request.stallRatio).toBeGreaterThan(0.15);
   });
 
-  it("divides all output by thinking plus output time when the model thought", async () => {
+  it("uses visible delivery when hidden reasoning has no reported count", async () => {
     const request = await measured(
       reasoned({ startsAt: 100, lasts: 2000, chunks: 20, outputTokens: 1200 }),
       RESPONSES,
     );
-    // 1,200 tokens in about 3.9 s; the 200 visible ones alone would give 100.
-    expect(request.tps).toBeGreaterThan(250);
-    expect(request.tps).toBeLessThan(340);
+    // The hidden block has no exposed count, so only the 200 visible tokens can be timed.
+    expect(request.tps).toBeGreaterThan(80);
+    expect(request.tps).toBeLessThan(120);
+    expect(request.thinking).toBe("hidden");
+    expect(request.visibleTokens).toBe(1200);
+  });
+
+  it("uses inclusive time when leading streamed thinking meets evidence", async () => {
+    const request = await measured(
+      reasoned({
+        startsAt: 0,
+        summary: { after: 1200, text: words(100) },
+        lasts: 1250,
+        chunks: 10,
+        outputTokens: 610,
+      }),
+      RESPONSES,
+    );
+    expect(request.thinking).toBe("streamed");
+    // 610 reported tokens over roughly two seconds of thinking and output.
+    expect(request.tps).toBeGreaterThan(200);
+    expect(request.tps).toBeLessThan(450);
+    expect(request.generationMs).toBeGreaterThan(1500);
   });
 
   it("falls back to the estimate without usage", async () => {
@@ -67,22 +93,60 @@ describe.concurrent("settled speed", () => {
     expectPaced(request.tps);
   });
 
-  it("does not rate a reply under a second", async () => {
+  it("rates a short reply once it has enough timing evidence", async () => {
     const request = await measured(reply(0, 8, 5, 50));
-    expect(request).toMatchObject({ tps: null, throughputTps: null, burst: null });
+    expect(request).toMatchObject({ burst: false, burstReason: null });
+    expect(request.tps).toBeGreaterThan(80);
+    expect(request.tps).toBeLessThan(120);
+    expect(request.generationMs).toBeGreaterThan(200);
+    expect(request.generationMs).toBeLessThan(700);
+  });
+
+  it("rates a fast stream well under one second", async () => {
+    const request = await measured(reply(0, 10, 10, 10));
+    expect(request).toMatchObject({ burst: false, burstReason: null });
+    expect(request.tps).toBeGreaterThan(300);
+    expect(request.generationMs).toBeLessThan(900);
+  });
+
+  it("records throughput fallback for an unrated non-burst reply", async () => {
+    const request = await measured(async (exchange) => {
+      await sleep(1000);
+      exchange.chunk({ content: words(100) });
+      await sleep(200);
+      exchange.chunk({ content: words(100) });
+      await sleep(200);
+      exchange.chunk({ content: words(100) });
+      finish(exchange, 300);
+    });
+    expect(request).toMatchObject({
+      burst: false,
+      burstReason: null,
+      tps: null,
+      activeTps: null,
+      rateBasis: "sustained",
+    });
+    expect(request.throughputTps).toBeGreaterThan(150);
+    expect(request.throughputTps).toBeLessThan(260);
+    expect(request.endToEndTps).toBeCloseTo(request.throughputTps ?? 0, 0);
   });
 });
 
 describe.concurrent("burst delivery", () => {
   it("reports throughput for a reply in one piece", async () => {
     const request = await measured(reply(1000, 3, 300, 0));
-    expect(request).toMatchObject({ burst: "few-batches", tps: null, outputTps: null });
+    expect(request).toMatchObject({
+      burst: true,
+      burstReason: "few-batches",
+      tps: null,
+      outputTps: null,
+    });
     // 900 tokens in a little over a second.
     expect(request.throughputTps).toBeGreaterThan(450);
     expect(request.throughputTps).toBeLessThanOrEqual(900);
   });
 
-  it("finds a flush in the middle of a slow stream", async () => {
+  it("does not mark a mid-stream flush as a burst", async () => {
     const request = await measured(async (exchange) => {
       await stream(exchange, "content", 20, 2, 100);
       exchange.chunk({ content: words(400) });
@@ -90,17 +154,37 @@ describe.concurrent("burst delivery", () => {
       await stream(exchange, "content", 10, 2, 100);
       finish(exchange, 460);
     });
-    expect(request.burst).toBe("cluster");
+    expect(request).toMatchObject({ burst: false, burstReason: null });
+    // 458 timed tokens over about 3 s including the flush.
+    expect(request.tps).toBeGreaterThan(110);
+    expect(request.tps).toBeLessThan(190);
+  });
+
+  it("marks an implausibly fast burst as a rate", async () => {
+    const request = await measured(async (exchange) => {
+      for (let index = 0; index < 6; index += 1) {
+        exchange.chunk({ content: words(300) });
+        if (index < 5) await sleep(5);
+      }
+      finish(exchange, 1800);
+    });
+    expect(request).toMatchObject({ burst: true, burstReason: "rate", tps: null });
+    expect(request.throughputTps).not.toBeNull();
   });
 
   it("accepts a fast genuine stream", async () => {
     const request = await measured(reply(0, 200, 5, 10));
-    expect(request.burst).toBeNull();
+    expect(request.burst).toBe(false);
     expect(request.tps).toBeGreaterThan(400);
   });
 
   it("does not take a short reply for a burst", async () => {
-    expect(await measured(reply(0, 3, 4, 30))).toMatchObject({ burst: null, tps: null });
+    expect(await measured(reply(0, 3, 4, 30))).toMatchObject({
+      burst: false,
+      burstReason: null,
+      tps: null,
+      throughputTps: null,
+    });
   });
 });
 

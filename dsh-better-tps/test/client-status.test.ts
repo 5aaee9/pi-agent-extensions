@@ -125,6 +125,26 @@ describe("status line", () => {
     expect(throughput).toBeLessThanOrEqual(200);
   }, 120_000);
 
+  it("shows throughput for an unrated reply that is not a burst", async () => {
+    const page = await plane().openSession(async (exchange) => {
+      await sleep(1000);
+      exchange.chunk({ content: "word ".repeat(100) });
+      await sleep(200);
+      exchange.chunk({ content: "word ".repeat(100) });
+      await sleep(200);
+      exchange.chunk({ content: "word ".repeat(100) });
+      finish(exchange, 300);
+    });
+    await send(page, "Sparse");
+    const line = await until(page, /^completed\|speed=avg burst .*\|ttft=TTFT avg \d\.\ds/);
+    const throughput = Number(/burst (\d+\.\d)/.exec(line)?.[1]);
+    expect(throughput).toBeGreaterThan(150);
+    expect(throughput).toBeLessThan(260);
+    await page.locator(`${CONTROL} button`).click();
+    const dialog = page.getByRole("dialog", { name: "Speed and latency" });
+    expect(await dialog.innerText()).toContain("Throughput");
+  }, 120_000);
+
   it("resumes after a reload and marks a stopped turn", async () => {
     const page = await plane().openSession(async (exchange) => {
       await Promise.race([stream(exchange, "content", 600, 5, 100), exchange.closed]);

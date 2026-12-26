@@ -86,22 +86,27 @@ function compareModels(
   return [...models.values()].flatMap((requests) => {
     const [first] = requests;
     if (first === undefined) return [];
+    const sustained = requests.filter(({ rateBasis }) => rateBasis === "sustained");
     const days = groupBy(requests, ({ startedAt }) => dayFormat.format(startedAt));
     return {
       provider: first.provider,
       model: first.model,
       requests: requests.length,
-      bursts: requests.filter(({ burst }) => burst !== null).length,
+      bursts: requests.filter(({ burst }) => burst).length,
       stalls: requests.reduce((total, { stalls }) => total + stalls, 0),
       lastUsedAt: requests.reduce((latest, { startedAt }) => Math.max(latest, startedAt), 0),
-      tps: spreadOf(requests, "tps"),
+      tps: spreadOf(sustained, "tps"),
       ttftMs: spreadOf(requests, "ttftMs"),
-      outputTps: spreadOf(requests, "outputTps")?.median ?? null,
-      thinkingTps: spreadOf(requests, "thinkingTps")?.median ?? null,
+      outputTps: spreadOf(sustained, "outputTps")?.median ?? null,
+      thinkingTps: spreadOf(sustained, "thinkingTps")?.median ?? null,
       days: [...days]
         .map(([day, ofDay]) => ({
           day,
-          tps: spreadOf(ofDay, "tps")?.median ?? null,
+          tps:
+            spreadOf(
+              ofDay.filter(({ rateBasis }) => rateBasis === "sustained"),
+              "tps",
+            )?.median ?? null,
           ttftMs: spreadOf(ofDay, "ttftMs")?.median ?? null,
         }))
         .toSorted((a, b) => a.day.localeCompare(b.day)),

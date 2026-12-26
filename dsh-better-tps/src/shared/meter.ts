@@ -2,32 +2,12 @@ import type { StreamChunk, TokenUsage } from "@deepseek-ai/dsh-llm";
 
 import type { Ratios } from "./average.ts";
 import { NO_RATIOS } from "./average.ts";
+import { FALLBACK_MIN_TOKENS, PHASE_MIN_MS, SustainedDelivery } from "./delivery.ts";
 import { TokenEstimator } from "./estimate.ts";
-import type { BurstReason, RequestRecord } from "./telemetry.ts";
-
-/** A gap this long is a stall, not generation. */
-const STALL_MS = 500;
-/** Text buffered before a phase starts or a stall ends arrives within this time. */
-const BACKLOG_MS = 300;
-const WINDOW_MS = 5000;
-const MIN_LIVE_MS = 1500;
-const MIN_SETTLED_MS = 1000;
-
-/** DSH timestamps are whole milliseconds, so one network read can span two of them. */
-const BATCH_GAP_MS = 1;
-const MIN_BATCHES = 5;
-const MIN_BURST_TOKENS = 50;
-const CLUSTER_MS = 100;
-const MAX_TPS = 10_000;
+import type { RequestRecord } from "./telemetry.ts";
 
 const MIN_SAMPLE_TOKENS = 50;
-const MAX_UNITEMISED_RATIO = 2;
-
-/** Counted output time and the estimated tokens that arrived in it. */
-interface Interval {
-  ms: number;
-  tokens: number;
-}
+const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 /** Live figures of a request in flight. */
 export interface LiveFigures {
@@ -46,10 +26,10 @@ export interface Settled {
   readonly sample: Ratios;
 }
 
-type Counts = Pick<
-  RequestRecord,
-  "inputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "thinkingTokens"
-> & { readonly outputTokens: number | null };
+type Counts = Pick<RequestRecord, "inputTokens" | "cacheReadTokens" | "cacheWriteTokens"> & {
+  readonly outputTokens: number | null;
+  readonly reasoningTokens: number | null;
+};
 
 function countOf(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
@@ -59,15 +39,13 @@ function countOf(value: unknown): number | null {
 function readUsage(usage: TokenUsage | undefined): Counts {
   const raw: Partial<Record<keyof TokenUsage, unknown>> =
     typeof usage === "object" && usage !== null ? usage : {};
-  const outputTokens = countOf(raw.outputTokens) || null;
-  const reasoning = countOf(raw.reasoningTokens);
+  const output = countOf(raw.outputTokens);
   return {
     inputTokens: countOf(raw.inputTokens),
     cacheReadTokens: countOf(raw.cacheReadTokens),
     cacheWriteTokens: countOf(raw.cacheWriteTokens),
-    outputTokens,
-    thinkingTokens:
-      reasoning === null || outputTokens === null ? null : Math.min(reasoning, outputTokens),
+    outputTokens: output !== null && output > 0 ? output : null,
+    reasoningTokens: countOf(raw.reasoningTokens),
   };
 }
 
@@ -85,36 +63,20 @@ export class RequestMeter {
 
   #firstTokenAt: number | null = null;
   #firstTextAt: number | null = null;
+  #firstOutputAt: number | null = null;
   #block: number | null = null;
+  #phase = 0;
 
   readonly #thinkingText = new TokenEstimator();
   #thinkingMs = 0;
   #thinkingSeen = false;
   #thinkingStreamed = false;
+  #hadHidden = false;
   #openThinking: { at: number; block: number; streamed: boolean } | null = null;
 
   readonly #outputText = new TokenEstimator();
-  #outputMs = 0;
-  #arrived = 0;
-  #lastOutputAt: number | null = null;
-  #backlogUntil = 0;
-  /** Counted share of the gap before the latest output, reused by fragments of the same instant. */
-  #share = 0;
-  #counted: Interval = { ms: 0, tokens: 0 };
-  #window: Interval[] = [];
-  #windowMs = 0;
-
+  readonly #delivery = new SustainedDelivery();
   #fragments = 0;
-  #stalls = 0;
-  #stallMs = 0;
-
-  #firstOutputAt: number | null = null;
-  #latestOutputAt = 0;
-  #openingUntil = 0;
-  #batches = 0;
-  #cluster: { at: number; tokens: number }[] = [];
-  #clusterTokens = 0;
-  #largestCluster = 0;
 
   constructor(startedAt: number) {
     this.startedAt = startedAt;
@@ -133,6 +95,7 @@ export class RequestMeter {
     switch (chunk.type) {
       case "block-start":
         if (chunk.blockType === "reasoning") this.#startThinking(now, chunk.index);
+        else this.#endThinking(now);
         return;
       case "block-end":
         if (this.#openThinking?.block === chunk.index) this.#endThinking(now);
@@ -154,13 +117,16 @@ export class RequestMeter {
     this.#endThinking(now);
     this.#openThinking = { at: now, block, streamed: false };
     this.#thinkingSeen = true;
-    this.#lastOutputAt = null;
+    this.#phase += 1;
   }
 
   #endThinking(now: number): void {
-    if (this.#openThinking === null) return;
-    this.#thinkingMs += now - this.#openThinking.at;
+    const open = this.#openThinking;
+    if (open === null) return;
+    this.#thinkingMs += now - open.at;
+    if (!open.streamed) this.#hadHidden = true;
     this.#openThinking = null;
+    this.#phase += 1;
   }
 
   #enterBlock(block: number): void {
@@ -174,12 +140,13 @@ export class RequestMeter {
     this.#fragments += 1;
     this.#enterBlock(block);
     this.#startThinking(now, block);
-    if (this.#openThinking !== null) {
-      this.#firstTokenAt ??= this.#openThinking.at;
-      this.#openThinking.streamed = true;
-    }
+    const open = this.#openThinking;
+    if (open === null) return;
+    this.#firstTokenAt ??= open.at;
+    open.streamed = true;
     this.#thinkingStreamed = true;
-    this.#thinkingText.add(text);
+    const arrived = this.#thinkingText.add(text);
+    this.#delivery.add(now, arrived, this.#phase, true, this.#firstTokenAt);
   }
 
   #addOutput(now: number, block: number, text: string): void {
@@ -188,62 +155,13 @@ export class RequestMeter {
     this.#enterBlock(block);
     this.#firstTokenAt ??= now;
     this.#firstTextAt ??= now;
-    const tokens = this.#outputText.add(text);
-    this.#arrived += tokens;
-
-    const last = this.#lastOutputAt;
-    const gap = last === null ? 0 : now - last;
-    if (last === null) {
-      this.#backlogUntil = this.#openingUntil = now + BACKLOG_MS;
-      this.#share = 0;
-      this.#window = [];
-      this.#windowMs = 0;
-    } else if (gap >= STALL_MS) {
-      this.#stalls += 1;
-      this.#stallMs += gap;
-      this.#backlogUntil = now + BACKLOG_MS;
-      this.#share = 0;
-    } else if (gap > 0) {
-      this.#outputMs += gap;
-      const counted = Math.max(0, now - Math.max(last, this.#backlogUntil));
-      this.#share = counted / gap;
-      if (counted > 0) {
-        this.#counted.ms += counted;
-        this.#window.push({ ms: counted, tokens: 0 });
-        this.#windowMs += counted;
-      }
-    }
-    this.#lastOutputAt = now;
-    this.#count(tokens * this.#share);
-    this.#trackBurst(now, tokens);
-  }
-
-  #count(tokens: number): void {
-    this.#counted.tokens += tokens;
-    const latest = this.#window.at(-1);
-    if (tokens > 0 && latest !== undefined) latest.tokens += tokens;
-    for (let first = this.#window[0]; first !== undefined; first = this.#window[0]) {
-      if (this.#windowMs - first.ms < WINDOW_MS) break;
-      this.#windowMs -= first.ms;
-      this.#window.shift();
-    }
-  }
-
-  #trackBurst(now: number, tokens: number): void {
-    if (this.#firstOutputAt === null || now - this.#latestOutputAt > BATCH_GAP_MS) {
-      this.#batches += 1;
-    }
     this.#firstOutputAt ??= now;
-    this.#latestOutputAt = now;
-    if (now < this.#openingUntil) return;
-    this.#cluster.push({ at: now, tokens });
-    this.#clusterTokens += tokens;
-    for (let first = this.#cluster[0]; first !== undefined; first = this.#cluster[0]) {
-      if (now - first.at <= CLUSTER_MS) break;
-      this.#clusterTokens -= first.tokens;
-      this.#cluster.shift();
-    }
-    this.#largestCluster = Math.max(this.#largestCluster, this.#clusterTokens);
+    const arrived = this.#outputText.add(text);
+    this.#delivery.add(now, arrived, this.#phase, false, this.#firstTokenAt);
+  }
+
+  #thinkingKind(): RequestRecord["thinking"] {
+    return this.#thinkingStreamed ? "streamed" : this.#thinkingSeen ? "hidden" : "none";
   }
 
   /**
@@ -258,10 +176,12 @@ export class RequestMeter {
       ? this.#thinkingText.total * (ratios.thinking ?? 1)
       : null;
     let tps: number | null = null;
-    if (open !== null) {
-      if (open.streamed) tps = rate(thinkingTokens ?? 0, thinkingMs, MIN_LIVE_MS);
-    } else if (this.#lastOutputAt !== null) {
-      tps = this.#windowRate(ratios.output ?? 1);
+    if (!(open !== null && !open.streamed)) {
+      const inclusive = this.#delivery.inclusive;
+      const outFactor = ratios.output ?? 1;
+      const factor = this.#thinkingKind() === "none" || inclusive ? outFactor : 1;
+      const leadingOpen = this.#phase === 1 && this.#firstOutputAt === null;
+      tps = this.#delivery.live(time, factor, ratios.thinking ?? 1, leadingOpen);
     }
     return {
       tps,
@@ -273,18 +193,6 @@ export class RequestMeter {
     };
   }
 
-  #windowRate(ratio: number): number | null {
-    let ms = 0;
-    let tokens = 0;
-    for (const interval of this.#window.toReversed()) {
-      const used = Math.min(interval.ms, WINDOW_MS - ms);
-      ms += used;
-      tokens += interval.tokens * (used / interval.ms);
-      if (ms >= WINDOW_MS) break;
-    }
-    return rate(tokens * ratio, ms, MIN_LIVE_MS);
-  }
-
   /** Close the request at its last chunk and rate it. */
   settle(
     usage: TokenUsage | undefined,
@@ -293,89 +201,114 @@ export class RequestMeter {
   ): Settled {
     this.#endThinking(this.#now);
     const reported = readUsage(usage);
-    const estimatedOutput = this.#outputText.total;
-    const estimatedThinking = this.#thinkingText.total;
-    const visibleEstimate = estimatedOutput * (ratios.output ?? 1);
-    const thinkingEstimate = estimatedThinking * (ratios.thinking ?? 1);
-
-    const outputTokens = reported.outputTokens ?? visibleEstimate + thinkingEstimate;
-    const thinkingTokens =
-      reported.thinkingTokens ||
-      (this.#thinkingStreamed ? Math.min(thinkingEstimate, outputTokens) : null);
-    const visibleTokens = outputTokens - (thinkingTokens ?? 0);
-
-    const generated = this.#thinkingSeen
-      ? rate(outputTokens, this.#thinkingMs + this.#outputMs, MIN_SETTLED_MS)
-      : rate(
-          this.#arrived > 0 ? (visibleTokens * this.#counted.tokens) / this.#arrived : 0,
-          this.#counted.ms,
-          MIN_SETTLED_MS,
-        );
-    const burst = this.#burst(visibleEstimate, generated);
-    const elapsedMs = this.#now - this.startedAt;
+    const rawOutput = this.#outputText.total;
+    const rawThinking = this.#thinkingText.total;
+    const outputRatio = ratios.output ?? 1;
+    const thinkingRatio = ratios.thinking ?? 1;
+    const estimatedOutput = rawOutput * outputRatio;
+    const estimatedThinking = rawThinking * thinkingRatio;
+    const reportedOutput = reported.outputTokens;
+    const outputTokens = reportedOutput ?? Math.round(estimatedOutput + estimatedThinking);
+    const reasoning =
+      reported.reasoningTokens === null ? null : Math.min(reported.reasoningTokens, outputTokens);
+    const breakdown = reasoning !== null && reasoning > 0 ? reasoning : undefined;
+    const thinking = this.#thinkingKind();
+    const phaseObserved = thinking !== "none";
+    let thinkingTokens: number | null = breakdown ?? null;
+    if (thinkingTokens === null && thinking === "streamed") {
+      thinkingTokens = Math.min(Math.round(estimatedThinking), outputTokens);
+    }
+    const visibleOutput = Math.max(0, outputTokens - (thinkingTokens ?? 0));
+    const visibleBasis =
+      breakdown !== undefined
+        ? outputTokens - breakdown
+        : phaseObserved
+          ? rawOutput
+          : (reportedOutput ?? estimatedOutput);
+    const estimateFactor = reportedOutput === null ? outputRatio : 1;
+    const delivery = this.#delivery.settle(
+      outputTokens,
+      visibleBasis,
+      breakdown,
+      estimateFactor,
+      outcome === "completed",
+    );
+    const elapsedMs = Math.max(0, this.#now - this.startedAt);
+    const outputTps =
+      delivery.burstReason === null
+        ? rate(visibleOutput, this.#delivery.outputMs, PHASE_MIN_MS)
+        : null;
+    const thinkingTps =
+      delivery.burstReason === null && phaseObserved
+        ? rate(thinkingTokens ?? 0, this.#thinkingMs, PHASE_MIN_MS)
+        : null;
+    const endToEnd = elapsedMs > 0 && outputTokens > 0 ? (outputTokens * 1000) / elapsedMs : 0;
+    const fallback =
+      outcome === "completed" &&
+      delivery.tps === null &&
+      (delivery.burstReason !== null || visibleBasis >= FALLBACK_MIN_TOKENS);
 
     const record = {
       startedAt: this.startedAt,
       outcome,
-      burst,
+      burst: delivery.burstReason !== null,
+      burstReason: delivery.burstReason,
+      rateBasis: "sustained",
       ttftMs: this.#firstTokenAt === null ? null : this.#firstTokenAt - this.startedAt,
       ttftTextMs: this.#firstTextAt === null ? null : this.#firstTextAt - this.startedAt,
       elapsedMs,
-      thinkingMs: this.#thinkingMs,
-      outputMs: this.#outputMs,
-      tps: burst === null ? generated : null,
-      outputTps: burst === null ? rate(visibleTokens, this.#outputMs, MIN_SETTLED_MS) : null,
-      thinkingTps: rate(thinkingTokens ?? 0, this.#thinkingMs, MIN_SETTLED_MS),
-      throughputTps: burst === null ? null : rate(outputTokens, elapsedMs, 0),
-      thinking: this.#thinkingStreamed ? "streamed" : this.#thinkingSeen ? "hidden" : "none",
-      estimated: reported.outputTokens === null,
+      thinkingMs: Math.floor(this.#thinkingMs),
+      outputMs: Math.floor(this.#delivery.outputMs),
+      generationMs: delivery.generationMs,
+      generatedTokens: delivery.generatedTokens,
+      tps: delivery.tps,
+      activeTps: delivery.activeTps,
+      outputTps: outputTps === null ? null : round2(outputTps),
+      thinkingTps: thinkingTps === null ? null : round2(thinkingTps),
+      endToEndTps: endToEnd > 0 ? endToEnd : null,
+      stallRatio:
+        delivery.generationMs > 0
+          ? Math.min(1, this.#delivery.stallMs / delivery.generationMs)
+          : null,
+      throughputTps: fallback && endToEnd > 0 ? round2(endToEnd) : null,
+      thinking,
+      estimated: reportedOutput === null,
       inputTokens: reported.inputTokens,
       cacheReadTokens: reported.cacheReadTokens,
       cacheWriteTokens: reported.cacheWriteTokens,
       outputTokens,
-      visibleTokens,
+      visibleTokens: visibleOutput,
       thinkingTokens,
       fragments: this.#fragments,
-      stalls: this.#stalls,
-      stallMs: this.#stallMs,
+      stalls: this.#delivery.stallCount,
+      stallMs: Math.round(this.#delivery.stallMs),
     } as const;
-    return {
-      record,
-      sample:
-        outcome === "completed" && burst === null
-          ? this.#sample(reported, estimatedOutput, estimatedThinking)
-          : NO_RATIOS,
-    };
+
+    const sample =
+      outcome === "completed" &&
+      delivery.burstReason === null &&
+      reportedOutput !== null &&
+      !(this.#hadHidden && breakdown === undefined)
+        ? this.#calibrationSample(reportedOutput, rawOutput, rawThinking, breakdown)
+        : NO_RATIOS;
+    return { record, sample };
   }
 
-  #burst(visibleTokens: number, tps: number | null): BurstReason | null {
-    if (visibleTokens >= MIN_BURST_TOKENS) {
-      if (this.#batches < MIN_BATCHES) return "few-batches";
-      const span = this.#latestOutputAt - (this.#firstOutputAt ?? this.#latestOutputAt);
-      if (span > 1000 && this.#largestCluster >= this.#arrived / 2) return "cluster";
-    }
-    return tps !== null && tps > MAX_TPS ? "rate" : null;
-  }
-
-  /** How many provider tokens one estimated token stood for, where the usage can tell. */
-  #sample(reported: Counts, output: number, thinking: number): Ratios {
-    if (reported.outputTokens === null) return NO_RATIOS;
+  /** Provider tokens per estimated token, where the reported usage can tell. */
+  #calibrationSample(
+    reportedOutput: number,
+    rawOutput: number,
+    rawThinking: number,
+    breakdown: number | undefined,
+  ): Ratios {
     const sampleOf = (tokens: number, estimate: number): number | null =>
-      estimate > MIN_SAMPLE_TOKENS ? tokens / estimate : null;
-    if (reported.thinkingTokens !== null) {
-      return {
-        output: sampleOf(reported.outputTokens - reported.thinkingTokens, output),
-        thinking: sampleOf(reported.thinkingTokens, thinking),
-      };
+      tokens > 0 && estimate > MIN_SAMPLE_TOKENS ? tokens / estimate : null;
+    if (breakdown !== undefined) {
+      const output = sampleOf(reportedOutput - breakdown, rawOutput);
+      const thinking = this.#thinkingStreamed ? sampleOf(breakdown, rawThinking) : null;
+      return output === null && thinking === null ? NO_RATIOS : { output, thinking };
     }
-    // Without a reasoning count, tokens that were never streamed would pass as
-    // estimation error and inflate every later live figure.
-    if (this.#thinkingSeen && !this.#thinkingStreamed) return NO_RATIOS;
-    const ratio = sampleOf(reported.outputTokens, output + thinking);
-    if (ratio === null || ratio > MAX_UNITEMISED_RATIO) return NO_RATIOS;
-    return {
-      output: output > MIN_SAMPLE_TOKENS ? ratio : null,
-      thinking: thinking > MIN_SAMPLE_TOKENS ? ratio : null,
-    };
+    const output = sampleOf(reportedOutput, rawOutput + rawThinking);
+    return output === null ? NO_RATIOS : { output, thinking: null };
   }
 }
