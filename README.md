@@ -4,7 +4,7 @@ A collection of extensions for the [pi coding agent](https://github.com/earendil
 
 ## Packages
 
-All nine Pi packages are verified against Pi 1.11.0.
+All nine Pi packages are verified against Pi 1.12.0.
 
 | Package                                                                                     | Description                                                                                                                                                                                |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

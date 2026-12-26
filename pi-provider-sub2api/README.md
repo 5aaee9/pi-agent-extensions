@@ -539,7 +539,7 @@ Use HTTPS for remote relays. Plain HTTP is accepted for trusted local developmen
 
 ## Development
 
-Verified against Pi 1.11.0.
+Verified against Pi 1.12.0.
 
 From the repository root:
 
