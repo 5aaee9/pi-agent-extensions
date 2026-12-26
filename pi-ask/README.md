@@ -14,7 +14,7 @@ For a repository checkout, after `npm install`:
 pi -e ./pi-ask/index.ts
 ```
 
-Tested against Pi 1.11.0. Releases use tags `@indexyz/pi-ask@<version>`.
+Tested against Pi 1.12.0. Releases use tags `@indexyz/pi-ask@<version>`.
 
 ## Usage
 

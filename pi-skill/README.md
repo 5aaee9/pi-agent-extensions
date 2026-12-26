@@ -68,7 +68,7 @@ The counts are in `~/.pi/agent/pi-skill-usage.json` (under `PI_CODING_AGENT_DIR`
 
 ## Development
 
-Verified against Pi 1.11.0.
+Verified against Pi 1.12.0.
 
 ```bash
 npm install
