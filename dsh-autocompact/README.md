@@ -19,9 +19,9 @@ dsh plugin --profile web add ./dsh-autocompact
 Build output is Git-ignored. Local `link:` installs read that output directly;
 `npm pack` builds it automatically before creating a published package.
 
-This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.4`.
-The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
-`@indexyz/dsh-autocompact@0.2.2`.
+This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.1`.
+The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.3.x, install
+`@indexyz/dsh-autocompact@0.4.0`.
 
 ```text
 /autocompact 300k    # 300,000 tokens, current session/model only
@@ -71,10 +71,10 @@ what makes a saved edit reach the running plugin without a restart. `retainToken
 stays ordinary configuration and is edited in YAML only.
 
 The client half reaches that namespace as its own Cordis service
-(`remote.settings`, declared in `inject`) rather than as a property of the
+(`remote:settings`, declared in `inject`) rather than as a property of the
 `remote` service: Cordis resolves a nested service only for a context that
 declares it, and reading it otherwise throws. The model catalog is read
-opportunistically from `remote.models`, so a deployment without it still gets
+opportunistically from `remote:models`, so a deployment without it still gets
 the manual route field. The section also carries its own error boundary, so a
 crash shows its message and stack in place instead of leaving an empty page.
 
@@ -268,7 +268,7 @@ workspace formatter and linter skip it).
 | ------------------------------------- | ------------------------------------------------------------------------ |
 | `index.tsx`                           | `inject` + `apply`: the registration the loader materializes             |
 | `contracts.ts`                        | the Host, locale, slot, and Remote-namespace shapes this half depends on |
-| `services.ts`                         | access to those services (`remote.settings`, `remote.models`)            |
+| `services.ts`                         | access to those services (`remote:settings`, `remote:models`)            |
 | `state.ts`                            | the page's state shapes and the pure derivations over them               |
 | `limits.ts`                           | the `300k` threshold grammar and count formatting                        |
 | `dictionary.ts`, `styles.ts`          | this half's localized strings and section styles                         |

@@ -11,8 +11,8 @@ export const inject = [
   "connection",
   "locale",
   "slots",
-  "remote.settings",
-  "remote.models",
+  "remote:settings",
+  "remote:models",
 ] as const;
 
 /**

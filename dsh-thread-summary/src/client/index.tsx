@@ -14,8 +14,8 @@ export const inject = [
   "connection",
   "slots",
   "locale",
-  "remote.settings",
-  "remote.models",
+  "remote:settings",
+  "remote:models",
 ] as const;
 const NS = "thread-summary";
 const DICT = {
@@ -123,7 +123,7 @@ let pluginCtx: ClientContext | undefined;
 
 function settingsFace(): SettingsFace | undefined {
   try {
-    const face = pluginCtx?.get<SettingsFace>("remote.settings");
+    const face = pluginCtx?.get<SettingsFace>("remote:settings");
     return typeof face?.describe === "function" && typeof face.update === "function"
       ? face
       : undefined;
@@ -134,7 +134,7 @@ function settingsFace(): SettingsFace | undefined {
 
 function modelsFace(): ModelsFace | undefined {
   try {
-    const face = pluginCtx?.get<ModelsFace>("remote.models");
+    const face = pluginCtx?.get<ModelsFace>("remote:models");
     return typeof face?.catalog === "function" ? face : undefined;
   } catch {
     return undefined;

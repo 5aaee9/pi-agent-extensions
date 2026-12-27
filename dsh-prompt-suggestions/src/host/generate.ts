@@ -12,7 +12,9 @@ import { deadline } from "@deepseek-ai/dsh-timeout";
 import { MAX_OUTPUT_TOKENS, SUGGESTION_INSTRUCTIONS, SUGGESTION_TIMEOUT_MS } from "./constants.ts";
 import { suggestionFromBlocks } from "./history.ts";
 
-declare module "@deepseek-ai/dsh-llm" {
+import type {} from "@deepseek-ai/dsh-llm/types";
+
+declare module "@deepseek-ai/dsh-llm/types" {
   interface MessageSourceMap {
     "prompt-suggestions": { kind: "prompt-suggestions" };
   }

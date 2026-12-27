@@ -30,7 +30,7 @@ export function bindContext(ctx: ClientContext): void {
 /**
  * One Remote namespace, read as its own Cordis service.
  *
- * Every namespace is a service keyed `remote.<namespace>` (the api-gateway
+ * Every namespace is a service keyed `remote:<namespace>` (the api-gateway
  * mounts it that way), and a namespace is only reachable from a context that
  * declares it in `inject`. Reading the property off the `remote` service
  * instead goes through Cordis's nested-service resolution, which throws
@@ -49,13 +49,13 @@ function clientService<T>(name: string): T | undefined {
 
 /** The `settings` Remote namespace face, or `undefined` while it is not mounted. */
 export function settingsFace(): SettingsNamespace | undefined {
-  const face = clientService<SettingsNamespace>("remote.settings");
+  const face = clientService<SettingsNamespace>("remote:settings");
   return typeof face?.describe === "function" ? face : undefined;
 }
 
 /** The optional model catalog service. Manual route entry works without it. */
 export function modelsFace(): ModelsNamespace | undefined {
-  const face = clientService<ModelsNamespace>("remote.models");
+  const face = clientService<ModelsNamespace>("remote:models");
   return typeof face?.catalog === "function" ? face : undefined;
 }
 

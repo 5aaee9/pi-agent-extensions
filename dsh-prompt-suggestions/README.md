@@ -6,9 +6,9 @@ After a successful reply, the empty composer shows a short message the user is l
 
 ## Install
 
-This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.4`.
-The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
-`@indexyz/dsh-prompt-suggestions@0.1.1`.
+This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.1`.
+The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.3.x, install
+`@indexyz/dsh-prompt-suggestions@0.3.1`.
 
 ```bash
 dsh plugin --profile web add @indexyz/dsh-prompt-suggestions

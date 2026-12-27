@@ -74,7 +74,7 @@ export function SuggestionOverlay({
   // shared browser store so the Settings row can hide the overlay immediately.
   useEffect(() => {
     let cancelled = false;
-    const face = clientService<SettingsFace>("remote.settings");
+    const face = clientService<SettingsFace>("remote:settings");
     if (face === undefined) return;
     void readSettings(face)
       .then((state) => {

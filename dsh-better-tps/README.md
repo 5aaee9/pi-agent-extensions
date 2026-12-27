@@ -6,7 +6,8 @@ dsh's own figure divides all output of a session by all time since each first to
 
 ## Install
 
-This release supports dsh `>=0.3.0-rc.2 <0.4.0-0`.
+This release supports dsh `>=0.4.0-rc.1 <0.5.0-0`. For dsh 0.3.x, install
+`@indexyz/dsh-better-tps@0.3.0`.
 
 ```bash
 dsh plugin --profile web add @indexyz/dsh-better-tps
