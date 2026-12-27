@@ -27,7 +27,7 @@ function unwrap<T>(result: RemoteResult<T>, fallback: string): T {
 
 /**
  * Read this plugin's row from the Host settings namespace.
- * @param face - the `remote.settings` service.
+ * @param face - the `remote:settings` service.
  * @returns the current state; `found` is false before the row is surfaced.
  */
 export async function readSettings(face: SettingsFace): Promise<SuggestionSettings> {

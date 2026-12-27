@@ -8,9 +8,9 @@ offers.
 dsh plugin --profile web add @indexyz/dsh-custom-provider-reasoning-efforts
 ```
 
-This release supports dsh `>=0.3.0-rc.2 <0.4.0-0` and is tested with `0.3.0-rc.5`.
-The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.2.x, install
-`@indexyz/dsh-custom-provider-reasoning-efforts@0.2.1`.
+This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.1`.
+The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.3.x, install
+`@indexyz/dsh-custom-provider-reasoning-efforts@0.4.1`.
 
 To try a repository checkout instead (after `npm install` at the repository root):
 

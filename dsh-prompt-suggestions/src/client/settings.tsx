@@ -61,7 +61,7 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
     let cancelled = false;
     const load = async (): Promise<void> => {
       try {
-        const face = clientService<SettingsFace>("remote.settings");
+        const face = clientService<SettingsFace>("remote:settings");
         if (face === undefined) throw new Error(t("failed"));
         const state = await readSettings(face);
         if (cancelled) return;
@@ -76,7 +76,7 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
     };
     void load();
     // Without a catalog the picker still offers the conversation's own model.
-    void clientService<ModelsFace>("remote.models")
+    void clientService<ModelsFace>("remote:models")
       ?.catalog()
       .then((catalog) => {
         if (!cancelled && catalog.ok) setGroups(catalog.value.groups);
@@ -89,7 +89,7 @@ export function SettingsItem({ t }: { readonly t: Translate }): JSX.Element {
 
   const save = async (patch: Partial<Values>): Promise<void> => {
     if (loading || savingRef.current || !writable || !found) return;
-    const face = clientService<SettingsFace>("remote.settings");
+    const face = clientService<SettingsFace>("remote:settings");
     if (face === undefined) {
       setStatus(t("failed"));
       return;

@@ -151,7 +151,7 @@ export async function mountHost(root: TemporaryRoot): Promise<HostPlane> {
       async fork(id) {
         if (data === undefined) throw new Error("fork() takes a conversation from open()");
         const child = await data.fork(SessionId(id), { at: SessionSeq(agent.session.seq - 1) });
-        return converse(await ctx.agents.createFromData(child, { mode: "create" }), child);
+        return converse(await ctx.agents.createFromData(child), child);
       },
     };
   };
@@ -160,10 +160,7 @@ export async function mountHost(root: TemporaryRoot): Promise<HostPlane> {
     async open(id, [provider, model] = CHAT) {
       const data = await ctx.sessionData.create(SessionId(id));
       const agentOptions = { provider, model };
-      return converse(
-        await ctx.agents.createFromData(data, { mode: "create", agentOptions }),
-        data,
-      );
+      return converse(await ctx.agents.createFromData(data, { agentOptions }), data);
     },
     async resume(id) {
       return converse(await ctx.agents.resume({ resumeSessionId: SessionId(id) }));
