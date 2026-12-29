@@ -38,7 +38,7 @@ import { onTestFinished, vi } from "vitest";
 
 import { apply, Config, inject } from "../index.ts";
 import { SuggestionEngine } from "../src/host/engine.ts";
-import type { SuggestionConfig } from "../src/host/engine.ts";
+import type { SuggestionConfig, SuggestionRequestOptions } from "../src/host/engine.ts";
 import { startModelServer, type ModelServer, type Responder } from "./model-server.ts";
 
 /** Real validated `enabled` row value; the Host settings plane owns its writes. */
@@ -66,7 +66,11 @@ interface HostPlane {
   /** Dispatch one raw request through the real Connection service's `/api` handler. */
   dispatch(request: Request): Promise<Response>;
   /** Query the plugin's route through the real Connection service's `/api` handler. */
-  query(sessionId: string, signal?: AbortSignal, another?: boolean): Promise<SuggestionReply>;
+  query(
+    sessionId: string,
+    signal?: AbortSignal,
+    anotherOrOptions?: boolean | SuggestionRequestOptions,
+  ): Promise<SuggestionReply>;
 }
 
 const VOLATILE_WRITE = Symbol.for("cosmokit.volatile.write");
@@ -286,8 +290,12 @@ async function querySuggestion(
   dispatch: (request: Request) => Promise<Response>,
   sessionId: string,
   signal?: AbortSignal,
-  another?: boolean,
+  anotherOrOptions?: boolean | SuggestionRequestOptions,
 ): Promise<SuggestionReply> {
+  const options: SuggestionRequestOptions =
+    typeof anotherOrOptions === "boolean"
+      ? { another: anotherOrOptions }
+      : (anotherOrOptions ?? {});
   const response = await dispatch(
     new Request("http://localhost/api/prompt-suggestions/suggest", {
       method: "POST",
@@ -297,7 +305,7 @@ async function querySuggestion(
         type: "client-request",
         rpcId: "test-rpc",
         method: "prompt-suggestions/suggest",
-        payload: { sessionId, another },
+        payload: { sessionId, ...options },
       }),
     }),
   );

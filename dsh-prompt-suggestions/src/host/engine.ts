@@ -26,8 +26,24 @@ export type SuggestionReply =
   | { readonly state: "none" }
   | { readonly state: "disabled" };
 
+/** Options carried by one browser suggestion query. */
+export interface SuggestionRequestOptions {
+  /** Generate one more suggestion after an existing one for the completed turn. */
+  readonly another?: boolean;
+  /** Poll an in-flight extra suggestion without starting a second model request. */
+  readonly anotherWait?: boolean;
+  /** Stable identity of one mounted composer overlay lifetime. */
+  readonly watcherId?: string;
+  /** Announce that `watcherId` left this session. */
+  readonly leave?: boolean;
+}
+
 interface SessionSuggestionState {
   watched: boolean;
+  /** Open composer overlay lifetimes active in the current turn. */
+  readonly watchers: Set<string>;
+  /** Watchers carried over from the idle period before `turn/start` (cleared on next turn). */
+  readonly priorWatchers: Set<string>;
   completedTurn: number | undefined;
   /** Suggestions for the completed turn, oldest first. */
   texts: readonly string[];
@@ -47,6 +63,8 @@ function live<T>(value: T | VolatileField<T> | undefined, fallback: T): T {
 function newState(): SessionSuggestionState {
   return {
     watched: false,
+    watchers: new Set(),
+    priorWatchers: new Set(),
     completedTurn: undefined,
     texts: [],
     requests: 0,
@@ -153,14 +171,42 @@ export class SuggestionEngine {
    * terminal answer.
    * @param rawSessionId - untrusted wire session identity.
    * @param signal - request cancellation from the browser.
-   * @param another - generate one more suggestion for the current reply.
+   * @param anotherOrOptions - request options (or legacy boolean `another` flag).
    * @returns the current suggestion state.
    */
   async request(
     rawSessionId: string,
     signal: AbortSignal,
-    another = false,
+    anotherOrOptions: boolean | SuggestionRequestOptions = false,
   ): Promise<SuggestionReply> {
+    const options: SuggestionRequestOptions =
+      typeof anotherOrOptions === "boolean" ? { another: anotherOrOptions } : anotherOrOptions;
+    const another = options.another === true;
+    const anotherWait = options.anotherWait === true;
+    const isAnother = another || anotherWait;
+    const watcherId = options.watcherId;
+
+    if (options.leave === true) {
+      const session = this.ctx.sessions.get(SessionId(rawSessionId));
+      const existing = session === undefined ? undefined : this.states.get(session.id);
+      if (existing !== undefined && watcherId !== undefined) {
+        const removedCurrent = existing.watchers.delete(watcherId);
+        const removedPrior = existing.priorWatchers.delete(watcherId);
+        if (
+          (removedCurrent || removedPrior) &&
+          existing.watchers.size === 0 &&
+          existing.waiters.size === 0
+        ) {
+          if (existing.priorWatchers.size === 0) existing.watched = false;
+          if (existing.controller !== undefined) {
+            this.cancel(existing);
+            if (existing.texts.length === 0) existing.completedTurn = undefined;
+          }
+        }
+      }
+      return { state: "none" };
+    }
+
     if (!this.enabled()) return { state: "disabled" };
     const session = this.ctx.sessions.get(SessionId(rawSessionId));
     if (session === undefined) return { state: "none" };
@@ -171,19 +217,45 @@ export class SuggestionEngine {
       this.states.set(session.id, state);
     }
     state.watched = true;
+    if (watcherId !== undefined && !isAnother && !signal.aborted) {
+      state.watchers.add(watcherId);
+      state.priorWatchers.delete(watcherId);
+    }
 
-    if (another && state.texts.length > 0) this.startGeneration(session, state);
+    if (isAnother) {
+      // Replacing a suggestion applies only after the completed turn already has one.
+      // A delayed Down Arrow request from an earlier turn must never park on or cancel
+      // the next turn's initial generation.
+      if (state.texts.length === 0) return { state: "none" };
+      if (another) this.startGeneration(session, state);
+    }
 
     if (state.controller !== undefined) {
       await this.waitForChange(state, signal, ENDPOINT_WAIT_MS);
       // The browser aborts this query when the composer disappears, the
-      // session switches, the switch turns off, or the user dismisses the
-      // suggestion. Unless another page still waits, no one can observe the
-      // result then, so release the in-flight model call instead of spending
-      // the rest of its deadline.
-      if (signal.aborted && state.controller !== undefined && state.waiters.size === 0) {
-        this.cancel(state);
-        if (state.texts.length === 0) state.completedTurn = undefined;
+      // session switches, the switch turns off, or the user dismisses an extra
+      // suggestion. Keep the in-flight model call while another open page or
+      // waiter still expects its result, and never let an `another` abort
+      // cancel a fresh turn's initial generation.
+      if (signal.aborted) {
+        if (watcherId !== undefined && !isAnother) {
+          state.watchers.delete(watcherId);
+          state.priorWatchers.delete(watcherId);
+          if (
+            state.watchers.size === 0 &&
+            state.priorWatchers.size === 0 &&
+            state.waiters.size === 0
+          ) {
+            state.watched = false;
+          }
+        }
+        const canCancel = isAnother
+          ? state.texts.length > 0 && state.waiters.size === 0
+          : state.watchers.size === 0 && state.waiters.size === 0;
+        if (state.controller !== undefined && canCancel) {
+          this.cancel(state);
+          if (state.texts.length === 0) state.completedTurn = undefined;
+        }
       }
     }
 
@@ -267,6 +339,14 @@ export class SuggestionEngine {
   /** Forget the previous reply's suggestions. */
   private reset(state: SessionSuggestionState, completedTurn: number | undefined): void {
     this.cancel(state);
+    // Rotate current watchers to priorWatchers on turn/start so tabs closed
+    // abruptly before this turn cannot pin the next generation, while a live
+    // tab that explicitly leaves during the turn still clears `watched`.
+    if (completedTurn === undefined) {
+      state.priorWatchers.clear();
+      for (const id of state.watchers) state.priorWatchers.add(id);
+      state.watchers.clear();
+    }
     state.completedTurn = completedTurn;
     state.texts = [];
     state.requests = 0;

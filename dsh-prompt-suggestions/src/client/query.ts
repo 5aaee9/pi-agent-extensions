@@ -49,12 +49,36 @@ async function requestSuggestion(
   connection: ConnectionFace,
   sessionId: string,
   signal: AbortSignal,
-  another: boolean,
+  options: {
+    readonly another?: boolean;
+    readonly anotherWait?: boolean;
+    readonly watcherId?: string;
+  },
 ): Promise<SuggestionReply> {
-  const payload = another ? { sessionId, another } : { sessionId };
+  const payload: Record<string, unknown> = { sessionId };
+  if (options.another === true) payload["another"] = true;
+  if (options.anotherWait === true) payload["anotherWait"] = true;
+  if (options.watcherId !== undefined) payload["watcherId"] = options.watcherId;
   const result = await connection.rpc.call("/api", RPC_ENDPOINT, payload, signal);
   if (!result.ok) throw new Error(result.error?.message ?? "suggestion request failed");
   return parseSuggestionReply(result.value);
+}
+
+/**
+ * Notify the Host that a mounted composer overlay left `sessionId`.
+ * @param connection - the client `connection` service.
+ * @param sessionId - session identity being left.
+ * @param watcherId - stable lifetime identity registered by earlier queries.
+ */
+export function leaveSuggestion(
+  connection: ConnectionFace,
+  sessionId: string,
+  watcherId: string,
+): Promise<void> {
+  return connection.rpc
+    .call("/api", RPC_ENDPOINT, { sessionId, watcherId, leave: true })
+    .then(() => undefined)
+    .catch(() => undefined);
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -76,8 +100,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  * @param connection - the client `connection` service.
  * @param sessionId - current session identity.
  * @param signal - ends the wait.
- * @param another - ask for one more suggestion; retries only read its result,
- *   so one gesture never spends two model requests.
+ * @param another - ask for one more suggestion; retries send `anotherWait` so
+ *   one gesture never spends two model requests and never parks on a newer
+ *   turn's initial generation.
+ * @param watcherId - stable identity of the mounted composer lifetime.
  * @returns the final answer, or undefined when aborted or unreachable.
  */
 export async function awaitSuggestion(
@@ -85,11 +111,16 @@ export async function awaitSuggestion(
   sessionId: string,
   signal: AbortSignal,
   another = false,
+  watcherId?: string,
 ): Promise<Exclude<SuggestionReply, { state: "pending" }> | undefined> {
   let asking = another;
   for (let failures = 0; failures < MAX_TRANSPORT_FAILURES && !signal.aborted;) {
     try {
-      const reply = await requestSuggestion(connection, sessionId, signal, asking);
+      const reply = await requestSuggestion(connection, sessionId, signal, {
+        another: asking,
+        anotherWait: another && !asking,
+        ...(watcherId === undefined ? {} : { watcherId }),
+      });
       if (signal.aborted) return undefined;
       if (reply.state !== "pending") return reply;
       failures = 0;

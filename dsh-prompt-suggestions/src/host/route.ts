@@ -64,8 +64,20 @@ export async function handleSuggestionRequest(
     );
   }
   const another = isRecord(payload) && payload["another"] === true;
+  const anotherWait = isRecord(payload) && payload["anotherWait"] === true;
+  const leave = isRecord(payload) && payload["leave"] === true;
+  const rawWatcherId = isRecord(payload) ? payload["watcherId"] : undefined;
+  const watcherId =
+    typeof rawWatcherId === "string" && rawWatcherId !== "" && rawWatcherId.length <= 128
+      ? rawWatcherId
+      : undefined;
   try {
-    const reply = await engine.request(sessionId, request.signal, another);
+    const reply = await engine.request(sessionId, request.signal, {
+      another,
+      anotherWait,
+      leave,
+      ...(watcherId === undefined ? {} : { watcherId }),
+    });
     return serverResponse(rpcId, { ok: true, value: reply });
   } catch (error) {
     return serverResponse(

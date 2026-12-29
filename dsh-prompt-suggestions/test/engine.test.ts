@@ -304,6 +304,127 @@ describe("suggestion engine with the real Harness service graph", () => {
     await expect(waiting).resolves.toMatchObject({ state: "ready", texts: ["Add a test"] });
   });
 
+  it("keeps an in-flight suggestion when one watcher leaves before another watcher's query arrives", async () => {
+    const hold = held();
+    const plane = await createHostPlane(liveConfig(), { responder: hold.responder });
+    addRequestHeader(plane.session);
+    await plane.query(plane.session.id, undefined, { watcherId: "page-1" });
+    await plane.query(plane.session.id, undefined, { watcherId: "page-2" });
+    startTurn(plane.session, 1);
+    // Both live pages observe running=true and check in during the turn.
+    await plane.query(plane.session.id, undefined, { watcherId: "page-1" });
+    await plane.query(plane.session.id, undefined, { watcherId: "page-2" });
+    addUser(plane.session, "Fix login");
+    addAssistant(plane.session, "Fixed");
+    endTurn(plane.session, 1);
+    await until(() => hold.exchanges.length === 1, "the held model request");
+
+    const page2Abort = new AbortController();
+    const page2Query = plane.query(plane.session.id, page2Abort.signal, { watcherId: "page-2" });
+    await flush();
+    // Page 2 leaves while page 1's post-turn query is still in transit (or in RETRY_MS sleep).
+    page2Abort.abort();
+    await page2Query;
+    await plane.query(plane.session.id, undefined, { watcherId: "page-2", leave: true });
+    expect(plane.calls[0]?.signal?.aborted).toBe(false);
+
+    const page1Query = plane.query(plane.session.id, undefined, { watcherId: "page-1" });
+    await flush();
+    replyText("Add a test")(hold.exchanges[0]!);
+    await expect(page1Query).resolves.toMatchObject({ state: "ready", texts: ["Add a test"] });
+  });
+
+  it("cancels an in-flight call and skips new turns once the last watcher leaves", async () => {
+    const hold = held();
+    const plane = await createHostPlane(liveConfig(), { responder: hold.responder });
+    addRequestHeader(plane.session);
+    await plane.query(plane.session.id, undefined, { watcherId: "page-1" });
+    startTurn(plane.session, 1);
+    await plane.query(plane.session.id, undefined, { watcherId: "page-1" });
+    addUser(plane.session, "Fix login");
+    addAssistant(plane.session, "Fixed");
+    endTurn(plane.session, 1);
+    await until(() => hold.exchanges.length === 1, "the held model request");
+
+    // Leaving via explicit unwatch cancels even when no HTTP query is currently parked.
+    await plane.query(plane.session.id, undefined, { watcherId: "page-1", leave: true });
+    await hold.exchanges[0]!.closed;
+    expect(plane.calls[0]?.signal?.aborted).toBe(true);
+
+    // A later turn with no open watcher spends no model request.
+    startTurn(plane.session, 2);
+    addUser(plane.session, "Follow up");
+    addAssistant(plane.session, "Done");
+    endTurn(plane.session, 2);
+    await flush();
+    expect(plane.calls).toHaveLength(1);
+  });
+
+  it("ignores stale watchers from tabs closed abruptly before a new turn starts", async () => {
+    const hold = held();
+    const plane = await createHostPlane(liveConfig(), { responder: hold.responder });
+    addRequestHeader(plane.session);
+    // Tab 0 opened the session and closed abruptly without sending leave.
+    await plane.query(plane.session.id, undefined, { watcherId: "closed-tab" });
+    startTurn(plane.session, 1);
+    await plane.query(plane.session.id, undefined, { watcherId: "live-tab" });
+    addUser(plane.session, "Fix login");
+    addAssistant(plane.session, "Fixed");
+    endTurn(plane.session, 1);
+    await until(() => hold.exchanges.length === 1, "the held model request");
+
+    const abort = new AbortController();
+    const pending = plane.query(plane.session.id, abort.signal, { watcherId: "live-tab" });
+    await flush();
+    abort.abort();
+    await pending;
+    await hold.exchanges[0]!.closed;
+    expect(plane.calls[0]?.signal?.aborted).toBe(true);
+  });
+
+  it("does not let a delayed Down Arrow request from an earlier turn park on or cancel the next turn", async () => {
+    const exchanges: Exchange[] = [];
+    const plane = await createHostPlane(liveConfig(), {
+      responder: (exchange) => {
+        exchanges.push(exchange);
+        if (exchanges.length === 1) replyText("Turn 1 suggestion")(exchange);
+        else exchange.chunk({ role: "assistant" });
+      },
+    });
+    await watchedTurn(plane);
+    await expect(plane.query(plane.session.id)).resolves.toMatchObject({
+      state: "ready",
+      texts: ["Turn 1 suggestion"],
+    });
+
+    startTurn(plane.session, 2);
+    addUser(plane.session, "Add tests");
+    addAssistant(plane.session, "Added");
+    endTurn(plane.session, 2);
+    await until(() => exchanges.length === 2, "turn 2 generation");
+
+    const anotherAbort = new AbortController();
+    const waitAbort = new AbortController();
+    await expect(
+      plane.query(plane.session.id, anotherAbort.signal, { another: true }),
+    ).resolves.toEqual({ state: "none" });
+    await expect(
+      plane.query(plane.session.id, waitAbort.signal, { anotherWait: true }),
+    ).resolves.toEqual({ state: "none" });
+    anotherAbort.abort();
+    waitAbort.abort();
+    await flush();
+    expect(plane.calls[1]?.signal?.aborted).toBe(false);
+
+    const turn2Query = plane.query(plane.session.id);
+    await flush();
+    replyText("Turn 2 suggestion")(exchanges[1]!);
+    await expect(turn2Query).resolves.toMatchObject({
+      state: "ready",
+      texts: ["Turn 2 suggestion"],
+    });
+  });
+
   it("aborts an in-flight suggestion when a new turn starts", async () => {
     const hold = held();
     const { session, query, calls } = await createHostPlane(liveConfig(), {
