@@ -69,7 +69,11 @@ export default function piAutocompact(pi: ExtensionAPI) {
   let summaryBy: SummaryChoice = {};
   let active: AbortController | undefined;
   let shutdown = false;
+  let generation = 0;
   let attemptedThisTurn = false;
+
+  const isStale = (gen: number, ...signals: Array<AbortSignal | undefined>): boolean =>
+    shutdown || gen !== generation || signals.some((signal) => signal?.aborted);
 
   const clearState = () => {
     overrides.clear();
@@ -97,16 +101,19 @@ export default function piAutocompact(pi: ExtensionAPI) {
     signal: AbortSignal,
     summarize: Summarize<T>,
   ): Promise<T | undefined> => {
+    if (shutdown || signal.aborted) return undefined;
     const { model: ref, thinkingLevel } = summaryBy;
     if (!ref && !thinkingLevel) return undefined;
+    const gen = generation;
+    const label = summaryLabel();
     try {
       const model = ref ? ctx.modelRegistry.find(ref.provider, ref.id) : ctx.model;
       if (!model) throw new Error("model not found");
       return await summarize(model, thinkingLevel ?? ctx.thinkingLevel);
     } catch (error) {
-      if (!shutdown && !signal.aborted) {
+      if (!isStale(gen, signal)) {
         ctx.ui.notify(
-          `Compaction summary with ${summaryLabel()} failed: ${errMsg(error)}. Using the session model.`,
+          `Compaction summary with ${label} failed: ${errMsg(error)}. Using the session model.`,
           "warning",
         );
       }
@@ -164,14 +171,17 @@ export default function piAutocompact(pi: ExtensionAPI) {
     description:
       "Compaction threshold: /autocompact [300k | 80% | off | default] [--save | --save-provider | --save-global]",
     handler: async (args, ctx) => {
+      const gen = generation;
       try {
         if (!SUPPORTED) throw new Error("pi-autocompact requires Pi 0.87.1 or newer");
         await ctx.waitForIdle();
+        if (isStale(gen)) return;
         const model = ctx.model;
         if (!model) throw new Error("No model selected");
         const key = `${model.provider}/${model.id}`;
         const parsed = parseAutocompactCommand(args);
         const settings = await nativeSettings(ctx, key);
+        if (isStale(gen)) return;
         let persistence = "No settings written.";
         if (parsed.kind === "off") overrides.set(key, null);
         else if (parsed.kind === "default") overrides.delete(key);
@@ -191,6 +201,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
           }
           if (parsed.save === "model") {
             await saveLimit(userSettings(), { target: "model", key }, parsed.value);
+            if (isStale(gen)) return;
             defaults.models.set(key, parsed.value);
             persistence = "Saved as the default for this model.";
           } else if (parsed.save === "provider") {
@@ -199,10 +210,12 @@ export default function piAutocompact(pi: ExtensionAPI) {
               { target: "provider", provider: model.provider },
               parsed.value,
             );
+            if (isStale(gen)) return;
             defaults.providers.set(model.provider, parsed.value);
             persistence = `Saved as the cap for provider ${model.provider}.`;
           } else if (parsed.save === "global") {
             await saveLimit(userSettings(), { target: "global" }, parsed.value);
+            if (isStale(gen)) return;
             defaults.global = parsed.value;
             persistence = "Saved as the global cap.";
           }
@@ -221,7 +234,9 @@ export default function piAutocompact(pi: ExtensionAPI) {
           "info",
         );
       } catch (error) {
-        ctx.ui.notify(errMsg(error), "error");
+        if (!isStale(gen)) {
+          ctx.ui.notify(errMsg(error), "error");
+        }
       }
     },
   });
@@ -246,21 +261,29 @@ export default function piAutocompact(pi: ExtensionAPI) {
   };
 
   pi.on("session_start", async (_event, ctx) => {
+    const gen = ++generation;
     shutdown = false;
     attemptedThisTurn = false;
+    active?.abort();
+    active = undefined;
     clearState();
     try {
       const settings = await readSettings(userSettings());
+      if (isStale(gen)) return;
       defaults = defaultLimits(settings);
       summaryBy = summaryChoice(settings);
     } catch (error) {
-      ctx.ui.notify(`Autocompact settings: ${errMsg(error)}`, "error");
+      if (!isStale(gen)) {
+        ctx.ui.notify(`Autocompact settings: ${errMsg(error)}`, "error");
+      }
     }
   });
 
   pi.on("session_shutdown", () => {
+    generation++;
     shutdown = true;
     active?.abort();
+    active = undefined;
     clearState();
   });
 
@@ -280,19 +303,22 @@ export default function piAutocompact(pi: ExtensionAPI) {
     const target = overLimit(ctx);
     if (!target) return;
     attemptedThisTurn = true;
-    let controller: AbortController | undefined;
+    const gen = generation;
+    const controller = new AbortController();
+    active = controller;
+    let statusSet = false;
     try {
       const settings = await loadUsable(ctx, target.key, target.limit, target.model.contextWindow);
+      if (isStale(gen, controller.signal, ctx.signal)) return;
       const plan = settings && planCompaction(event.context, settings.keepRecentTokens);
       if (!settings || !plan) return;
-      controller = new AbortController();
-      active = controller;
       const signal = AbortSignal.any([
         controller.signal,
         AbortSignal.timeout(180_000),
         ...(ctx.signal ? [ctx.signal] : []),
       ]);
       ctx.ui.setStatus("autocompact", `Compacting above ${formatCount(target.limit)} tokens…`);
+      statusSet = true;
       const summarize: Summarize<Awaited<ReturnType<typeof generateSummaryWithUsage>>> = (
         model,
         level,
@@ -311,8 +337,9 @@ export default function piAutocompact(pi: ExtensionAPI) {
         );
       let summary = await summarizeAsConfigured(ctx, signal, summarize);
       signal.throwIfAborted();
+      if (isStale(gen, signal)) return;
       summary ??= await summarize(target.model, ctx.thinkingLevel);
-      if (signal.aborted) return;
+      if (isStale(gen, signal)) return;
       return {
         entries: [
           ...event.entries,
@@ -326,14 +353,12 @@ export default function piAutocompact(pi: ExtensionAPI) {
         ],
       };
     } catch (error) {
-      if (!shutdown && !ctx.signal?.aborted && !controller?.signal.aborted) {
+      if (!isStale(gen, controller.signal, ctx.signal)) {
         ctx.ui.notify(`Autocompact failed: ${errMsg(error)}`, "warning");
       }
     } finally {
-      if (controller) {
-        active = undefined;
-        if (!shutdown) ctx.ui.setStatus("autocompact", undefined);
-      }
+      if (active === controller) active = undefined;
+      if (statusSet && !isStale(gen)) ctx.ui.setStatus("autocompact", undefined);
     }
   };
   pi.on("turn_end", checkBoundary);
@@ -342,6 +367,8 @@ export default function piAutocompact(pi: ExtensionAPI) {
   // Every compaction Pi runs itself: /compact, its own threshold, overflow
   // recovery, other extensions' ctx.compact(), and the idle input path below.
   pi.on("session_before_compact", async ({ preparation, customInstructions, signal }, ctx) => {
+    if (shutdown || signal.aborted) return;
+    const gen = generation;
     const compaction = await summarizeAsConfigured(ctx, signal, (model, level) =>
       compact(
         preparation,
@@ -354,6 +381,7 @@ export default function piAutocompact(pi: ExtensionAPI) {
         streamFor(ctx),
       ),
     );
+    if (isStale(gen, signal)) return;
     return compaction && { compaction };
   });
 
@@ -363,13 +391,23 @@ export default function piAutocompact(pi: ExtensionAPI) {
     if (shutdown || !ctx.isIdle() || active) return;
     const target = overLimit(ctx);
     if (!target) return;
+    const gen = generation;
+    const controller = new AbortController();
+    active = controller;
     try {
-      if (!(await loadUsable(ctx, target.key, target.limit, target.model.contextWindow))) return;
+      const settings = await loadUsable(ctx, target.key, target.limit, target.model.contextWindow);
+      if (!settings || isStale(gen, controller.signal, ctx.signal) || !ctx.isIdle()) return;
+      const current = overLimit(ctx);
+      if (!current || current.key !== target.key || current.limit !== target.limit) return;
       await new Promise<void>((resolve, reject) =>
         ctx.compact({ onComplete: () => resolve(), onError: reject }),
       );
     } catch (error) {
-      ctx.ui.notify(`Autocompact failed: ${errMsg(error)}`, "warning");
+      if (!isStale(gen, controller.signal, ctx.signal)) {
+        ctx.ui.notify(`Autocompact failed: ${errMsg(error)}`, "warning");
+      }
+    } finally {
+      if (active === controller) active = undefined;
     }
   });
 }
