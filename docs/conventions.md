@@ -34,7 +34,7 @@ Rules for code in every package, whichever system it belongs to. Rules that only
 - A real plane must be reproducible and clean: every host package or plugin a test installs is pinned exactly in the package's `devDependencies` (so it is in `package-lock.json`) or replaced by a locally started route — never installed by registry name at test time. Helpers kill every process they spawn (process group, including on startup timeout and process exit), remove every temporary directory, write nothing outside temporary directories they own, and fail with a "run the build" message when built artifacts are missing or older than the sources. Adding a test-only `devDependencies` entry needs a `none` release intent because `package.json` ships in the tarball.
 - If a path needs a credential the environment cannot hold (a live model endpoint), the test names the credential route it needs and fails; it never stubs the response and never skips silently. Live endpoints stay untested for the provider packages; their behaviour is exercised against local relays, and no test stands in for a live reply.
 - Every bug fix adds a test that failed before the fix.
-- The root release tooling is tested with Node's built-in runner on its `.ts` test files (`npm run test:scripts`), not Vitest. Test helpers live next to the tests (`scripts/release/test/`).
+- The root release and CI tooling is tested with Node's built-in runner on its `.ts` test files (`npm run test:scripts`), not Vitest. Test helpers live next to the tests (`scripts/release/test/`, `scripts/ci/test/`).
 
 ## Documentation
 
