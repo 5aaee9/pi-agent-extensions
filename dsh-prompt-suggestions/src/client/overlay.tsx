@@ -7,8 +7,15 @@ import { setEnabled, useEnabled } from "./enabled.ts";
 import { createGhost, findComposer, placeGhost } from "./ghost.ts";
 import type { GhostElements } from "./ghost.ts";
 import { gestureOf, hasCustomBinding, menuOpen } from "./input.ts";
-import { awaitSuggestion } from "./query.ts";
+import { awaitSuggestion, leaveSuggestion } from "./query.ts";
 import { readSettings } from "./settings-client.ts";
+
+function createWatcherId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /** Every suggestion fetched for the current reply and the one on screen. */
 interface Shown {
@@ -50,6 +57,7 @@ export function SuggestionOverlay({
   const [asking, setAsking] = useState(false);
   const anotherRef = useRef<AbortController>();
   const lifetimeRef = useRef<AbortController>();
+  const watcherRef = useRef<string>();
   const suggestion = shown.texts[shown.index] ?? "";
   const [themeTick, setThemeTick] = useState(0);
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -89,15 +97,23 @@ export function SuggestionOverlay({
   useEffect(() => hide, [sessionId]);
 
   useEffect(() => {
-    if (running || !enabled) hide();
-  }, [running, enabled]);
+    if (running || !enabled || phase === "submitting") hide();
+  }, [running, enabled, phase]);
 
-  // Aborts only once this composer can no longer show an answer: the Host takes
-  // an aborted query as that and cancels the model call it was waiting for.
+  // Aborts and unwatches only once this composer can no longer show an answer:
+  // the Host cancels an in-flight model call only when no watcher or waiter
+  // remains on the session.
   useEffect(() => {
     const controller = new AbortController();
+    const watcherId = createWatcherId();
     lifetimeRef.current = controller;
-    return () => controller.abort();
+    watcherRef.current = watcherId;
+    return () => {
+      controller.abort();
+      if (connection !== undefined && sessionId !== "") {
+        void leaveSuggestion(connection, sessionId, watcherId);
+      }
+    };
   }, [sessionId, connection, enabled]);
 
   // Ask as soon as the composer shows the session, whether or not it has started
@@ -110,9 +126,10 @@ export function SuggestionOverlay({
   // aborting it.
   useEffect(() => {
     const lifetime = lifetimeRef.current;
+    const watcherId = watcherRef.current;
     if (connection === undefined || !enabled || sessionId === "" || lifetime === undefined) return;
     let latest = true;
-    void awaitSuggestion(connection, sessionId, lifetime.signal).then((reply) => {
+    void awaitSuggestion(connection, sessionId, lifetime.signal, false, watcherId).then((reply) => {
       if (reply === undefined || !latest) return;
       if (reply.state === "ready") setShown({ ...reply, index: 0 });
       else if (reply.state === "disabled") setEnabled(false);
