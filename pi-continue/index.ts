@@ -44,42 +44,126 @@ function findLatestInterrupted(
   }
 }
 
-/**
- * Wait for an abort or compaction to finish, and report whether the session is free to retry.
- * Does not wait behind an active run so a later Esc stays interrupted.
- */
-async function settle(ctx: ExtensionContext): Promise<boolean> {
-  while (!ctx.isIdle()) {
-    if (ctx.signal && !ctx.signal.aborted) return false;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return true;
-}
+const SETTLE_POLL_MS = 50;
 
-async function continueTurn(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
-  if (!(await settle(ctx))) {
-    ctx.ui.notify("Cannot continue while the agent is busy", "warning");
-    return;
-  }
-  const interrupted = findLatestInterrupted(ctx.sessionManager);
-  if (!interrupted) {
-    ctx.ui.notify("No interrupted or failed turn to continue", "warning");
-    return;
-  }
-  // With nothing selected Pi still reports a placeholder model ("unknown/unknown").
-  const { model } = ctx;
-  if (!model || !ctx.modelRegistry.find(model.provider, model.id)) {
-    ctx.ui.notify("No model selected", "error");
-    return;
-  }
-  const current = `${model.provider}/${model.id}`;
-  const previous = `${interrupted.provider}/${interrupted.model}`;
-  const note = current === previous ? current : `${current} (previously ${previous})`;
-  ctx.ui.notify(`Retrying interrupted or failed work with ${note}`, "info");
-  pi.sendMessage({ customType: RETRY_TYPE, content: [], display: false }, { triggerTurn: true });
+interface PendingRetry {
+  readonly entryId: string;
+  started: boolean;
 }
 
 export default function piContinue(pi: ExtensionAPI) {
+  let shutdown = false;
+  let generation = 0;
+  let continuing = false;
+  let pendingRetry: PendingRetry | undefined;
+  let cancelSettleWait: (() => void) | undefined;
+
+  const resetInFlight = (): void => {
+    generation += 1;
+    continuing = false;
+    pendingRetry = undefined;
+    cancelSettleWait?.();
+    cancelSettleWait = undefined;
+  };
+
+  const waitSettleStep = (): Promise<void> =>
+    new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        if (cancelSettleWait === finish) cancelSettleWait = undefined;
+        resolve();
+      };
+      const timer = setTimeout(finish, SETTLE_POLL_MS);
+      cancelSettleWait = finish;
+    });
+
+  const continueTurn = async (ctx: ExtensionContext): Promise<void> => {
+    if (shutdown || continuing) return;
+    if (pendingRetry) {
+      const latest = findLatestInterrupted(ctx.sessionManager);
+      if ((pendingRetry.started && ctx.isIdle()) || latest?.entryId !== pendingRetry.entryId) {
+        // Recover if the triggered run aborted before agent_start/agent_settled or the branch moved on.
+        pendingRetry = undefined;
+      } else {
+        return;
+      }
+    }
+
+    const runGeneration = generation;
+    continuing = true;
+    try {
+      // Wait for an abort or compaction to finish; never wait behind an active run so a later Esc stays interrupted.
+      while (!ctx.isIdle()) {
+        if (shutdown || generation !== runGeneration) return;
+        if (ctx.signal && !ctx.signal.aborted) {
+          ctx.ui.notify("Cannot continue while the agent is busy", "warning");
+          return;
+        }
+        await waitSettleStep();
+      }
+      if (shutdown || generation !== runGeneration) return;
+
+      const interrupted = findLatestInterrupted(ctx.sessionManager);
+      if (!interrupted) {
+        ctx.ui.notify("No interrupted or failed turn to continue", "warning");
+        return;
+      }
+      // With nothing selected Pi still reports a placeholder model ("unknown/unknown").
+      const { model } = ctx;
+      if (!model || !ctx.modelRegistry.find(model.provider, model.id)) {
+        ctx.ui.notify("No model selected", "error");
+        return;
+      }
+
+      const current = `${model.provider}/${model.id}`;
+      const previous = `${interrupted.provider}/${interrupted.model}`;
+      const note = current === previous ? current : `${current} (previously ${previous})`;
+      const retry: PendingRetry = { entryId: interrupted.entryId, started: false };
+      pendingRetry = retry;
+      try {
+        ctx.ui.notify(`Retrying interrupted or failed work with ${note}`, "info");
+        pi.sendMessage(
+          { customType: RETRY_TYPE, content: [], display: false },
+          { triggerTurn: true },
+        );
+      } catch (error) {
+        if (pendingRetry === retry) pendingRetry = undefined;
+        throw error;
+      }
+      if (pendingRetry === retry && !ctx.isIdle()) {
+        retry.started = true;
+      }
+    } finally {
+      if (generation === runGeneration) continuing = false;
+    }
+  };
+
+  pi.on("session_start", () => {
+    shutdown = false;
+    resetInFlight();
+  });
+
+  pi.on("session_shutdown", () => {
+    shutdown = true;
+    resetInFlight();
+  });
+
+  pi.on("session_tree", () => {
+    resetInFlight();
+  });
+
+  pi.on("before_agent_start", () => {
+    if (pendingRetry) pendingRetry.started = true;
+  });
+
+  pi.on("agent_start", () => {
+    pendingRetry = undefined;
+  });
+
+  pi.on("agent_settled", () => {
+    pendingRetry = undefined;
+  });
+
   // Remove the empty trigger marker before every LLM call so no adapter sees an empty user message.
   pi.on("context", ({ messages }) => {
     if (!messages.some(isRetryMarker)) return;
@@ -93,7 +177,7 @@ export default function piContinue(pi: ExtensionAPI) {
         ctx.ui.notify("Usage: /continue", "warning");
         return;
       }
-      await continueTurn(pi, ctx);
+      await continueTurn(ctx);
       // Print and JSON modes dispose the session when the command returns.
       if (ctx.mode === "print" || ctx.mode === "json") await ctx.waitForIdle();
     },
@@ -102,7 +186,7 @@ export default function piContinue(pi: ExtensionAPI) {
   for (const shortcut of ["f5", "alt+r"] as const) {
     pi.registerShortcut(shortcut, {
       description: "Continue the interrupted turn",
-      handler: (ctx) => continueTurn(pi, ctx),
+      handler: (ctx) => continueTurn(ctx),
     });
   }
 }
