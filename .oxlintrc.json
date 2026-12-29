@@ -4,7 +4,46 @@
   "categories": {
     "correctness": "error"
   },
-  "rules": {},
+  "rules": {
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": true,
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false
+      }
+    ],
+    "typescript/no-import-type-side-effects": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "eslint/no-var": "error",
+    "eslint/default-case-last": "error"
+  },
+  "overrides": [
+    {
+      "files": ["*/test/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:vm",
+                "message": "Do not shim browser/host runtimes with node:vm in tests; drive the real host or web plane instead (docs/conventions.md, Tests)."
+              },
+              {
+                "name": "vm",
+                "message": "Do not shim browser/host runtimes with vm in tests; drive the real host or web plane instead (docs/conventions.md, Tests)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "options": {
+    "reportUnusedDisableDirectives": "error"
+  },
   "env": {
     "builtin": true
   },

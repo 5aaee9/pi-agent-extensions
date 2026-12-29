@@ -5,11 +5,11 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { calculateCost, type Model, type Tool, type Usage } from "@earendil-works/pi-ai";
-import {
-  type ExtensionAPI,
-  type ExtensionContext,
-  type SessionBeforeCompactEvent,
-  type SessionEntry,
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  SessionBeforeCompactEvent,
+  SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 
 import { preserveCodexDeveloperPrompt } from "./codex-developer-role.ts";

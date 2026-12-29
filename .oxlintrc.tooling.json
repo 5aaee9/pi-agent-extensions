@@ -19,7 +19,15 @@
     "typescript/no-unsafe-argument": "error",
     "typescript/strict-boolean-expressions": "error",
     "typescript/switch-exhaustiveness-check": "error",
-    "typescript/ban-ts-comment": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": true,
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false
+      }
+    ],
     "typescript/restrict-template-expressions": "error",
     "typescript/no-unnecessary-condition": "error",
     "typescript/prefer-nullish-coalescing": "error",
