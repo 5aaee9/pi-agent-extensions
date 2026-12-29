@@ -120,13 +120,18 @@ void test("rejects negation globs in package files (historical pi-todo 38fa46d /
   });
 });
 
-void test("rejects shipped Pi .ts source omitted from files allowlist", () => {
+void test("rejects shipped Pi .ts source omitted from files allowlist while allowing unpublished formal/", () => {
   withFixture((root) => {
     writeFile(root, "pi-sample/helper.ts", "export const helper = 1;\n");
+    writeFile(root, "pi-sample/formal/verify.ts", "export const verify = 1;\n");
     const problems = checkRepoInvariants(root);
     assert.ok(
       problems.some((problem) => problem.includes('add shipped source "helper.ts"')),
       `expected missing source error, got: ${problems.join("\n")}`,
+    );
+    assert.ok(
+      !problems.some((problem) => problem.includes("formal/verify.ts")),
+      `expected formal/verify.ts to be treated as unpublished, got: ${problems.join("\n")}`,
     );
   });
 });
