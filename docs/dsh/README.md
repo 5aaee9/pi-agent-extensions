@@ -59,7 +59,7 @@ Pi cannot load a dsh package, so its manifest declares its own check, which `npm
 "release": { "smoke": "test/smoke-release.ts" }
 ```
 
-The script is a relative `.ts` path, runs from the version commit's worktree under `node` with the installed package directory as its only argument, and must exit 0; its own output is the failure detail shown when it does not. It is the package's replacement for the Pi load and nothing else: the tarball inspection, the isolated install, the version, the upload, the tag and the Release are unchanged. A package that declares neither Pi resources nor `release.smoke` fails its plan, naming both, because nothing would verify what it publishes.
+The script is a relative `.ts` path, runs from the version commit's worktree under `node` with the installed package directory as its only argument, and must exit 0; its own output is the failure detail shown when it does not. It is the package's replacement for the Pi load and nothing else: the tarball inspection, the isolated install, the version, the upload, and the tag are unchanged. A package that declares neither Pi resources nor `release.smoke` fails its plan, naming both, because nothing would verify what it publishes.
 
 Such a package declares its host packages as `"*"` peers, and npm resolves peers against the registry while installing the tarball, which fails when those prereleases conflict. So a package with a `dsh` manifest is installed with `--omit=peer --legacy-peer-deps` instead of `--omit=peer`: the tarball still lands alone in the empty directory, and the declared check decides whether what landed is usable.
 

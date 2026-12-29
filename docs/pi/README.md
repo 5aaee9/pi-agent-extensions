@@ -12,7 +12,7 @@ pi-<topic>/
 ├── LICENSE             MIT, shipped in the tarball
 ├── index.ts            extension entry: default export function (pi: ExtensionAPI)
 ├── *.ts                implementation modules next to index.ts, kept free of Pi API where possible
-├── data/               optional bundled data (pi-model-trace ships data/unified_bank.json)
+├── data/               optional bundled data (pi-model-trace ships data/dubias/unified_bank.json)
 ├── test/
 │   └── *.test.ts       Vitest tests
 ├── tsconfig.json       the package's strict compiler settings (noEmit; typecheck only)
