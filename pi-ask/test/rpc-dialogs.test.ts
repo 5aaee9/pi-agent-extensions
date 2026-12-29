@@ -1,4 +1,5 @@
 // The tool in Pi's RPC mode, with this test as the client that answers its dialogs.
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { type DialogResponder, record, runAskTool } from "./host-plane.ts";
 
@@ -82,16 +83,46 @@ describe("asking through RPC dialogs", () => {
 
   it("goes on without an answer when the client never responds", async () => {
     const run = await ask([single], () => undefined, { questionTimeoutSeconds: 1 });
-    expect(run.dialogs[0]).toMatchObject({ timeout: 1000 });
+    expect(run.dialogs[0]).not.toHaveProperty("timeout");
     expect(run.details).toMatchObject({ cancelled: true, timedOut: true, answers: {} });
     expect(run.text).toContain("did not answer in time");
   });
 
+  it("reports a plain user cancel when the client closes before the timeout", async () => {
+    const run = await ask([single], picks(undefined), { questionTimeoutSeconds: 1 });
+    expect(run.details).toMatchObject({ cancelled: true, answers: {} });
+    expect(run.details.timedOut).toBeUndefined();
+    expect(run.text).toBe("User cancelled the ask flow");
+  });
+
   it("waits for a required question, and after the first response", async () => {
     const config = { questionTimeoutSeconds: 1 };
-    const required = await ask([{ ...single, required: true }], picks("1. Fast"), config);
+    const required = await ask(
+      [{ ...single, required: true }],
+      async (request, index) => {
+        await delay(1200);
+        return picks("1. Fast")(request, index);
+      },
+      config,
+    );
     expect(required.dialogs[0]).not.toHaveProperty("timeout");
-    const present = await ask([single, multi], picks("1. Fast", undefined), config);
+    expect(required.details).toMatchObject({
+      cancelled: false,
+      answers: { goal: { values: ["fast"] } },
+    });
+
+    const present = await ask(
+      [single, multi],
+      async (request, index) => {
+        if (index === 1) await delay(1200);
+        return picks("1. Fast", "2. [ ]", "Done (1 selected)")(request, index);
+      },
+      config,
+    );
     expect(present.dialogs[1]).not.toHaveProperty("timeout");
+    expect(present.details).toMatchObject({
+      cancelled: false,
+      answers: { goal: { values: ["fast"] }, checks: { values: ["safe"] } },
+    });
   });
 });

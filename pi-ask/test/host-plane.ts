@@ -148,12 +148,17 @@ export async function createAskPlane(payloads: readonly unknown[]) {
 export type DialogResponder = (
   request: Record<string, unknown>,
   index: number,
-) => Record<string, unknown> | undefined;
+) => Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined>;
 
 /** Runs the tool in JSON mode, or in RPC mode when `rpc` says how its client answers dialogs. */
 export async function runAskTool(
   payloads: readonly unknown[],
-  rpc?: { respond: DialogResponder; config?: Record<string, unknown> },
+  rpc?: {
+    respond: DialogResponder;
+    config?: Record<string, unknown>;
+    extraArgs?: readonly string[];
+    env?: NodeJS.ProcessEnv;
+  },
 ) {
   const mode = rpc ? "rpc" : "json";
   const plane = await createAskPlane(payloads);
@@ -167,10 +172,17 @@ export async function runAskTool(
   let pending = "";
   const child = spawn(
     process.execPath,
-    [hostCli(), ...plane.args, "--mode", mode, ...(mode === "json" ? ["Ask the questions"] : [])],
+    [
+      hostCli(),
+      ...plane.args,
+      ...(rpc?.extraArgs ?? []),
+      "--mode",
+      mode,
+      ...(mode === "json" ? ["Ask the questions"] : []),
+    ],
     {
       cwd: plane.root,
-      env: plane.env,
+      env: { ...plane.env, ...rpc?.env },
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
     },
@@ -200,11 +212,14 @@ export async function runAskTool(
       const event = record(JSON.parse(line));
       if (event.type !== "extension_ui_request" || !("options" in event || "placeholder" in event))
         continue;
-      const response = rpc?.respond(event, dialogs.push(event) - 1);
-      if (response)
-        child.stdin.write(
-          `${JSON.stringify({ type: "extension_ui_response", id: event.id, ...response })}\n`,
-        );
+      const dialogIndex = dialogs.push(event) - 1;
+      void Promise.resolve(rpc?.respond(event, dialogIndex)).then((response) => {
+        if (response && !child.stdin.destroyed && child.stdin.writable) {
+          child.stdin.write(
+            `${JSON.stringify({ type: "extension_ui_response", id: event.id, ...response })}\n`,
+          );
+        }
+      });
     }
     if (mode === "rpc" && stdout.includes('"type":"agent_end"')) child.stdin.end();
   });
