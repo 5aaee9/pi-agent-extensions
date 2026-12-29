@@ -38,7 +38,7 @@ import {
   toggleSkipCurrentQuestion,
 } from "../state/transitions.ts";
 import type { AskParams, AskResult, AskState } from "../types.ts";
-import { startAnswerTimer } from "./answer-timer.ts";
+import { type AnswerTimer, startAnswerTimer } from "./answer-timer.ts";
 import { maybeAutoSubmitState } from "./auto-submit.ts";
 import { runDialogFlow } from "./dialog-flow.ts";
 import { matchesKeys } from "../constants/keymaps.ts";
@@ -81,6 +81,9 @@ export async function runAskFlow(
       presentSingleAsMulti: options.presentSingleAsMulti ?? config.behaviour.presentSingleAsMulti,
     });
   const timeoutSeconds = options.timeoutSeconds ?? 0;
+  if (options.signal?.aborted) {
+    return toAskResult(dismissFlow(initialState));
+  }
   if (ctx.mode !== "tui") {
     return ctx.hasUI
       ? runDialogFlow(ctx, initialState, {
@@ -106,6 +109,7 @@ export async function runAskFlow(
         done,
         initialState,
         remote: options.remote,
+        signal: options.signal,
         theme,
         timeoutSeconds,
         tui,
@@ -121,6 +125,7 @@ function createAskFlowController(args: {
   done: (result: AskResult) => void;
   initialState: AskState;
   remote?: AskFlowOptions["remote"];
+  signal?: AbortSignal;
   theme: Theme;
   timeoutSeconds: number;
   tui: Tui;
@@ -138,7 +143,10 @@ function createAskFlowController(args: {
   let settingsOpen = false;
   let collapsed = false;
   let suppressAutoInputForSelection = false;
+  let finished = false;
   let remoteFlow: RemoteAskFlowHandle | undefined;
+  let answerTimer: AnswerTimer | undefined;
+  let unsubscribeConfig: (() => void) | undefined;
 
   const syncSelection = () => {
     if (!suppressAutoInputForSelection) {
@@ -153,21 +161,43 @@ function createAskFlowController(args: {
     }
   };
 
+  const cleanup = () => {
+    args.signal?.removeEventListener("abort", onAbort);
+    notificationLifetime.abort();
+    answerTimer?.stop();
+    unsubscribeConfig?.();
+  };
+
+  const finish = (nextState: AskState) => {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    state = nextState;
+    cleanup();
+    const result = toAskResult(state);
+    remoteFlow?.complete(result);
+    done(result);
+  };
+
   const maybeFinish = () => {
     if (!state.completed) {
       return;
     }
-    notificationLifetime.abort();
-    answerTimer.stop();
-    const result = toAskResult(state);
-    remoteFlow?.complete(result);
-    done(result);
+    finish(state);
+  };
+
+  const onAbort = () => {
+    finish(dismissFlow(state));
   };
 
   const commitState = (
     nextState: AskState,
     options: { finish?: boolean; syncSelection?: boolean } = {},
   ) => {
+    if (finished) {
+      return;
+    }
     if (nextState.activeTabIndex !== state.activeTabIndex) {
       configNotice = undefined;
       dismissNotice = undefined;
@@ -177,10 +207,12 @@ function createAskFlowController(args: {
     if (options.syncSelection !== false) {
       syncSelection();
     }
-    state = maybeAutoSubmitState(state, config);
+    if (options.finish) {
+      state = maybeAutoSubmitState(state, config);
+    }
     hydrateEditor();
     tui.requestRender();
-    if (options.finish) {
+    if (options.finish || state.completed) {
       maybeFinish();
     }
   };
@@ -211,7 +243,9 @@ function createAskFlowController(args: {
     settingsOpen = true;
     showAskSettings(ctx).finally(() => {
       settingsOpen = false;
-      tui.requestRender();
+      if (!finished) {
+        tui.requestRender();
+      }
     });
   };
 
@@ -249,49 +283,61 @@ function createAskFlowController(args: {
     commitState(result.state, { finish: true });
   };
 
-  const answerTimer = startAnswerTimer({
-    seconds: args.timeoutSeconds,
-    onExpire: () => commitState(expireFlow(state), { finish: true, syncSelection: false }),
-    onTick: () => tui.requestRender(),
-  });
+  if (args.signal?.aborted) {
+    onAbort();
+  } else {
+    args.signal?.addEventListener("abort", onAbort, { once: true });
 
-  const unsubscribeConfig = getAskConfigStore().subscribe((nextConfig) => {
-    config = nextConfig;
-    configNotice = undefined;
-    state = maybeAutoSubmitState(state, config);
-    tui.requestRender();
-    maybeFinish();
-  });
-
-  editor.onSubmit = (value) => commitState(submitEditorDraft(state, value), { finish: true });
-
-  if (args.remote) {
-    remoteFlow = args.remote.runtime.startFlow({
-      source: args.remote.source,
-      toolCallId: args.remote.toolCallId,
-      title: state.title,
-      questions: state.questions,
-      onSubmit(response) {
-        const resolution = applyRemoteAskResponse(state, response);
-        if (!resolution.ok) {
-          return resolution;
-        }
-        commitState(resolution.state, { finish: true });
-        return { ok: true };
-      },
+    answerTimer = startAnswerTimer({
+      seconds: args.timeoutSeconds,
+      onExpire: () => commitState(expireFlow(state), { finish: true, syncSelection: false }),
+      onTick: () => tui.requestRender(),
     });
-  }
 
-  syncSelection();
-  const initialQuestion = getCurrentQuestion(state);
-  if (initialQuestion) {
-    notifyQuestionWaiting(
-      config,
-      createQuestionWaitingNotification(initialQuestion),
-      notificationLifetime.signal,
-    ).catch(() => {
-      // Notification failures are best-effort and must not affect the ask flow.
+    unsubscribeConfig = getAskConfigStore().subscribe((nextConfig) => {
+      if (finished) {
+        return;
+      }
+      config = nextConfig;
+      configNotice = undefined;
+      state = maybeAutoSubmitState(state, config);
+      tui.requestRender();
+      maybeFinish();
     });
+
+    editor.onSubmit = (value) => commitState(submitEditorDraft(state, value), { finish: true });
+
+    if (args.remote) {
+      remoteFlow = args.remote.runtime.startFlow({
+        source: args.remote.source,
+        toolCallId: args.remote.toolCallId,
+        title: state.title,
+        questions: state.questions,
+        onSubmit(response) {
+          if (finished) {
+            return { ok: false, error: "flow_not_found", message: "Ask flow is not active." };
+          }
+          const resolution = applyRemoteAskResponse(state, response);
+          if (!resolution.ok) {
+            return resolution;
+          }
+          commitState(resolution.state, { finish: true });
+          return { ok: true };
+        },
+      });
+    }
+
+    syncSelection();
+    const initialQuestion = getCurrentQuestion(state);
+    if (initialQuestion) {
+      notifyQuestionWaiting(
+        config,
+        createQuestionWaitingNotification(initialQuestion),
+        notificationLifetime.signal,
+      ).catch(() => {
+        // Notification failures are best-effort and must not affect the ask flow.
+      });
+    }
   }
 
   return {
@@ -308,7 +354,7 @@ function createAskFlowController(args: {
       return renderAskScreen({
         config,
         editor,
-        footerNotice: answerTimer.notice() ?? dismissNotice ?? configNotice,
+        footerNotice: answerTimer?.notice() ?? dismissNotice ?? configNotice,
         reviewShortcutHint:
           isSubmitTab(state) && config.behaviour.doublePressReviewShortcuts
             ? getReviewShortcutHint(pendingReviewShortcutActionIndex)
@@ -322,7 +368,10 @@ function createAskFlowController(args: {
       editor.invalidate();
     },
     handleInput(data: string) {
-      answerTimer.stop();
+      if (finished) {
+        return;
+      }
+      answerTimer?.stop();
       if (matchesKeys(data, config.keymaps.global.collapse)) {
         collapsed = !collapsed;
         tui.requestRender();
@@ -453,10 +502,8 @@ function createAskFlowController(args: {
       }
     },
     dispose() {
-      notificationLifetime.abort();
-      answerTimer.stop();
+      cleanup();
       remoteFlow?.dispose();
-      unsubscribeConfig();
     },
   };
 }

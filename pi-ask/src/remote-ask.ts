@@ -96,6 +96,9 @@ export function createRemoteAskRuntime(events: EventBus): RemoteAskRuntime {
     const resolution: RemoteAskSubmitResolution = flow
       ? flow.onSubmit(response)
       : { ok: false, error: "flow_not_found", message: "Ask flow is not active." };
+    if (resolution.ok) {
+      activeFlows.delete(flowId);
+    }
 
     events.emit(PI_ASK_SUBMIT_RESULT_EVENT, {
       version: 1,

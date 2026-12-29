@@ -9,20 +9,20 @@ Run TLC against the TLA+ specification in `pi-ask/formal/AskFlow.tla` whenever a
 
 ## Coverage and sync commit
 
-- **Sync commit SHA**: `f044e66b28297ef2ffe168017d1a8e62ce938939`
+- **Sync commit SHA**: `925fa704c52a5318fe6a539bdebc521b9ee88d1b`
 - **Covered files and functions**:
   - `pi-ask/src/ask-tool.ts`: `executeAskTool` (required-question timeout override and `signal` forwarding)
-  - `pi-ask/src/remote-ask.ts`: `createRemoteAskRuntime` (`activeFlows`, `startFlow`, `PI_ASK_SUBMIT_EVENT` -> `onSubmit` -> `PI_ASK_SUBMIT_RESULT_EVENT`, `complete`, `dispose`)
-  - `pi-ask/src/ui/dialog-flow.ts`: `runDialogFlow`, `settle`, `show`, `askQuestions`, `askQuestion`
-  - `pi-ask/src/ui/controller.ts`: `runAskFlow`, `createAskFlowController` (`commitState`, `maybeFinish`, `handleInput`, `answerTimer`, `remoteFlow`, `dispose`)
-  - `pi-ask/src/ui/auto-submit.ts`: `maybeAutoSubmitState`
+  - `pi-ask/src/remote-ask.ts`: `createRemoteAskRuntime` (`activeFlows`, `startFlow`, `PI_ASK_SUBMIT_EVENT` -> `onSubmit` -> synchronous `activeFlows.delete` on `ok` -> `PI_ASK_SUBMIT_RESULT_EVENT`, `complete`, `dispose`)
+  - `pi-ask/src/ui/dialog-flow.ts`: `runDialogFlow`, `settle` (synchronous `clearTimer`, `remoteFlow.complete`, and `closing.abort`), `onExternalAbort`, `show` (signal-only, no duplicate dialog timeout), `askQuestions`, `askQuestion`
+  - `pi-ask/src/ui/controller.ts`: `runAskFlow` (pre-aborted signal short-circuit and `signal` forwarding), `createAskFlowController` (`cleanup`, `finish`, `maybeFinish`, `onAbort`, `commitState` with finish-gated `maybeAutoSubmitState`, `handleInput`, `answerTimer`, `remoteFlow`, `dispose`)
+  - `pi-ask/src/ui/auto-submit.ts`: `maybeAutoSubmitState` (submit-view guard)
   - `pi-ask/src/ui/answer-timer.ts`: `startAnswerTimer`
   - `pi-ask/src/state/transitions.ts`: `moveTab`, `toggleCurrentMultiOption`, `confirmCurrentSelection`, `applyNumberShortcut`, `toggleSkipCurrentQuestion`, `dismissFlow`, `expireFlow`
 
 Check whether covered files drifted after the sync commit before you trust a pass:
 
 ```bash
-git log --oneline f044e66b28297ef2ffe168017d1a8e62ce938939..HEAD -- \
+git log --oneline 925fa704c52a5318fe6a539bdebc521b9ee88d1b..HEAD -- \
   pi-ask/src/ask-tool.ts \
   pi-ask/src/remote-ask.ts \
   pi-ask/src/ui/dialog-flow.ts \
@@ -68,16 +68,16 @@ node pi-ask/formal/verify.ts --config tui-signal
 
 Read every TLC result with the pstack `/statechart` skill so counterexamples appear as shortest paths in plain words and passing models appear as state charts without requiring the reader to learn TLA+.
 
-## Baseline at sync commit `f044e66`
+## Baseline
 
-- `--config rpc-base` (`Mode = "rpc"`, `NumQuestions = 2`, `TimeoutConfigured = TRUE`, `ModelRemote = FALSE`, `ModelDualTimerRace = FALSE`, `ModelSignal = TRUE`): **PASS** (197 states generated, 108 distinct states, depth 7). All safety invariants, deadlock check, and `ToolAbortEventuallyFinishes` hold.
+- `--config rpc-base` (`Mode = "rpc"`, `NumQuestions = 2`, `TimeoutConfigured = TRUE`, `ModelRemote = FALSE`, `ModelDualTimerRace = FALSE`, `ModelSignal = TRUE`): **PASS** (212 states generated, 104 distinct states, depth 7). All safety invariants, deadlock check, and `ToolAbortEventuallyFinishes` hold.
 - `--config tui-base` (`Mode = "tui"`, `NumQuestions = 2`, `TimeoutConfigured = TRUE`, `AutoSubmit = FALSE`, `ModelRemote = TRUE`, `MaxRemoteSubmits = 2`, `ModelSignal = FALSE`): **PASS** (450 states generated, 149 distinct states, depth 5). All safety invariants and deadlock check hold.
-- `--config rpc-remote` (`Mode = "rpc"`, `NumQuestions = 1`, `TimeoutConfigured = TRUE`, `ModelRemote = TRUE`, `MaxRemoteSubmits = 2`): **KNOWN FINDING** (`AtMostOneAcceptedRemoteSubmit`, 3-state counterexample: `Init -> RpcRemoteSubmit -> RpcRemoteSubmit`; also violates `AcceptedRemoteSubmitDeterminesOutcome` with `MaxRemoteSubmits = 1` in 5 states: `Init -> RpcTimerExpire -> RpcRemoteSubmit -> RpcDialogAbortWakeup -> RpcAskQuestionsStep`). In `dialog-flow.ts:34-37, 68-82`, `settle()` defers `remoteFlow.complete()` until `askQuestions` resumes in a later microtask, so `flowId` remains in `activeFlows` and subsequent remote submissions receive `{ ok: true }` while `settled ??= state` silently drops them.
-- `--config rpc-timeout` (`Mode = "rpc"`, `NumQuestions = 1`, `TimeoutConfigured = TRUE`, `ModelDualTimerRace = TRUE`): **KNOWN FINDING** (`UntouchedTimeoutReportsTimedOut`, 3-state counterexample: `Init -> RpcDialogTimeoutBeatTimer -> RpcAskQuestionsStep`). In `dialog-flow.ts:39-55`, `runDialogFlow` arms its own `setTimeout` and passes the same `timeout: timeoutMs` to `ctx.ui.select`; if the dialog timeout resolves `undefined` first, `show()` calls `clearTimeout(timer)`, losing `expireFlow` and returning `{ cancelled: true }` without `timedOut: true`.
-- `--config tui-autosubmit` (`Mode = "tui"`, `NumQuestions = 1`, `AutoSubmit = TRUE`): **KNOWN FINDING** (`CompletedStateMustFinishFlow`, 3-state counterexample: `Init -> TuiUserToggleMulti -> TuiUserMoveTab`). In `controller.ts:167-186, 354, 427`, `commitState` runs `maybeAutoSubmitState` unconditionally (setting `state.completed = true`), but only calls `maybeFinish()` when `options.finish` is `true`, which `moveTab` / `editMoveTab` omit. The form stays open with `state.completed = true`, and navigating back to Q1 and pressing `2` submits prematurely.
-- `--config tui-signal` (`Mode = "tui"`, `NumQuestions = 1`, `ModelSignal = TRUE`): **KNOWN FINDING** (`ToolAbortEventuallyFinishes`, 4-state lasso counterexample after `ToolSignalAbort`). In `controller.ts:71-115`, `runAskFlow` passes `options.signal` to `runDialogFlow`, but omits `options.signal` in TUI mode (`createAskFlowController`), so aborting the tool signal never closes the TUI form.
+- `--config rpc-remote` (`Mode = "rpc"`, `NumQuestions = 1`, `TimeoutConfigured = TRUE`, `ModelRemote = TRUE`, `MaxRemoteSubmits = 2`): **PASS** (208 states generated, 113 distinct states, depth 6). `settle()` clears `timer` and calls `remoteFlow.complete()` synchronously (and `remote-ask.ts` deletes `flowId` on `ok`), so concurrent or post-timeout remote submissions are rejected with `flow_not_found`.
+- `--config rpc-timeout` (`Mode = "rpc"`, `NumQuestions = 1`, `TimeoutConfigured = TRUE`, `ModelDualTimerRace = TRUE`): **PASS** (72 states generated, 35 distinct states, depth 4). `show()` passes only `{ signal }` (no duplicate dialog `timeout`), so untouched expiry always runs `settle(expireFlow)` and reports `timedOut: true`.
+- `--config tui-autosubmit` (`Mode = "tui"`, `NumQuestions = 1`, `AutoSubmit = TRUE`): **PASS** (37 states generated, 12 distinct states, depth 4). `commitState` runs `maybeAutoSubmitState` only when `options.finish` is `true` and finishes whenever `state.completed` becomes `true`, eliminating the zombie completed state.
+- `--config tui-signal` (`Mode = "tui"`, `NumQuestions = 1`, `ModelSignal = TRUE`): **PASS** (64 states generated, 23 distinct states, depth 4). `runAskFlow` short-circuits on a pre-aborted signal and `createAskFlowController` listens to `options.signal` to finish cleanly and remove its listener.
 
-Do not weaken any invariant or property to hide these findings. All four findings reproduce 1-to-1 against the real `pi-ask` code.
+All seven safety invariants, deadlock checks, and `ToolAbortEventuallyFinishes` hold across all six configurations. Do not weaken any invariant or property if a future change introduces a failure.
 
 ## Distinguish a real bug from a modeling error
 

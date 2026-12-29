@@ -29,36 +29,37 @@ export async function runDialogFlow(
   initialState: AskState,
   options: { remote?: RemoteAskFlowOptions; signal?: AbortSignal; timeoutSeconds: number },
 ): Promise<AskResult> {
-  const closing = new AbortController();
-  let settled: AskState | undefined;
-  const settle = (state: AskState) => {
-    settled ??= state;
-    closing.abort();
-  };
-
-  const timeoutMs = options.timeoutSeconds * 1000;
-  let timer: NodeJS.Timeout | undefined;
-  if (timeoutMs > 0) {
-    timer = setTimeout(() => settle(expireFlow(initialState)), timeoutMs);
+  if (options.signal?.aborted) {
+    return toAskResult(dismissFlow(initialState));
   }
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, closing.signal])
-    : closing.signal;
-  /** Any response shows that someone is there, so only the first dialog can run out. */
-  const show = async <T>(
-    dialog: (opts: { signal: AbortSignal; timeout?: number }) => Promise<T>,
-  ) => {
-    const response = await dialog({ signal, ...(timer ? { timeout: timeoutMs } : {}) });
+
+  const closing = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  let remoteFlow: RemoteAskFlowHandle | undefined;
+  let settled: AskResult | undefined;
+
+  const clearTimer = () => {
     clearTimeout(timer);
     timer = undefined;
-    return response;
-  };
-  const dialogs: Dialogs = {
-    input: (title, placeholder) => show((opts) => ctx.ui.input(title, placeholder, opts)),
-    select: (title, entries) => show((opts) => ctx.ui.select(title, entries, opts)),
   };
 
-  let remoteFlow: RemoteAskFlowHandle | undefined;
+  const settle = (state: AskState): boolean => {
+    if (settled) {
+      return false;
+    }
+    clearTimer();
+    const result = toAskResult(state);
+    settled = result;
+    remoteFlow?.complete(result);
+    closing.abort();
+    return true;
+  };
+
+  const onExternalAbort = () => {
+    settle(dismissFlow(initialState));
+  };
+  options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
   if (options.remote) {
     remoteFlow = options.remote.runtime.startFlow({
       source: options.remote.source,
@@ -66,6 +67,9 @@ export async function runDialogFlow(
       title: initialState.title,
       questions: initialState.questions,
       onSubmit(response) {
+        if (settled) {
+          return { ok: false, error: "flow_not_found", message: "Ask flow is not active." };
+        }
         const { state, ...resolution } = applyRemoteAskResponse(initialState, response);
         if (resolution.ok) {
           settle(state);
@@ -75,13 +79,34 @@ export async function runDialogFlow(
     });
   }
 
+  const timeoutMs = options.timeoutSeconds * 1000;
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => settle(expireFlow(initialState)), timeoutMs);
+  }
+
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, closing.signal])
+    : closing.signal;
+  /** Any response shows that someone is there, so only the first dialog can run out. */
+  const show = async <T>(dialog: (opts: { signal: AbortSignal }) => Promise<T>) => {
+    const response = await dialog({ signal });
+    clearTimer();
+    return response;
+  };
+  const dialogs: Dialogs = {
+    input: (title, placeholder) => show((opts) => ctx.ui.input(title, placeholder, opts)),
+    select: (title, entries) => show((opts) => ctx.ui.select(title, entries, opts)),
+  };
+
   try {
-    const finalState = await askQuestions(dialogs, initialState, () => settled);
-    const result = toAskResult(finalState);
-    remoteFlow?.complete(result);
-    return result;
+    const finalState = await askQuestions(dialogs, initialState, () => settled, settle);
+    if (!settled && finalState) {
+      settle(finalState);
+    }
+    return settled ?? toAskResult(finalState ?? dismissFlow(initialState));
   } finally {
-    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onExternalAbort);
+    clearTimer();
     remoteFlow?.dispose();
   }
 }
@@ -89,18 +114,20 @@ export async function runDialogFlow(
 async function askQuestions(
   dialogs: Dialogs,
   state: AskState,
-  settled: () => AskState | undefined,
-): Promise<AskState> {
+  settled: () => AskResult | undefined,
+  onResolve: (finalState: AskState) => void,
+): Promise<AskState | undefined> {
   const answers: Record<string, RemoteAskAnswer> = {};
   for (let index = 0; index < state.questions.length; index++) {
     const question = state.questions[index];
     const outcome = await askQuestion(dialogs, question, dialogTitle(state, index));
-    const settledState = settled();
-    if (settledState) {
-      return settledState;
+    if (settled()) {
+      return undefined;
     }
     if (outcome.kind === "cancel") {
-      return dismissFlow(state, outcome.reason);
+      const dismissed = dismissFlow(state, outcome.reason);
+      onResolve(dismissed);
+      return dismissed;
     }
     answers[question.id] = outcome.answer;
   }
@@ -108,6 +135,7 @@ async function askQuestions(
   if (!answered.ok) {
     throw new Error(answered.message);
   }
+  onResolve(answered.state);
   return answered.state;
 }
 

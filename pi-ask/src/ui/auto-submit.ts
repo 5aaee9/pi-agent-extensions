@@ -7,7 +7,8 @@ export function maybeAutoSubmitState(state: AskState, config: AskConfig): AskSta
     !config.behaviour.autoSubmitWhenAnsweredWithoutNotes ||
     state.completed ||
     state.cancelled ||
-    !isSubmitTab(state)
+    !isSubmitTab(state) ||
+    state.view.kind !== "submit"
   ) {
     return state;
   }
