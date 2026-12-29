@@ -9,17 +9,19 @@ Run TLC against the TLA+ specification in `dsh-prompt-suggestions/formal/PromptS
 
 ## Coverage and sync commit
 
-- **Sync commit SHA**: `c8924f5ca44ec45ea1398f6108bb1385148a4fa5`
+- **Sync commit SHA**: `1eae35f6be0b5856f2dd153c9aed9dba733c19d1`
 - **Covered files and functions**:
-  - `dsh-prompt-suggestions/src/host/engine.ts`: `SuggestionEngine.observe`, `SuggestionEngine.request`, `SuggestionEngine.startGeneration`, `SuggestionEngine.runGeneration`, `SuggestionEngine.finish`, `SuggestionEngine.cancel`, `SuggestionEngine.reset`, `SuggestionEngine.notify`, `SuggestionEngine.waitForChange`, `replyOf`
-  - `dsh-prompt-suggestions/src/client/overlay.tsx`: `SuggestionOverlay` (`lifetimeRef` abort effect, query effect and `latest` guard, `hide()`, `next()` for Down Arrow)
-  - `dsh-prompt-suggestions/src/client/query.ts`: `awaitSuggestion` (`pending` retry loop and `RETRY_MS` sleep)
+  - `dsh-prompt-suggestions/src/host/engine.ts`: `SuggestionEngine.observe`, `SuggestionEngine.request` (`watcherId`, `leave`, `another`, `anotherWait`), `SuggestionEngine.startGeneration`, `SuggestionEngine.runGeneration`, `SuggestionEngine.finish`, `SuggestionEngine.cancel`, `SuggestionEngine.reset`, `SuggestionEngine.notify`, `SuggestionEngine.waitForChange`, `replyOf`
+  - `dsh-prompt-suggestions/src/host/route.ts`: `handleSuggestionRequest` (`watcherId`, `leave`, `another`, `anotherWait` parsing)
+  - `dsh-prompt-suggestions/src/client/overlay.tsx`: `SuggestionOverlay` (`lifetimeRef` + `watcherRef` abort/leave effect, query effect and `latest` guard, `hide()`, `next()` for Down Arrow)
+  - `dsh-prompt-suggestions/src/client/query.ts`: `awaitSuggestion` (`pending` retry loop, `RETRY_MS` sleep, and `anotherWait` retries), `leaveSuggestion`
 
 Check whether covered files drifted after the sync commit before you trust a pass:
 
 ```bash
-git log --oneline c8924f5ca44ec45ea1398f6108bb1385148a4fa5..HEAD -- \
+git log --oneline 1eae35f6be0b5856f2dd153c9aed9dba733c19d1..HEAD -- \
   dsh-prompt-suggestions/src/host/engine.ts \
+  dsh-prompt-suggestions/src/host/route.ts \
   dsh-prompt-suggestions/src/client/overlay.tsx \
   dsh-prompt-suggestions/src/client/query.ts
 ```
@@ -53,13 +55,13 @@ node dsh-prompt-suggestions/formal/verify.ts --config another
 
 Read every TLC result with the pstack `/statechart` skill so counterexamples appear as shortest paths in plain words and passing models appear as state charts without requiring the reader to learn TLA+.
 
-## Baseline at sync commit `c8924f5`
+## Baseline
 
-- `--config single` (`Pages = {"p1"}`, `MaxTurns = 2`, `MaxRequestsPerTurn = 2`, `WaitForMountWatch = TRUE`, `ModelAnother = FALSE`): **PASS** (52,075 states generated, 10,431 distinct states, depth 21).
-- `--config multi` (`Pages = {"p1", "p2"}`, `MaxTurns = 1`, `WaitForMountWatch = TRUE`, `ModelAnother = FALSE`): **KNOWN FINDING** (`NoLostSuggestionForOpenPage`, 10-state counterexample). `SuggestionEngine.request` checks only `state.waiters.size === 0` at the instant Page 2 aborts. If Page 1 is still open on the same session while its post-turn query is in transit or sleeping in `RETRY_MS`, Host cancels the in-flight generation and clears `completedTurn`, leaving Page 1 permanently on `none`.
-- `--config another` (`Pages = {"p1"}`, `MaxTurns = 2`, `ModelAnother = TRUE`): **KNOWN FINDING** (`NoLostSuggestionForOpenPage`, 17-state counterexample). A delayed `another = true` query from Turn 1 can park on Turn 2's generation before the page observes `running = true`; `hide()` then aborts `anotherRef`, cancelling Turn 2's generation.
+- `--config single` (`Pages = {"p1"}`, `MaxTurns = 2`, `MaxRequestsPerTurn = 2`, `WaitForMountWatch = TRUE`, `ModelAnother = FALSE`): **PASS** (93,209 states generated, 18,239 distinct states, depth 21).
+- `--config multi` (`Pages = {"p1", "p2"}`, `MaxTurns = 1`, `MaxRequestsPerTurn = 2`, `WaitForMountWatch = TRUE`, `ModelAnother = FALSE`): **PASS** (6,905 states generated, 1,398 distinct states, depth 20).
+- `--config another` (`Pages = {"p1"}`, `MaxTurns = 2`, `MaxRequestsPerTurn = 2`, `WaitForMountWatch = TRUE`, `ModelAnother = TRUE`): **PASS** (530,115 states generated, 97,821 distinct states, depth 31), including decoupled waiter wake-up (`woken`) and repeated Down Arrow presses past `MaxRequestsPerTurn`.
 
-Do not weaken any invariant to hide these findings. Both traces reproduce against the real `SuggestionEngine` via `dsh-prompt-suggestions/test/host-plane.ts`.
+All four safety invariants and deadlock checks hold across all three configurations. Do not weaken any invariant if a future change introduces a failure.
 
 ## Distinguish a real bug from a modeling error
 
@@ -80,6 +82,6 @@ When TLC reports a counterexample:
 ## Scope bounds and what is not covered
 
 - Models one session, up to 2 pages, up to 2 turns, and `MaxRequestsPerTurn = 2` (production `MAX_REQUESTS_PER_TURN` is 4).
-- Assumes `WaitForMountWatch = TRUE` (the initial mount query reaches Host before Turn 1 starts, matching `gatedSession()` in `test/client-plane-support.ts`); if Turn 1 finishes before the mount HTTP POST reaches Host, `engine.observe` skips generation because `this.states.get(session.id)` is still `undefined`.
+- Assumes `WaitForMountWatch = TRUE` (each open page's initial mount query reaches Host before Turn 1 starts, matching `gatedSession()` in `test/client-plane-support.ts`, and in multi-page mode each open page checks in during the running turn after `turn/start` rotates `watchers` into `priorWatchers`). If Turn 1 finishes before the mount HTTP POST reaches Host, `engine.observe` skips generation because `this.states.get(session.id)` is still `undefined`.
 - Assumes live `enabled = true`, valid prediction input, non-empty non-duplicate model output, and no transport failures exhausting `MAX_TRANSPORT_FAILURES`.
-- Does not cover prompt framing (`history.ts`), route/effort selection (`generate.ts`), HTTP envelope parsing (`route.ts`), DOM positioning (`ghost.ts`), keyboard shortcuts (`input.ts`), or whether the product specification itself matches user intent.
+- Does not cover prompt framing (`history.ts`), route/effort selection (`generate.ts`), HTTP envelope validation errors (`route.ts`), DOM positioning (`ghost.ts`), keyboard shortcuts (`input.ts`), or whether the product specification itself matches user intent.
