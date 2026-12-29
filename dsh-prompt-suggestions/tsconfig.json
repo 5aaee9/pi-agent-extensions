@@ -17,6 +17,7 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "test/**/*.ts",
+    "formal/**/*.ts",
     "tsdown.config.ts",
     "vitest.config.ts"
   ]
