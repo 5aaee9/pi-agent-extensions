@@ -28,6 +28,35 @@ function lastNotification(real: RealSession): RealSession["notifications"][numbe
   return real.notifications.at(-1);
 }
 
+function emitTurnEndBoundary(real: RealSession) {
+  const assistantEntry = [...real.session.sessionManager.getBranch()]
+    .reverse()
+    .find((entry) => entry.type === "message" && entry.message.role === "assistant");
+  if (assistantEntry?.type !== "message") {
+    throw new Error("Expected a seeded assistant message entry");
+  }
+  const projection = real.session.sessionManager.buildSessionProjection();
+  const boundaryContext = {
+    contextEntries: projection.entries,
+    contextMessages: projection.messages,
+    llmMessages: [],
+    pendingMessages: [],
+    canContinue: false,
+  };
+  return real.session.extensionRunner.emitBoundary(
+    {
+      type: "turn_end",
+      turnIndex: 0,
+      message: assistantEntry.message,
+      toolResults: [],
+      messageEntryId: assistantEntry.id,
+      toolResultEntryIds: [],
+      outcome: "completed",
+    },
+    () => boundaryContext,
+  );
+}
+
 describe("session-only commands", () => {
   it("preserves earlier boundary metadata and context omissions before its summary", async () => {
     const real = await plane.startSession({
@@ -283,6 +312,66 @@ describe("session-only commands", () => {
     expect(warning?.message).toMatch(/local model failure|500/);
     expect(real.statuses.get("autocompact")).toBeUndefined();
     expect(real.autocompactions()).toEqual([]);
+  });
+
+  it("skips boundary compaction and leaves no status when session_shutdown arrives during settings load", async () => {
+    const real = await plane.startSession({ tokens: 350_000 });
+    await real.command("300k");
+
+    const pending = emitTurnEndBoundary(real);
+    // One microtask lets emitBoundary finish awaiting buildContext and enter
+    // checkBoundary's async settings read before session_shutdown fires.
+    await Promise.resolve();
+    await real.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+
+    const boundary = await pending;
+    expect(boundary.entries).toEqual([]);
+    expect(plane.server.summaryRequests()).toBe(0);
+    expect(real.statuses.get("autocompact")).toBeUndefined();
+    expect(real.notifications.filter((entry) => entry.type === "warning")).toEqual([]);
+  });
+
+  it("skips idle-input compaction when session_shutdown arrives during settings load", async () => {
+    const real = await plane.startSession({ tokens: 350_000 });
+    await real.command("300k");
+
+    const pending = real.session.extensionRunner.emitInput("next prompt", undefined, "interactive");
+    await real.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+
+    await pending;
+    expect(plane.server.summaryRequests()).toBe(0);
+    expect(compactions(real)).toBe(0);
+    expect(real.notifications.filter((entry) => entry.type === "warning")).toEqual([]);
+  });
+
+  it("guards concurrent idle-input events against re-entrant compaction", async () => {
+    const real = await plane.startSession({ tokens: 350_000 });
+    await real.command("300k");
+
+    await Promise.all([
+      real.session.extensionRunner.emitInput("first", undefined, "interactive"),
+      real.session.extensionRunner.emitInput("second", undefined, "interactive"),
+    ]);
+
+    expect(plane.server.summaryRequests()).toBe(1);
+    expect(compactions(real)).toBe(1);
+    expect(real.notifications.filter((entry) => entry.type === "warning")).toEqual([]);
+  });
+
+  it("ignores stale boundary compaction when a new session starts during settings load", async () => {
+    const real = await plane.startSession({ tokens: 350_000 });
+    await real.command("300k");
+
+    const pending = emitTurnEndBoundary(real);
+    await Promise.resolve();
+    await real.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
+    await real.session.extensionRunner.emit({ type: "session_start", reason: "new" });
+
+    const boundary = await pending;
+    expect(boundary.entries).toEqual([]);
+    expect(plane.server.summaryRequests()).toBe(0);
+    expect(real.statuses.get("autocompact")).toBeUndefined();
+    expect(real.notifications.filter((entry) => entry.type === "warning")).toEqual([]);
   });
 });
 
