@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+### Patch Changes
+
+- Prevent rapid or concurrent `/continue`, `F5`, and `Alt+R` triggers from retrying the same interrupted turn more than once or injecting duplicate empty retry messages, and cancel pending retry waits on session shutdown or tree navigation.
+
 ## 0.2.3
 
 ### Patch Changes
