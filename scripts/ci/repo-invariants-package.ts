@@ -6,6 +6,7 @@ import { isRecord, isStringArray, type JsonRecord } from "../release/json.ts";
 
 const FORBIDDEN_FILES_ENTRIES = new Set([
   "test",
+  "formal",
   "openspec",
   "tsconfig.json",
   "tsconfig.build.json",
@@ -117,6 +118,7 @@ function checkMissingShippedSources(
       !TS_SOURCE_PATTERN.test(rel) ||
       rel.endsWith(".d.ts") ||
       rel.startsWith("test/") ||
+      rel.startsWith("formal/") ||
       CONFIG_TS_PATTERN.test(rel)
     ) {
       continue;
