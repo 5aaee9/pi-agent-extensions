@@ -8,7 +8,7 @@ offers.
 dsh plugin --profile web add @indexyz/dsh-custom-provider-reasoning-efforts
 ```
 
-This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.1`.
+This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.2`.
 The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.3.x, install
 `@indexyz/dsh-custom-provider-reasoning-efforts@0.4.1`.
 

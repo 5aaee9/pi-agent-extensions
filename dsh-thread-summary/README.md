@@ -2,7 +2,7 @@
 
 Generates a concise session title from the whole first user prompt with a configurable summary model. You can add your own title rules, and regenerate the title of any session from its menu.
 
-This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.1`.
+This release supports dsh `>=0.4.0-rc.1 <0.5.0-0` and is tested with `0.4.0-rc.2`.
 The dsh CLI requires Node.js `^24.22.3 || >=26.13.1`. For dsh 0.3.x, install
 `@indexyz/dsh-thread-summary@0.3.0`.
 
