@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+### Patch Changes
+
+- Keep native Codex compaction registered on Pi 1.12.0 when the host aliases pi-ai, so /openai-compress stays available and saved checkpoints still replay.
+
 ## 0.10.0
 
 ### Minor Changes
