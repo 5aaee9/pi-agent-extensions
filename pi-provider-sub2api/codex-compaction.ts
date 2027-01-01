@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { calculateCost, type Model, type Tool, type Usage } from "@earendil-works/pi-ai";
@@ -18,8 +18,10 @@ import type { RelayConfig } from "./types.ts";
 import { asRecord, discardResponse, errorMessage, isSafeModelId } from "./util.ts";
 
 // Pi's extension loader aliases the public pi-ai package root to its compat entrypoint.
-// Resolve our pinned serializer runtime first, then import its private modules by absolute
+// Resolve serializer runtime candidates first, then import private modules by absolute
 // URL so Jiti cannot rewrite subpaths as `compat.js/api/*`.
+// A successful resolve is not enough: Pi 1.12.0 can return its extension view, whose
+// directory does not contain those modules. Keep trying the other host lookups.
 // OMP aliases the same specifiers to a compat shim without these private modules, so load
 // everything optionally and skip native compaction when unavailable.
 type PrivateRuntime = {
@@ -31,20 +33,54 @@ type PrivateRuntime = {
   convertToLlm: (typeof import("@earendil-works/pi-coding-agent"))["convertToLlm"];
 };
 
-async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
+function canonicalRuntimeEntry(entry: string): string {
+  const url = entry.startsWith("file:") ? new URL(entry) : pathToFileURL(entry);
   try {
-    let runtimeEntry: string;
+    return pathToFileURL(realpathSync(fileURLToPath(url))).href;
+  } catch {
+    return url.href;
+  }
+}
+
+function piAiEntryFrom(from: string | URL): string | undefined {
+  try {
+    const manifest = findPackageJSON("@earendil-works/pi-ai", from);
+    if (!manifest) return undefined;
+    return new URL("./dist/index.js", pathToFileURL(manifest)).href;
+  } catch {
+    return undefined;
+  }
+}
+
+function candidateRuntimeEntries(): string[] {
+  const entries: string[] = [];
+  const seen = new Set<string>();
+  const add = (entry: string | undefined) => {
+    if (!entry) return;
+    const canonical = canonicalRuntimeEntry(entry);
+    if (seen.has(canonical)) return;
+    seen.add(canonical);
+    entries.push(canonical);
+  };
+
+  try {
+    add(import.meta.resolve("@earendil-works/pi-ai"));
+  } catch {
+    // Bundled Pi can hide the package from import.meta.resolve.
+  }
+  if (process.argv[1]) {
     try {
-      runtimeEntry = import.meta.resolve("@earendil-works/pi-ai");
+      add(piAiEntryFrom(pathToFileURL(realpathSync(process.argv[1]))));
     } catch {
-      if (!process.argv[1]) return undefined;
-      const manifest = findPackageJSON(
-        "@earendil-works/pi-ai",
-        pathToFileURL(realpathSync(process.argv[1])),
-      );
-      if (!manifest) return undefined;
-      runtimeEntry = new URL("./dist/index.js", pathToFileURL(manifest)).href;
+      // argv[1] may be missing or not a real filesystem path.
     }
+  }
+  add(piAiEntryFrom(import.meta.url));
+  return entries;
+}
+
+async function loadPrivateRuntimeFrom(runtimeEntry: string): Promise<PrivateRuntime | undefined> {
+  try {
     const sub = (rel: string) => import(new URL(rel, runtimeEntry).href);
     const [constrainedSampling, responsesShared, transcript, codingAgent] = await Promise.all([
       sub("./api/constrained-sampling.js"),
@@ -64,6 +100,14 @@ async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
   } catch {
     return undefined;
   }
+}
+
+async function loadPrivateRuntime(): Promise<PrivateRuntime | undefined> {
+  for (const runtimeEntry of candidateRuntimeEntries()) {
+    const runtime = await loadPrivateRuntimeFrom(runtimeEntry);
+    if (runtime) return runtime;
+  }
+  return undefined;
 }
 
 const privateRuntime = await loadPrivateRuntime();
