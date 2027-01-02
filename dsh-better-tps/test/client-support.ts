@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import type { Browser, BrowserContext, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
 
@@ -13,7 +15,7 @@ import {
   type WebPlane,
 } from "./web-plane.ts";
 
-const packageDir = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
+const packageDir = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 
 export const CONTROL = '[data-composer-stat="activity"]';
 

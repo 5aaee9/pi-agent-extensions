@@ -127,20 +127,16 @@ export function SpeedControl({
       style={{ anchorName }}
     >
       <style>{STYLES}</style>
-      {compact ? (
-        <span className="better-tps-pill">{content}</span>
-      ) : (
-        <button
-          type="button"
-          className="better-tps-pill"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {content}
-        </button>
-      )}
-      {open && !compact && (
+      <button
+        type="button"
+        className="better-tps-pill"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {content}
+      </button>
+      {open && (
         <Dialog
           anchor={root}
           anchorName={anchorName}

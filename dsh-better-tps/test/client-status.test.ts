@@ -73,6 +73,11 @@ describe("status line", () => {
   }, 120_000);
 
   it("shows the turn's progress while a tool runs and numbers the next request", async () => {
+    // The pinned host exposes a shell tool per platform: pwsh on Windows, bash elsewhere.
+    const shell =
+      process.platform === "win32"
+        ? { name: "pwsh", arguments: { command: "Start-Sleep -Seconds 3", description: "Wait" } }
+        : { name: "bash", arguments: { command: "sleep 3", description: "Wait" } };
     const page = await plane().openSession(
       async (exchange) => {
         await stream(exchange, "content", 20, 5, 100);
@@ -82,10 +87,7 @@ describe("status line", () => {
               index: 0,
               id: "call_1",
               type: "function",
-              function: {
-                name: "bash",
-                arguments: JSON.stringify({ command: "sleep 3", description: "Wait" }),
-              },
+              function: { name: shell.name, arguments: JSON.stringify(shell.arguments) },
             },
           ],
         });

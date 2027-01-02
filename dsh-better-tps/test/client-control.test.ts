@@ -90,6 +90,19 @@ describe("control", () => {
     await until(page, /speed=平均 .*\|turns=1 轮 · \d\.\ds\|/);
     await choose("性能与用量", "简洁");
     await until(page, /^completed\|speed=平均 \d+\.\d tok\/s\|ttft=TTFT 平均 \d\.\ds$/);
-    expect(await page.locator(`${CONTROL} button`).count()).toBe(0);
+    // Leave Settings before clicking the composer control behind it.
+    await page.keyboard.press("Escape");
+    await page
+      .locator('[data-document-portal][data-plugin="@deepseek-ai/dsh-client-ui-settings-general"]')
+      .waitFor({ state: "detached", timeout: 5_000 });
+    expect(await page.locator(`${CONTROL} button`).count()).toBe(1);
+    const dialog = page.getByRole("dialog", { name: "速度与延迟" });
+    await page.locator(`${CONTROL} button`).click();
+    const text = await dialog.innerText();
+    expect(text).toContain("local/local-model");
+    expect(text).toContain("轮次 / 步骤");
+    expect(text).toContain("已测量请求");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
   }, 120_000);
 });

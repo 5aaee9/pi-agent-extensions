@@ -37,7 +37,7 @@ The first icon tells whether a turn is running, completed, or did not complete. 
 
 Click the control for the details: both figures compared with their averages, the current request, and the session's steps, LLM time, tool time, input and cache tokens. Once the model has ten measured requests in the last 30 days, the details also say how much slower or faster it is now than usual. **Compare all models** opens the page below.
 
-**Settings → Performance & usage** applies here too: _Compact_ shows only TPS and TTFT. Labels are in English and Chinese.
+**Settings → Performance & usage** applies here too: _Compact_ shows only TPS and TTFT inline. Clicking the control still opens the details dialog in both modes. Labels are in English and Chinese.
 
 ## Compare models
 

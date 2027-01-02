@@ -22,7 +22,7 @@
  * nor an interrupted run can leave a `dsh web` server behind.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +37,12 @@ const live = new Set<ChildProcess>();
 function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   try {
-    process.kill(-child.pid, signal);
+    if (process.platform === "win32") {
+      // Windows has no POSIX process groups; kill the tree rooted at the child.
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      process.kill(-child.pid, signal);
+    }
   } catch {
     // The group is already gone.
   }
@@ -52,7 +57,7 @@ function spawnTracked(args: readonly string[], env: NodeJS.ProcessEnv): ChildPro
   const child = spawn(process.execPath, args, {
     env,
     stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
+    detached: process.platform !== "win32",
   });
   live.add(child);
   child.once("exit", () => live.delete(child));
@@ -211,7 +216,13 @@ export async function openWebPlane(
   const userHome = join(home, "user");
   const workspace = join(userHome, "better-tps-session");
   mkdirSync(workspace, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, ...options.env, DSH_HOME: home, HOME: userHome };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...options.env,
+    DSH_HOME: home,
+    HOME: userHome,
+    USERPROFILE: userHome,
+  };
   let child: ChildProcess | undefined;
   const close = async (): Promise<void> => {
     if (child !== undefined) await stopChild(child);
@@ -242,7 +253,11 @@ export async function openWebPlane(
 
 /** Launch the real Chromium the pinned Playwright provisioned. */
 export async function launchBrowser(): Promise<Browser> {
-  return await chromium.launch();
+  // The host defaults its language from the browser locale; tests look for English labels.
+  return await chromium.launch({
+    args: ["--lang=en-US"],
+    env: { ...process.env, LANG: "en_US.UTF-8" },
+  });
 }
 
 /**
@@ -251,6 +266,7 @@ export async function launchBrowser(): Promise<Browser> {
  */
 const FIRST_RUN_DIALOGS: readonly { readonly title: RegExp; readonly button: string }[] = [
   { title: /^Preview Notice/u, button: "Continue" },
+  { title: /^Get started/u, button: "Close" },
 ];
 
 /**
@@ -260,7 +276,7 @@ const FIRST_RUN_DIALOGS: readonly { readonly title: RegExp; readonly button: str
  */
 async function dismissFirstRunDialogs(
   page: Page,
-  quietMs = 2_500,
+  quietMs = 5_000,
   budgetMs = 30_000,
 ): Promise<void> {
   const dialogs = page.locator("[role=dialog],[role=alertdialog]");
@@ -329,14 +345,31 @@ async function loadPage(page: Page, url: string): Promise<void> {
  */
 export async function openLiveSession(page: Page, url: string, workspace: string): Promise<void> {
   await loadPage(page, url);
-  const name = workspace.slice(workspace.lastIndexOf("/") + 1);
+  const name = workspace.slice(
+    Math.max(workspace.lastIndexOf("/"), workspace.lastIndexOf("\\")) + 1,
+  );
   const composer = page.locator('div[contenteditable="true"]').first();
   if (!(await composer.isVisible())) {
-    await page
-      .getByRole("button", { name: /choose workspace/iu })
-      .first()
-      .click({ timeout: 15_000 });
-    await page.getByRole("button", { name, exact: true }).first().click({ timeout: 15_000 });
+    for (let attempt = 0; attempt < 3 && !(await composer.isVisible()); attempt += 1) {
+      await page
+        .getByRole("button", { name: /choose workspace/iu })
+        .first()
+        .click({ timeout: 15_000 });
+      // A first-run dialog can mount after the shell; clear it and reopen the picker.
+      if (await page.locator("[role=dialog],[role=alertdialog]").count()) {
+        await dismissFirstRunDialogs(page, 1_500);
+        continue;
+      }
+      const menu = page.locator('[role="menu"]').first();
+      if (!(await menu.count())) continue;
+      // The host lists registered workspaces; a fresh profile has the default one.
+      const entry = menu
+        .getByRole("menuitem")
+        .filter({ hasText: new RegExp(`^(?:${escapeRegExp(name)}|Default workspace)\\b`, "u") })
+        .first();
+      await entry.click({ timeout: 15_000 });
+      break;
+    }
     // Picking a row either opens the session directly or arms the picker's "Open"
     // button, depending on whether the host already has a session there.
     const open = page.getByRole("dialog").getByRole("button", { name: "Open", exact: true });
@@ -346,4 +379,8 @@ export async function openLiveSession(page: Page, url: string, workspace: string
     ]);
   }
   await composer.waitFor({ state: "visible", timeout: 30_000 });
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
