@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+### Patch Changes
+
+- Open the speed dialog when clicking the TPS control in Compact mode too, while keeping only TPS and TTFT inline.
+
 ## 0.4.1
 
 ### Patch Changes
