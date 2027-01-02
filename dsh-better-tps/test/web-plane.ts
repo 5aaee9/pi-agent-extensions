@@ -350,25 +350,32 @@ export async function openLiveSession(page: Page, url: string, workspace: string
   );
   const composer = page.locator('div[contenteditable="true"]').first();
   if (!(await composer.isVisible())) {
-    for (let attempt = 0; attempt < 3 && !(await composer.isVisible()); attempt += 1) {
-      await page
-        .getByRole("button", { name: /choose workspace/iu })
-        .first()
-        .click({ timeout: 15_000 });
-      // A first-run dialog can mount after the shell; clear it and reopen the picker.
-      if (await page.locator("[role=dialog],[role=alertdialog]").count()) {
-        await dismissFirstRunDialogs(page, 1_500);
-        continue;
-      }
-      const menu = page.locator('[role="menu"]').first();
-      if (!(await menu.count())) continue;
-      // The host lists registered workspaces; a fresh profile has the default one.
+    await page
+      .getByRole("button", { name: /choose workspace/iu })
+      .first()
+      .click({ timeout: 15_000 });
+    const menu = page.locator('[role="menu"]').first();
+    const folder = page.getByRole("button", { name, exact: true }).first();
+    // A host with registered workspaces opens a menu; a host without any opens its
+    // in-app folder browser directly, whose rows are buttons named after the folder.
+    const kind = await Promise.race([
+      menu
+        .waitFor({ state: "visible", timeout: 15_000 })
+        .then(() => "menu" as const)
+        .catch(() => undefined),
+      folder
+        .waitFor({ state: "visible", timeout: 15_000 })
+        .then(() => "folder" as const)
+        .catch(() => undefined),
+    ]);
+    if (kind === "menu") {
       const entry = menu
         .getByRole("menuitem")
         .filter({ hasText: new RegExp(`^(?:${escapeRegExp(name)}|Default workspace)\\b`, "u") })
         .first();
       await entry.click({ timeout: 15_000 });
-      break;
+    } else if (kind === "folder") {
+      await folder.click({ timeout: 15_000 });
     }
     // Picking a row either opens the session directly or arms the picker's "Open"
     // button, depending on whether the host already has a session there.
