@@ -1,0 +1,6 @@
+# Host half: retries eligible failed model requests after the built-in policy
+# declines them, and serves each session's retry history as a projection.
+# The browser half contributes the composer pill, history dialog, and Settings page.
+- insert:
+    - id: retry
+      name: "@indexyz/dsh-retry"

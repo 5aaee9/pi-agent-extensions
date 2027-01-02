@@ -22,6 +22,7 @@ All nine Pi packages are verified against Pi 1.12.0.
 | [`@indexyz/dsh-thread-summary`](./dsh-thread-summary)                                       | Title sessions from the whole first prompt with a configurable model and your own rules; regenerate on demand.                                                                             |
 | [`@indexyz/dsh-prompt-suggestions`](./dsh-prompt-suggestions)                               | Suggest the user's next message as dim ghost text in an empty composer after a successful reply.                                                                                           |
 | [`@indexyz/dsh-better-tps`](./dsh-better-tps)                                               | Replace the speed figure under the dsh composer with live and average tokens per second and time to first token, and compare models across sessions.                                       |
+| [`@indexyz/dsh-retry`](./dsh-retry)                                                         | Retry failed model requests such as `PI_AI_ERROR` inside the open turn with configurable exponential backoff, a composer retry pill and history dialog, and a Settings page.               |
 
 Install a package from npm:
 
@@ -45,6 +46,7 @@ dsh plugin --profile web add @indexyz/dsh-custom-provider-reasoning-efforts
 dsh plugin --profile web add @indexyz/dsh-thread-summary
 dsh plugin --profile web add @indexyz/dsh-prompt-suggestions
 dsh plugin --profile web add @indexyz/dsh-better-tps
+dsh plugin --profile web add @indexyz/dsh-retry
 ```
 
 ## Releases
